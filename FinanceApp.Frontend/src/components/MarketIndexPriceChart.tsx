@@ -38,6 +38,7 @@ const xAxisFormatByRange: Record<MarketIndexHistoryRange, string> = {
   '3m': 'DD.MM.YY',
   '1m': 'DD',
   '1w': 'DD.MM HH:mm',
+  '2w': 'DD.MM HH:mm',
   '24h': 'HH:mm',
   today: 'HH:mm',
 };
@@ -107,7 +108,7 @@ export function buildChartData(
     }
   }
 
-  if (range === '1w') {
+  if (range === '1w' || range === '2w') {
     return sorted.map((pt, idx) => ({ ...pt, chartIndex: idx }));
   }
 
@@ -264,7 +265,7 @@ const MarketIndexPriceChart: React.FC<MarketIndexPriceChartProps> = ({
 
   const weeklyIndexToMs = useMemo(() => {
     const map = new Map<number, number>();
-    if (range === '1w') {
+    if (range === '1w' || range === '2w') {
       displayChartData.forEach((pt) => {
         if (pt.chartIndex !== undefined) map.set(pt.chartIndex, pt.timestampMs);
       });
@@ -299,7 +300,7 @@ const MarketIndexPriceChart: React.FC<MarketIndexPriceChartProps> = ({
   const hasVolume = points.some((p) => p.volume != null && p.volume > 0);
 
   const renderXAxis = (hide = false) => (
-    range === '1w' ? (
+    range === '1w' || range === '2w' ? (
       <XAxis
         hide={hide}
         type="number"
@@ -435,7 +436,7 @@ const MarketIndexPriceChart: React.FC<MarketIndexPriceChartProps> = ({
                     if (!active || !payload?.length) return null;
                     const pt = payload[0]?.payload as ChartPoint | undefined;
                     if (!pt) return null;
-                    const ts = range === '1w' && pt.chartIndex !== undefined
+                    const ts = (range === '1w' || range === '2w') && pt.chartIndex !== undefined
                       ? resolveWeeklyTs(pt.chartIndex) ?? pt.timestampMs
                       : pt.timestampMs;
                     const fmt = xAxisFormatByRange[range];

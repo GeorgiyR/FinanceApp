@@ -712,7 +712,7 @@ describe('StocksPage catalog period-performance sorting', () => {
     expect(CATALOG_SORT_MODE_OPTIONS[0]).toEqual({ label: 'По названию', value: CATALOG_SORT_NAME_MODE });
     expect(CATALOG_SORT_MODE_OPTIONS.slice(1)).toEqual(STOCK_HISTORY_RANGE_OPTIONS);
     expect(STOCK_HISTORY_RANGE_OPTIONS.map((o) => o.value)).toEqual([
-      'today', '24h', '1w', '1m', '3m', '6m', '1y', '3y', '5y',
+      'today', '24h', '1w', '2w', '1m', '3m', '6m', '1y', '3y', '5y',
     ]);
   });
 

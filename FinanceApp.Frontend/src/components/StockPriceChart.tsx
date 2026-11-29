@@ -90,6 +90,7 @@ const xAxisFormatByRange: Record<StockHistoryRange, string> = {
   '3m': 'DD.MM.YY',
   '1m': 'DD',
   '1w': 'DD.MM HH:mm',
+  '2w': 'DD.MM HH:mm',
   '24h': 'HH:mm',
   today: 'HH:mm',
 };
@@ -618,7 +619,7 @@ const StockPriceChart: React.FC<StockPriceChartProps> = ({
 
   const weeklyIndexToTimestampMs = useMemo(() => {
     const map = new Map<number, number>();
-    if (historyRange === '1w') {
+    if (historyRange === '1w' || historyRange === '2w') {
       displayHistoryChartData.forEach((pt) => {
         if (pt.chartIndex !== undefined) {
           map.set(pt.chartIndex, pt.timestampMs);
@@ -779,7 +780,7 @@ const StockPriceChart: React.FC<StockPriceChartProps> = ({
     },
   ], [latestVolumePoint, volumeMetrics]);
   const renderXAxis = (hide = false) => (
-    historyRange === '1w' ? (
+    historyRange === '1w' || historyRange === '2w' ? (
       <XAxis
         hide={hide}
         type="number"
@@ -1194,7 +1195,7 @@ const StockPriceChart: React.FC<StockPriceChartProps> = ({
                   itemStyle={{ fontSize: 16 }}
                   labelStyle={{ fontSize: 16 }}
                   labelFormatter={(value: number) => {
-                    if (historyRange === '1w') {
+                    if (historyRange === '1w' || historyRange === '2w') {
                       const ts = resolveWeeklyTs(value);
                       return ts != null ? formatHistoryTimestamp(ts, '1w', 'DD.MM.YYYY HH:mm') : '';
                     }

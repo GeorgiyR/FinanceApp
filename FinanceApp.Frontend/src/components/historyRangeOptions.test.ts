@@ -9,7 +9,7 @@ import {
 } from './historyRangeOptions';
 
 describe('history range options contract', () => {
-  const expectedOrder = ['today', '24h', '1w', '1m', '3m', '6m', '1y', '3y', '5y'];
+  const expectedOrder = ['today', '24h', '1w', '2w', '1m', '3m', '6m', '1y', '3y', '5y'];
 
   it('keeps semantic range order from today to 5y', () => {
     expect(HISTORY_RANGE_ORDER).toEqual(expectedOrder);
@@ -23,6 +23,7 @@ describe('history range options contract', () => {
       'Сегодня',
       '24 ч.',
       '1 нед.',
+      '2 нед.',
       '1 мес.',
       '3 мес.',
       '6 мес.',

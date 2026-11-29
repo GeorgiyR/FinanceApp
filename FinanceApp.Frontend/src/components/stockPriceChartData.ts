@@ -210,7 +210,7 @@ export const buildHistoryChartData = (
     }
   }
 
-  if (historyRange === '1w') {
+  if (historyRange === '1w' || historyRange === '2w') {
     return sortedPoints.map((pt, idx) => ({ ...pt, chartIndex: idx }));
   }
 

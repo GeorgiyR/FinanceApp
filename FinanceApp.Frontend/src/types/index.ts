@@ -125,7 +125,7 @@ export enum StockPurchaseCandidatePriority {
   HighPriority = 2,
 }
 
-export type StockHistoryRange = '5y' | '3y' | '1y' | '6m' | '3m' | '1m' | '1w' | '24h' | 'today';
+export type StockHistoryRange = '5y' | '3y' | '1y' | '6m' | '3m' | '1m' | '2w' | '1w' | '24h' | 'today';
 export type MarketIndexHistoryRange = StockHistoryRange;
 
 export interface MarketIndexHistoryPoint {

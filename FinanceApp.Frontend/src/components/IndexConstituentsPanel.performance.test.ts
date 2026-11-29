@@ -224,10 +224,10 @@ describe('IndexConstituentsPanel period selector contracts', () => {
     expect(panelSource).toContain('STOCK_HISTORY_RANGE_OPTIONS');
   });
 
-  it('uses the exact same 9 range options as the stock chart', () => {
-    expect(STOCK_HISTORY_RANGE_OPTIONS).toHaveLength(9);
+  it('uses the exact same 10 range options as the stock chart', () => {
+    expect(STOCK_HISTORY_RANGE_OPTIONS).toHaveLength(10);
     expect(STOCK_HISTORY_RANGE_OPTIONS.map((o) => o.value)).toEqual([
-      'today', '24h', '1w', '1m', '3m', '6m', '1y', '3y', '5y',
+      'today', '24h', '1w', '2w', '1m', '3m', '6m', '1y', '3y', '5y',
     ]);
   });
 
