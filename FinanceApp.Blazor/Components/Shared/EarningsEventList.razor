@@ -7,7 +7,9 @@
 }
 else
 {
-    @foreach (var group in Items.GroupBy(x => x.EffectiveDate?.Date).OrderBy(g => g.Key))
+    @foreach (var group in Descending
+        ? Items.GroupBy(x => x.EffectiveDate?.Date).OrderByDescending(g => g.Key)
+        : Items.GroupBy(x => x.EffectiveDate?.Date).OrderBy(g => g.Key))
     {
         <div class="earnings-date-group">
             <div class="earnings-date-heading">@(group.Key is DateTime date ? date.ToString("dd.MM.yyyy", RussianCulture) : "дата не указана")</div>
@@ -38,6 +40,7 @@ else
 
     [Parameter] public List<EarningsCalendarItem> Items { get; set; } = [];
     [Parameter] public string EmptyText { get; set; } = "Отчётов нет.";
+    [Parameter] public bool Descending { get; set; }
 
     private static string StatusLabel(string status) => status switch
     {
