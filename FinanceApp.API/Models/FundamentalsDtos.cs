@@ -60,16 +60,16 @@ public sealed class FinancialPeriodDto
 
 public sealed class EarningsEventDto
 {
-    public int Id { get; init; }
-    public DateTime? ReportDate { get; init; }
-    public DateTime? FiscalPeriodEnd { get; init; }
-    public DateTime? ReportDateEnd { get; init; }
-    public string DateStatus { get; init; } = string.Empty;
-    public decimal? EpsEstimate { get; init; }
-    public decimal? EpsReported { get; init; }
-    public decimal? RevenueEstimate { get; init; }
-    public decimal? RevenueReported { get; init; }
-    public string? FiscalPeriod { get; init; }
-    public string Source { get; init; } = "Yahoo Finance";
-    public DateTime FetchedAtUtc { get; init; }
+    public int Id { get; set; }
+    public DateTime? ReportDate { get; set; }
+    public DateTime? FiscalPeriodEnd { get; set; }
+    public DateTime? ReportDateEnd { get; set; }
+    public string DateStatus { get; set; } = string.Empty;
+    public decimal? EpsEstimate { get; set; }
+    public decimal? EpsReported { get; set; }
+    public decimal? RevenueEstimate { get; set; }
+    public decimal? RevenueReported { get; set; }
+    public string? FiscalPeriod { get; set; }
+    public string Source { get; set; } = "Yahoo Finance";
+    public DateTime FetchedAtUtc { get; set; }
 }
