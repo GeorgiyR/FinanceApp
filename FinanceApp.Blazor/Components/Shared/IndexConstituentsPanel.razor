@@ -197,9 +197,11 @@
         @if (PageCount > 1)
         {
             <div class="catalog-pagination index-constituents-pagination">
-                <button type="button" class="stocks-toolbar-button" @onclick="PreviousPage" disabled="@(_page <= 1)">← Назад</button>
-                <span>Страница @_page из @PageCount</span>
-                <button type="button" class="stocks-toolbar-button" @onclick="NextPage" disabled="@(_page >= PageCount)">Вперёд →</button>
+                <button type="button" class="stocks-toolbar-button" @onclick="FirstPage" disabled="@(_page <= 1)" title="@L.T("pager.first")" aria-label="@L.T("pager.first")">⏮</button>
+                <button type="button" class="stocks-toolbar-button" @onclick="PreviousPage" disabled="@(_page <= 1)">@L.T("pager.previous")</button>
+                <span>@L.T("pager.page") @_page @L.T("pager.of") @PageCount</span>
+                <button type="button" class="stocks-toolbar-button" @onclick="NextPage" disabled="@(_page >= PageCount)">@L.T("pager.next")</button>
+                <button type="button" class="stocks-toolbar-button" @onclick="LastPage" disabled="@(_page >= PageCount)" title="@L.T("pager.last")" aria-label="@L.T("pager.last")">⏭</button>
                 <span>Всего: @FilteredConstituents.Count</span>
             </div>
         }
@@ -471,6 +473,8 @@
 
     private void ClearSearch() => OnSearchInput(new ChangeEventArgs { Value = string.Empty });
 
+    private void FirstPage() { _page = 1; }
+    private void LastPage() { _page = PageCount; }
     private void PreviousPage() { if (_page > 1) _page--; }
     private void NextPage() { if (_page < PageCount) _page++; }
 

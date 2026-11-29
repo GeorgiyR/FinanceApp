@@ -163,6 +163,12 @@ public sealed class UiLanguageService
         ["sort.year"] = "1 год",
         ["sort.3years"] = "3 года",
         ["sort.5years"] = "5 лет",
+        ["pager.first"] = "В начало",
+        ["pager.previous"] = "← Назад",
+        ["pager.next"] = "Вперёд →",
+        ["pager.last"] = "В конец",
+        ["pager.page"] = "Страница",
+        ["pager.of"] = "из",
     };
 
     private static readonly IReadOnlyDictionary<string, string> GermanTexts = new Dictionary<string, string>
@@ -320,6 +326,12 @@ public sealed class UiLanguageService
         ["sort.year"] = "1 Jahr",
         ["sort.3years"] = "3 Jahre",
         ["sort.5years"] = "5 Jahre",
+        ["pager.first"] = "Zum Anfang",
+        ["pager.previous"] = "← Zurück",
+        ["pager.next"] = "Vor →",
+        ["pager.last"] = "Zum Ende",
+        ["pager.page"] = "Seite",
+        ["pager.of"] = "von",
     };
 
     public string Language { get; private set; } = Russian;

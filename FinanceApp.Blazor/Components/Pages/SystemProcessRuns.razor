@@ -7,6 +7,7 @@
 @implements IDisposable
 @inject IHttpClientFactory HttpClientFactory
 @inject IJSRuntime JS
+@inject UiLanguageService L
 
 <PageTitle>Stockpilot</PageTitle>
 
@@ -136,9 +137,11 @@
     </div>
 
     <div class="catalog-pagination system-runs-pagination">
-        <button type="button" class="stocks-toolbar-button" @onclick="PreviousPageAsync" disabled="@(_page <= 1 || _loading)">← Назад</button>
-        <span>Страница @_page из @PageCount</span>
-        <button type="button" class="stocks-toolbar-button" @onclick="NextPageAsync" disabled="@(_page >= PageCount || _loading)">Вперёд →</button>
+        <button type="button" class="stocks-toolbar-button" @onclick="FirstPageAsync" disabled="@(_page <= 1 || _loading)" title="@L.T("pager.first")" aria-label="@L.T("pager.first")">⏮</button>
+        <button type="button" class="stocks-toolbar-button" @onclick="PreviousPageAsync" disabled="@(_page <= 1 || _loading)">@L.T("pager.previous")</button>
+        <span>@L.T("pager.page") @_page @L.T("pager.of") @PageCount</span>
+        <button type="button" class="stocks-toolbar-button" @onclick="NextPageAsync" disabled="@(_page >= PageCount || _loading)">@L.T("pager.next")</button>
+        <button type="button" class="stocks-toolbar-button" @onclick="LastPageAsync" disabled="@(_page >= PageCount || _loading)" title="@L.T("pager.last")" aria-label="@L.T("pager.last")">⏭</button>
         <label class="system-runs-page-size">
             На странице:
             <select value="@_pageSize" @onchange="OnPageSizeChanged">
@@ -294,6 +297,13 @@
             return options;
         }
     }
+
+    protected override void OnInitialized()
+    {
+        L.Changed += OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged() => InvokeAsync(StateHasChanged);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -501,6 +511,20 @@
         await LoadAsync();
     }
 
+    private async Task FirstPageAsync()
+    {
+        if (_page <= 1) return;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task LastPageAsync()
+    {
+        if (_page >= PageCount) return;
+        _page = PageCount;
+        await LoadAsync();
+    }
+
     private async Task PreviousPageAsync()
     {
         if (_page <= 1) return;
@@ -639,6 +663,7 @@
         _disposed = true;
         _timer?.Dispose();
         _timer = null;
+        L.Changed -= OnLanguageChanged;
     }
 
     private sealed class ProcessRunListResponse

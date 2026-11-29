@@ -138,9 +138,11 @@
                 @if (OpenPageCount > 1)
                 {
                     <div class="catalog-pagination orders-pagination">
-                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToOpenPage(_openPage - 1)" disabled="@(_openPage <= 1)">← Назад</button>
-                        <span>Страница @_openPage из @OpenPageCount</span>
-                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToOpenPage(_openPage + 1)" disabled="@(_openPage >= OpenPageCount)">Вперёд →</button>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToOpenPage(1)" disabled="@(_openPage <= 1)" title="@L.T("pager.first")" aria-label="@L.T("pager.first")">⏮</button>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToOpenPage(_openPage - 1)" disabled="@(_openPage <= 1)">@L.T("pager.previous")</button>
+                        <span>@L.T("pager.page") @_openPage @L.T("pager.of") @OpenPageCount</span>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToOpenPage(_openPage + 1)" disabled="@(_openPage >= OpenPageCount)">@L.T("pager.next")</button>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToOpenPage(OpenPageCount)" disabled="@(_openPage >= OpenPageCount)" title="@L.T("pager.last")" aria-label="@L.T("pager.last")">⏭</button>
                     </div>
                 }
             }
@@ -236,9 +238,11 @@
                 @if (HistoryPageCount > 1)
                 {
                     <div class="catalog-pagination orders-pagination">
-                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToHistoryPage(_historyPage - 1)" disabled="@(_historyPage <= 1)">← Назад</button>
-                        <span>Страница @_historyPage из @HistoryPageCount</span>
-                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToHistoryPage(_historyPage + 1)" disabled="@(_historyPage >= HistoryPageCount)">Вперёд →</button>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToHistoryPage(1)" disabled="@(_historyPage <= 1)" title="@L.T("pager.first")" aria-label="@L.T("pager.first")">⏮</button>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToHistoryPage(_historyPage - 1)" disabled="@(_historyPage <= 1)">@L.T("pager.previous")</button>
+                        <span>@L.T("pager.page") @_historyPage @L.T("pager.of") @HistoryPageCount</span>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToHistoryPage(_historyPage + 1)" disabled="@(_historyPage >= HistoryPageCount)">@L.T("pager.next")</button>
+                        <button type="button" class="stocks-toolbar-button" @onclick="() => GoToHistoryPage(HistoryPageCount)" disabled="@(_historyPage >= HistoryPageCount)" title="@L.T("pager.last")" aria-label="@L.T("pager.last")">⏭</button>
                     </div>
                 }
             }
