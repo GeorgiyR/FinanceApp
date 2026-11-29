@@ -781,7 +781,7 @@ public class StockHistoryService : IStockHistoryService
             }
         }
 
-        if (normalizedRange == "1w"
+        if (normalizedRange is "1w" or "2w"
             && string.Equals(interval, "10m", StringComparison.Ordinal)
             && !HasSufficientWeeklyIntradayCoverage(data, nowUtc)
             && TryReserveRefreshAttempt(LastWeeklyIntradayBackfillAttemptUtc, stock.Id, nowUtc, WeeklyIntradayBackfillMinInterval))
@@ -1266,6 +1266,7 @@ public class StockHistoryService : IStockHistoryService
             "6m" => "6m",
             "3m" => "3m",
             "1m" => "1m",
+            "2w" => "2w",
             "1w" => "1w",
             "24h" => "24h",
             "today" => "today",
@@ -1283,6 +1284,7 @@ public class StockHistoryService : IStockHistoryService
             "6m" => now.AddMonths(-6),
             "3m" => now.AddMonths(-3),
             "1m" => now.AddMonths(-1),
+            "2w" => now.AddDays(-14),
             "1w" => now.AddDays(-7),
             "24h" => now.AddHours(-24),
             "today" => now.Date,
@@ -1357,7 +1359,7 @@ public class StockHistoryService : IStockHistoryService
         "5y" or "3y" => "1mo",
         "1y" => "1wk",
         "6m" or "3m" or "1m" => "1d",
-        "1w" or "24h" or "today" => "10m",
+        "1w" or "2w" or "24h" or "today" => "10m",
         _ => "1mo"
     };
 
@@ -2252,8 +2254,8 @@ public class StockHistoryService : IStockHistoryService
             return true;
         }
 
-        // The weekly range keeps 10-minute points across sessions, so weekend gaps are expected.
-        var threshold = range == "1w" && string.Equals(interval, "10m", StringComparison.Ordinal)
+        // Weekly/two-week ranges keep 10-minute points across sessions, so weekend gaps are expected.
+        var threshold = range is "1w" or "2w" && string.Equals(interval, "10m", StringComparison.Ordinal)
             ? TimeSpan.FromDays(3)
             : interval switch
             {

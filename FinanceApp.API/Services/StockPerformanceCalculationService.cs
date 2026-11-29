@@ -30,7 +30,7 @@ public sealed class StockPerformanceCalculationService(
     private static readonly TimeZoneInfo DefaultBusinessTimeZone = ResolveDefaultBusinessTimeZone();
 
     public bool IsSupportedRange(string normalizedRange)
-        => normalizedRange is "5y" or "3y" or "1y" or "6m" or "3m" or "1m" or "1w" or "24h" or "today";
+        => normalizedRange is "5y" or "3y" or "1y" or "6m" or "3m" or "1m" or "2w" or "1w" or "24h" or "today";
 
     public async Task<IReadOnlyList<IndexConstituentPerformanceItemDto>> CalculateAsync(
         IReadOnlyList<StockPerformanceSubject> subjects,
@@ -158,7 +158,7 @@ public sealed class StockPerformanceCalculationService(
         "5y" or "3y" => "1mo",
         "1y" => "1wk",
         "6m" or "3m" or "1m" => "1d",
-        "1w" => "1h",
+        "2w" or "1w" => "1h",
         "24h" or "today" => "10m",
         _ => "1mo",
     };
@@ -173,6 +173,7 @@ public sealed class StockPerformanceCalculationService(
             "6m" => nowUtc.AddMonths(-6),
             "3m" => nowUtc.AddMonths(-3),
             "1m" => nowUtc.AddMonths(-1),
+            "2w" => nowUtc.AddDays(-14),
             "1w" => nowUtc.AddDays(-7),
             "24h" => nowUtc.AddHours(-24),
             "today" => ResolveTodayBoundaryUtc(exchange, nowUtc),
