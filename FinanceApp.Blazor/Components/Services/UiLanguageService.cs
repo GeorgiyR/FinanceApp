@@ -142,6 +142,16 @@ public sealed class UiLanguageService
         ["fundamentals.annual"] = "Годовые",
         ["fundamentals.quarterly"] = "Квартальные",
         ["fundamentals.reports"] = "Отчёты",
+        ["history.today"] = "Сегодня",
+        ["history.24h"] = "24 ч.",
+        ["history.week"] = "Неделя",
+        ["history.twoWeeks"] = "2 недели",
+        ["history.month"] = "Месяц",
+        ["history.3months"] = "3 месяца",
+        ["history.6months"] = "6 месяцев",
+        ["history.year"] = "1 год",
+        ["history.3years"] = "3 года",
+        ["history.5years"] = "5 лет",
     };
 
     private static readonly IReadOnlyDictionary<string, string> GermanTexts = new Dictionary<string, string>
@@ -278,6 +288,16 @@ public sealed class UiLanguageService
         ["fundamentals.annual"] = "Jährlich",
         ["fundamentals.quarterly"] = "Quartalsweise",
         ["fundamentals.reports"] = "Berichte",
+        ["history.today"] = "Heute",
+        ["history.24h"] = "24 Std.",
+        ["history.week"] = "Woche",
+        ["history.twoWeeks"] = "2 Wochen",
+        ["history.month"] = "Monat",
+        ["history.3months"] = "3 Monate",
+        ["history.6months"] = "6 Monate",
+        ["history.year"] = "1 Jahr",
+        ["history.3years"] = "3 Jahre",
+        ["history.5years"] = "5 Jahre",
     };
 
     public string Language { get; private set; } = Russian;
