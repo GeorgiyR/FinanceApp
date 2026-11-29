@@ -30,9 +30,9 @@
             @if (!string.IsNullOrEmpty(_search)) { <SearchClearButton OnClick="ClearSearch" /> }
         </div>
         <label class="constituents-sort-label">
-            Сортировка:
+            @L.T("stocks.sort"):
             <select value="@_sortMode" @onchange="OnSortModeChanged" aria-label="Сортировка">
-                <option value="name">По названию</option>
+                <option value="name">@L.T("sort.name")</option>
                 @foreach (var range in PerformanceRanges)
                 {
                     <option value="@range.Value">@range.Label</option>
@@ -259,10 +259,11 @@
 @code {
     private static readonly CultureInfo RussianCulture = CultureInfo.GetCultureInfo("ru-RU");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private static readonly (string Label, string Value)[] PerformanceRanges =
+    private (string Label, string Value)[] PerformanceRanges =>
     [
-        ("Сегодня", "today"), ("24 ч.", "24h"), ("1 нед.", "1w"), ("1 мес.", "1m"), ("3 мес.", "3m"),
-        ("6 мес.", "6m"), ("1 год", "1y"), ("3 года", "3y"), ("5 лет", "5y"),
+        (L.T("sort.today"), "today"), (L.T("sort.24h"), "24h"), (L.T("sort.week"), "1w"), (L.T("sort.twoWeeks"), "2w"),
+        (L.T("sort.month"), "1m"), (L.T("sort.3months"), "3m"), (L.T("sort.6months"), "6m"),
+        (L.T("sort.year"), "1y"), (L.T("sort.3years"), "3y"), (L.T("sort.5years"), "5y"),
     ];
     private static readonly string[] TerminalJobStates = ["Succeeded", "RateLimited", "Failed", "Interrupted"];
 
