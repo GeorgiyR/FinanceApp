@@ -122,12 +122,6 @@ public class StocksController : ControllerBase
         pastDays = Math.Clamp(pastDays, 0, 365);
 
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var trackedIds = UserTrackedStockIds(userId);
-        var portfolioStockIds = _context.PortfolioItems
-            .Where(i => i.Portfolio.UserId == userId)
-            .Select(i => i.StockId);
-        var stockIds = await trackedIds.Union(portfolioStockIds).ToListAsync(cancellationToken);
-
         var userTrackedIds = await UserTrackedStockIds(userId).ToListAsync(cancellationToken);
 
         var today = DateTime.UtcNow.Date;
@@ -137,7 +131,6 @@ public class StocksController : ControllerBase
         var rows = await (
             from snapshot in _context.FundamentalsSnapshots.AsNoTracking()
             join stock in _context.Stocks.AsNoTracking() on snapshot.StockId equals stock.Id
-            where stockIds.Contains(stock.Id)
             from earnings in snapshot.EarningsEvents
             let effectiveDate = earnings.ReportDate ?? earnings.FiscalPeriodEnd
             where effectiveDate >= rangeStart && effectiveDate <= rangeEnd
