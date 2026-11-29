@@ -134,7 +134,7 @@
             _events.AddRange(await response.Content.ReadFromJsonAsync<List<EarningsEventList.EarningsCalendarItem>>(JsonOptions) ?? []);
             var today = DateTime.UtcNow.Date;
             _upcoming = _events.Where(x => x.EffectiveDate is DateTime date && date >= today).ToList();
-            _past = _events.Where(x => x.EffectiveDate is DateTime date && date < today).OrderByDescending(x => x.EffectiveDate).ToList();
+            _past = _events.Where(x => x.EffectiveDate is DateTime date && date < today).OrderBy(x => x.EffectiveDate).ThenBy(x => x.Ticker).ToList();
             _fetchedAtUtc = _events.Count == 0 ? null : _events.Max(x => x.SourceFetchedAtUtc);
         }
         catch (Exception)
