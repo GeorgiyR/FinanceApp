@@ -254,7 +254,7 @@ public class StocksController : ControllerBase
         var normalizedRange = (range ?? string.Empty).Trim().ToLowerInvariant();
         if (!_stockPerformanceCalculationService.IsSupportedRange(normalizedRange))
         {
-            return BadRequest("Недопустимый диапазон. Допустимые значения: 5y, 3y, 1y, 6m, 3m, 1m, 1w, 24h, today");
+            return BadRequest("Недопустимый диапазон. Допустимые значения: 5y, 3y, 1y, 6m, 3m, 1m, 2w, 1w, 24h, today");
         }
 
         var stocks = await _context.Stocks
@@ -327,9 +327,9 @@ public class StocksController : ControllerBase
         }
 
         var normalizedRange = (range ?? string.Empty).Trim().ToLowerInvariant();
-        if (normalizedRange is not ("5y" or "3y" or "1y" or "6m" or "3m" or "1m" or "1w" or "24h" or "today"))
+        if (normalizedRange is not ("5y" or "3y" or "1y" or "6m" or "3m" or "1m" or "2w" or "1w" or "24h" or "today"))
         {
-            return BadRequest("Invalid range. Allowed values: 5y, 3y, 1y, 6m, 3m, 1m, 1w, 24h, today");
+            return BadRequest("Invalid range. Allowed values: 5y, 3y, 1y, 6m, 3m, 1m, 2w, 1w, 24h, today");
         }
 
         return Ok(await _stockHistoryService.GetHistoryAsync(stock, normalizedRange, cancellationToken));
