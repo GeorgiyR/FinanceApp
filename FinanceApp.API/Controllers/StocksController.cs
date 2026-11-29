@@ -134,22 +134,66 @@ public class StocksController : ControllerBase
             from earnings in snapshot.EarningsEvents
             let effectiveDate = earnings.ReportDate ?? earnings.FiscalPeriodEnd
             where effectiveDate >= rangeStart && effectiveDate <= rangeEnd
-            select new
+            select new EarningsCalendarRow
             {
-                stock.Id,
-                stock.Ticker,
-                stock.Name,
-                stock.TrackingStatus,
-                earnings.ReportDate,
-                earnings.FiscalPeriodEnd,
-                earnings.DateStatus,
-                earnings.FiscalPeriod,
-                earnings.EpsEstimate,
-                earnings.EpsReported,
-                snapshot.FetchedAtUtc,
+                Id = stock.Id,
+                Ticker = stock.Ticker,
+                Name = stock.Name,
+                TrackingStatus = stock.TrackingStatus,
+                ReportDate = earnings.ReportDate,
+                FiscalPeriodEnd = earnings.FiscalPeriodEnd,
+                DateStatus = earnings.DateStatus,
+                FiscalPeriod = earnings.FiscalPeriod,
+                EpsEstimate = earnings.EpsEstimate,
+                EpsReported = earnings.EpsReported,
+                FetchedAtUtc = snapshot.FetchedAtUtc,
             })
             .OrderBy(x => x.ReportDate ?? x.FiscalPeriodEnd).ThenBy(x => x.Ticker)
             .ToListAsync(cancellationToken);
+
+        // Calendar-only rows in the selected window may lack estimates/status. The matching
+        // fiscal-period row usually ends before the window, so load it separately.
+        var stockIds = rows.Select(x => x.Id).Distinct().ToList();
+        var periodRows = await (
+            from snapshot in _context.FundamentalsSnapshots.AsNoTracking()
+            from earnings in snapshot.EarningsEvents
+            where stockIds.Contains(snapshot.StockId)
+                && earnings.ReportDate == null
+                && earnings.FiscalPeriodEnd != null
+            select new
+            {
+                StockId = snapshot.StockId,
+                earnings.FiscalPeriodEnd,
+                earnings.FiscalPeriod,
+                earnings.DateStatus,
+                earnings.EpsEstimate,
+                earnings.EpsReported,
+            })
+            .ToListAsync(cancellationToken);
+
+        foreach (var row in rows)
+        {
+            if (row.ReportDate is not DateTime reportDate
+                || row.EpsEstimate is not null
+                || row.EpsReported is not null)
+            {
+                continue;
+            }
+
+            var period = periodRows
+                .Where(x => x.StockId == row.Id
+                    && x.FiscalPeriodEnd <= reportDate
+                    && (x.EpsEstimate is not null || x.EpsReported is not null))
+                .OrderByDescending(x => x.FiscalPeriodEnd)
+                .FirstOrDefault();
+            if (period is null) continue;
+
+            row.FiscalPeriodEnd ??= period.FiscalPeriodEnd;
+            row.FiscalPeriod ??= period.FiscalPeriod;
+            if (row.DateStatus == EarningsDateStatus.Unknown) row.DateStatus = period.DateStatus;
+            row.EpsEstimate ??= period.EpsEstimate;
+            row.EpsReported ??= period.EpsReported;
+        }
 
         var items = rows.Select(row => new EarningsCalendarItemDto
         {
@@ -159,7 +203,11 @@ public class StocksController : ControllerBase
             IsTracked = userTrackedIds.Contains(row.Id),
             ReportDate = row.ReportDate,
             FiscalPeriodEnd = row.FiscalPeriodEnd,
-            DateStatus = row.DateStatus.ToString(),
+            DateStatus = row.DateStatus == EarningsDateStatus.Unknown && row.EpsReported is not null
+                ? "Confirmed"
+                : row.DateStatus == EarningsDateStatus.Unknown && row.ReportDate is DateTime futureDate && futureDate > today
+                    ? "Estimated"
+                    : row.DateStatus.ToString(),
             FiscalPeriod = row.FiscalPeriod,
             EpsEstimate = row.EpsEstimate,
             EpsReported = row.EpsReported,
@@ -1890,6 +1938,21 @@ public class StocksController : ControllerBase
     private sealed record UpdatePurchaseCandidatePriorityMutationResult(
         ActionResult<UpdateStockPurchaseCandidatePriorityResponse>? ActionResult = null,
         UpdateStockPurchaseCandidatePriorityResponse? Response = null);
+}
+
+public sealed class EarningsCalendarRow
+{
+    public int Id { get; set; }
+    public string Ticker { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public StockTrackingStatus TrackingStatus { get; set; }
+    public DateTime? ReportDate { get; set; }
+    public DateTime? FiscalPeriodEnd { get; set; }
+    public EarningsDateStatus DateStatus { get; set; }
+    public string? FiscalPeriod { get; set; }
+    public decimal? EpsEstimate { get; set; }
+    public decimal? EpsReported { get; set; }
+    public DateTime FetchedAtUtc { get; set; }
 }
 
 public sealed class EarningsCalendarItemDto

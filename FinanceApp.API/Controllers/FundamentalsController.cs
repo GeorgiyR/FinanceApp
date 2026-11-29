@@ -128,27 +128,77 @@ public class FundamentalsController : ControllerBase
                         FetchedAtUtc = x.FetchedAtUtc
                     })
                     .ToList(),
-            EarningsEvents = snapshot is null
-                ? Array.Empty<EarningsEventDto>()
-                : snapshot.EarningsEvents
-                    .OrderBy(x => x.ReportDate ?? x.FiscalPeriodEnd ?? DateTime.MaxValue)
-                    .ThenBy(x => x.FiscalPeriod)
-                    .Select(x => new EarningsEventDto
-                    {
-                        Id = x.Id,
-                        ReportDate = x.ReportDate,
-                        FiscalPeriodEnd = x.FiscalPeriodEnd,
-                        ReportDateEnd = x.ReportDateEnd,
-                        DateStatus = x.DateStatus.ToString(),
-                        EpsEstimate = x.EpsEstimate,
-                        EpsReported = x.EpsReported,
-                        RevenueEstimate = x.RevenueEstimate,
-                        RevenueReported = x.RevenueReported,
-                        FiscalPeriod = x.FiscalPeriod,
-                        Source = x.Source,
-                        FetchedAtUtc = x.FetchedAtUtc
-                    })
-                    .ToList()
+            EarningsEvents = BuildEarningsEvents(snapshot),
         };
+    }
+
+    private static List<EarningsEventDto> BuildEarningsEvents(CompanyFundamentalsSnapshot? snapshot)
+    {
+        if (snapshot is null) return [];
+
+        var events = snapshot.EarningsEvents.ToList();
+        var result = events
+            .OrderBy(x => x.ReportDate ?? x.FiscalPeriodEnd ?? DateTime.MaxValue)
+            .ThenBy(x => x.FiscalPeriod)
+            .Select(x => new EarningsEventDto
+            {
+                Id = x.Id,
+                ReportDate = x.ReportDate,
+                FiscalPeriodEnd = x.FiscalPeriodEnd,
+                ReportDateEnd = x.ReportDateEnd,
+                DateStatus = x.DateStatus.ToString(),
+                EpsEstimate = x.EpsEstimate,
+                EpsReported = x.EpsReported,
+                RevenueEstimate = x.RevenueEstimate,
+                RevenueReported = x.RevenueReported,
+                FiscalPeriod = x.FiscalPeriod,
+                Source = x.Source,
+                FetchedAtUtc = x.FetchedAtUtc,
+            })
+            .ToList();
+
+        // A calendar-only row can carry a release date without estimates/status.
+        // Take the missing values from the latest fiscal-period row ending before that date.
+        foreach (var item in result)
+        {
+            if (item.ReportDate is not DateTime reportDate
+                || item.EpsEstimate is not null
+                || item.EpsReported is not null
+                || item.RevenueEstimate is not null
+                || item.RevenueReported is not null)
+            {
+                continue;
+            }
+
+            var period = events
+                .Where(x => x.ReportDate is null
+                    && x.FiscalPeriodEnd is DateTime periodEnd
+                    && periodEnd <= reportDate
+                    && (x.EpsEstimate is not null || x.EpsReported is not null || x.RevenueEstimate is not null || x.RevenueReported is not null))
+                .OrderByDescending(x => x.FiscalPeriodEnd)
+                .FirstOrDefault();
+            if (period is null) continue;
+
+            item.FiscalPeriodEnd ??= period.FiscalPeriodEnd;
+            item.FiscalPeriod ??= period.FiscalPeriod;
+            if (item.DateStatus is "Unknown" or "") item.DateStatus = period.DateStatus.ToString();
+            item.EpsEstimate ??= period.EpsEstimate;
+            item.EpsReported ??= period.EpsReported;
+            item.RevenueEstimate ??= period.RevenueEstimate;
+            item.RevenueReported ??= period.RevenueReported;
+        }
+
+        // Fallback for older snapshots where a calendar date was stored without a status.
+        foreach (var item in result)
+        {
+            if (item.DateStatus is not ("Unknown" or "")) continue;
+            item.DateStatus = item.EpsReported is not null
+                ? "Confirmed"
+                : item.ReportDate is DateTime reportDate && reportDate > DateTime.UtcNow
+                    ? "Estimated"
+                    : "Unknown";
+        }
+
+        return result;
     }
 }
