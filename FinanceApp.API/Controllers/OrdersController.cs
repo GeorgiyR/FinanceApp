@@ -70,11 +70,13 @@ public class OrdersController : ControllerBase
 
             decimal quantity = 0m;
             decimal averageBuyPrice = 0m;
+            DateTime? lastBuyAt = null;
             var sales = new List<TradingSaleDto>();
 
             foreach (var order in groupOrders)
             {
                 var price = order.AverageFillPrice ?? order.Price;
+                var executedAt = order.ExecutedAt ?? order.CreatedAt;
                 if (order.Side == OrderSide.Buy)
                 {
                     var buyQuantity = order.Quantity;
@@ -82,14 +84,20 @@ public class OrdersController : ControllerBase
                         ? price
                         : (quantity * averageBuyPrice + buyQuantity * price) / (quantity + buyQuantity);
                     quantity += buyQuantity;
+                    lastBuyAt = executedAt;
                     continue;
                 }
+
+                // Sell orders without a known sale price (legacy imports) are ignored
+                // completely: no sale row, no P&L and no quantity change.
+                if (price <= 0m) continue;
 
                 var soldQuantity = order.Quantity;
                 var difference = price - averageBuyPrice;
                 sales.Add(new TradingSaleDto
                 {
-                    Date = order.ExecutedAt ?? order.CreatedAt,
+                    Date = executedAt,
+                    LastBuyAt = lastBuyAt,
                     UnitPrice = price,
                     Quantity = soldQuantity,
                     AverageBuyPrice = averageBuyPrice,
@@ -509,6 +517,7 @@ public class UpdateOrderDto
 public sealed class TradingSaleDto
 {
     public DateTime? Date { get; init; }
+    public DateTime? LastBuyAt { get; init; }
     public decimal UnitPrice { get; init; }
     public decimal Quantity { get; init; }
     public decimal AverageBuyPrice { get; init; }
