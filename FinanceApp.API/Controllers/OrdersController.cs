@@ -92,6 +92,10 @@ public class OrdersController : ControllerBase
                     ? g.Sum(i => i.Quantity * i.BuyPrice) / totalQuantity
                     : 0m;
             });
+        var positionStockByIsin = positionItems
+            .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin))
+            .GroupBy(i => i.Stock!.Isin!)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(i => i.Quantity).First().Stock!);
 
         var result = new List<TradingStockDto>();
         foreach (var group in orders.GroupBy(GetTradingKey))
@@ -160,12 +164,14 @@ public class OrdersController : ControllerBase
                 quantity = Math.Max(0m, quantity - soldQuantityPerOrder);
             }
 
+            positionStockByIsin.TryGetValue(group.Key, out var positionStock);
+
             result.Add(new TradingStockDto
             {
                 StockId = groupOrders[0].StockId,
                 Isin = groupOrders[0].Stock?.Isin ?? string.Empty,
-                Ticker = groupOrders[0].Stock?.Ticker ?? string.Empty,
-                Name = groupOrders[0].Stock?.Name ?? string.Empty,
+                Ticker = positionStock?.Ticker ?? groupOrders[0].Stock?.Ticker ?? string.Empty,
+                Name = positionStock?.Name ?? groupOrders[0].Stock?.Name ?? string.Empty,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
                 RemainingQuantity = positionQuantity ?? quantity,

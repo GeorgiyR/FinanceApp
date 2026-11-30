@@ -505,6 +505,7 @@ public class OrdersControllerTests
         Assert.Equal(2, items.Count);
 
         var nvidia = Assert.Single(items, x => x.Isin == "US67066G1040");
+        Assert.Equal("NVD", nvidia.Ticker);
         Assert.Equal(1, nvidia.SalesCount);
         Assert.Equal(30m, nvidia.RemainingQuantity);
         // Transferred shares are valued at the position's average purchase price.
