@@ -27,9 +27,8 @@ else
                     <th>@L.T("table.ticker")</th>
                     <th>@L.T("table.name")</th>
                     <th class="numeric">@L.T("trading.sales")</th>
-                    <th class="numeric">@L.T("trading.result")</th>
                     <th class="numeric">@L.T("trading.remaining")</th>
-                    <th class="numeric">@L.T("trading.avgBuy")</th>
+                    <th class="numeric">@L.T("trading.result")</th>
                 </tr>
             </thead>
             <tbody>
@@ -43,14 +42,13 @@ else
                         </td>
                         <td class="trading-stock-name">@stock.Name</td>
                         <td class="numeric">@stock.SalesCount</td>
-                        <td class="numeric @ProfitClass(stock.TotalProfitLoss)">@FormatSignedMoney(stock.TotalProfitLoss)</td>
                         <td class="numeric">@stock.RemainingQuantity.ToString("N2", RussianCulture)</td>
-                        <td class="numeric">@FormatMoney(stock.AverageBuyPrice)</td>
+                        <td class="numeric @ProfitClass(stock.TotalProfitLoss)">@FormatSignedMoney(stock.TotalProfitLoss)</td>
                     </tr>
                     @if (_expandedStockId == stock.StockId)
                     {
                         <tr class="trading-sales-row">
-                            <td colspan="6">
+                            <td colspan="5">
                                 @if (stock.Sales.Count == 0)
                                 {
                                     <div class="trading-sales-empty">@L.T("trading.noSales")</div>
@@ -60,6 +58,7 @@ else
                                     <table class="positions-table trading-sales-table">
                                         <thead>
                                             <tr>
+                                                <th>@L.T("trading.buyDate")</th>
                                                 <th>@L.T("trading.saleDate")</th>
                                                 <th class="numeric">@L.T("trading.salePrice")</th>
                                                 <th class="numeric">@L.T("table.quantity")</th>
@@ -72,6 +71,7 @@ else
                                             @foreach (var sale in stock.Sales)
                                             {
                                                 <tr>
+                                                    <td>@(sale.LastBuyAt is DateTime boughtAt ? boughtAt.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
                                                     <td>@(sale.Date is DateTime date ? date.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
                                                     <td class="numeric">@FormatMoney(sale.UnitPrice)</td>
                                                     <td class="numeric">@sale.Quantity.ToString("N2", RussianCulture)</td>
@@ -169,6 +169,7 @@ else
     private sealed class TradingSale
     {
         public DateTime? Date { get; set; }
+        public DateTime? LastBuyAt { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal Quantity { get; set; }
         public decimal AverageBuyPrice { get; set; }
