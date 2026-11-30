@@ -169,6 +169,20 @@ public sealed class UiLanguageService
         ["pager.last"] = "В конец",
         ["pager.page"] = "Страница",
         ["pager.of"] = "из",
+        ["nav.trading"] = "Трейдинг",
+        ["detail.trading"] = "Трейдинг",
+        ["trading.sales"] = "Продаж",
+        ["trading.result"] = "Доход / убыток",
+        ["trading.remaining"] = "Остаток",
+        ["trading.avgBuy"] = "Ср. цена покупки",
+        ["trading.saleDate"] = "Дата продажи",
+        ["trading.salePrice"] = "Цена продажи",
+        ["trading.difference"] = "Разница",
+        ["trading.loading"] = "Загрузка данных по сделкам…",
+        ["trading.error"] = "Не удалось загрузить данные по сделкам",
+        ["trading.empty"] = "Нет акций с покупками и продажами.",
+        ["trading.noSales"] = "Завершённых продаж нет.",
+        ["trading.login"] = "Войдите в приложение, чтобы увидеть данные по сделкам.",
     };
 
     private static readonly IReadOnlyDictionary<string, string> GermanTexts = new Dictionary<string, string>
@@ -332,6 +346,20 @@ public sealed class UiLanguageService
         ["pager.last"] = "Zum Ende",
         ["pager.page"] = "Seite",
         ["pager.of"] = "von",
+        ["nav.trading"] = "Trading",
+        ["detail.trading"] = "Trading",
+        ["trading.sales"] = "Verkäufe",
+        ["trading.result"] = "Gewinn / Verlust",
+        ["trading.remaining"] = "Bestand",
+        ["trading.avgBuy"] = "Ø Kaufpreis",
+        ["trading.saleDate"] = "Verkaufsdatum",
+        ["trading.salePrice"] = "Verkaufspreis",
+        ["trading.difference"] = "Differenz",
+        ["trading.loading"] = "Handelsdaten werden geladen…",
+        ["trading.error"] = "Handelsdaten konnten nicht geladen werden",
+        ["trading.empty"] = "Keine Aktien mit Käufen und Verkäufen.",
+        ["trading.noSales"] = "Keine abgeschlossenen Verkäufe.",
+        ["trading.login"] = "Bitte anmelden, um Handelsdaten zu sehen.",
     };
 
     public string Language { get; private set; } = Russian;

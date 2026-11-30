@@ -1,0 +1,178 @@
+@using System.Globalization
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using System.Text.Json
+@inject IHttpClientFactory HttpClientFactory
+@inject IJSRuntime JS
+@inject UiLanguageService L
+
+@if (_loading)
+{
+    <div class="portfolio-state">@L.T("trading.loading")</div>
+}
+else if (!string.IsNullOrWhiteSpace(_error))
+{
+    <div class="portfolio-state portfolio-state-error" role="alert">@_error</div>
+}
+else if (_stocks.Count == 0)
+{
+    <div class="portfolio-state">@L.T("trading.empty")</div>
+}
+else
+{
+    <div class="positions-table-wrap trading-table-wrap">
+        <table class="positions-table trading-table">
+            <thead>
+                <tr>
+                    <th>@L.T("table.ticker")</th>
+                    <th>@L.T("table.name")</th>
+                    <th class="numeric">@L.T("trading.sales")</th>
+                    <th class="numeric">@L.T("trading.result")</th>
+                    <th class="numeric">@L.T("trading.remaining")</th>
+                    <th class="numeric">@L.T("trading.avgBuy")</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var stock in _stocks)
+                {
+                    <tr class="trading-stock-row">
+                        <td class="ticker-cell">
+                            <button type="button" class="ticker-chart-toggle" @onclick="() => Toggle(stock.StockId)" aria-expanded="@(_expandedStockId == stock.StockId)">
+                                <span class="ticker-chart-caret @(_expandedStockId == stock.StockId ? "expanded" : "")">›</span>@stock.Ticker
+                            </button>
+                        </td>
+                        <td class="trading-stock-name">@stock.Name</td>
+                        <td class="numeric">@stock.SalesCount</td>
+                        <td class="numeric @ProfitClass(stock.TotalProfitLoss)">@FormatSignedMoney(stock.TotalProfitLoss)</td>
+                        <td class="numeric">@stock.RemainingQuantity.ToString("N2", RussianCulture)</td>
+                        <td class="numeric">@FormatMoney(stock.AverageBuyPrice)</td>
+                    </tr>
+                    @if (_expandedStockId == stock.StockId)
+                    {
+                        <tr class="trading-sales-row">
+                            <td colspan="6">
+                                @if (stock.Sales.Count == 0)
+                                {
+                                    <div class="trading-sales-empty">@L.T("trading.noSales")</div>
+                                }
+                                else
+                                {
+                                    <table class="positions-table trading-sales-table">
+                                        <thead>
+                                            <tr>
+                                                <th>@L.T("trading.saleDate")</th>
+                                                <th class="numeric">@L.T("trading.salePrice")</th>
+                                                <th class="numeric">@L.T("table.quantity")</th>
+                                                <th class="numeric">@L.T("trading.avgBuy")</th>
+                                                <th class="numeric">@L.T("trading.difference")</th>
+                                                <th class="numeric">@L.T("trading.result")</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var sale in stock.Sales)
+                                            {
+                                                <tr>
+                                                    <td>@(sale.Date is DateTime date ? date.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
+                                                    <td class="numeric">@FormatMoney(sale.UnitPrice)</td>
+                                                    <td class="numeric">@sale.Quantity.ToString("N2", RussianCulture)</td>
+                                                    <td class="numeric">@FormatMoney(sale.AverageBuyPrice)</td>
+                                                    <td class="numeric @ProfitClass(sale.DifferencePerUnit)">@FormatSignedMoney(sale.DifferencePerUnit)</td>
+                                                    <td class="numeric @ProfitClass(sale.ProfitLoss)">@FormatSignedMoney(sale.ProfitLoss)</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo RussianCulture = CultureInfo.GetCultureInfo("ru-RU");
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { PropertyNameCaseInsensitive = true };
+    private readonly List<TradingStock> _stocks = [];
+    private int? _expandedStockId;
+    private bool _loading = true;
+    private string? _error;
+    private int? _loadedPortfolioId;
+
+    [Parameter, EditorRequired] public int PortfolioId { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedPortfolioId == PortfolioId) return;
+        _loadedPortfolioId = PortfolioId;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "./portfolioApi.js");
+            string? token;
+            try { token = await module.InvokeAsync<string?>("getToken"); }
+            finally { await module.DisposeAsync(); }
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                _error = L.T("trading.login");
+                return;
+            }
+
+            using var client = HttpClientFactory.CreateClient("FinanceApi");
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await client.GetAsync($"Portfolios/{PortfolioId}/orders/trading");
+            if (!response.IsSuccessStatusCode)
+            {
+                _error = $"{L.T("trading.error")} (HTTP {(int)response.StatusCode}).";
+                return;
+            }
+
+            _stocks.Clear();
+            _stocks.AddRange(await response.Content.ReadFromJsonAsync<List<TradingStock>>(JsonOptions) ?? []);
+        }
+        catch (Exception)
+        {
+            _error = L.T("trading.error");
+        }
+        finally
+        {
+            _loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void Toggle(int stockId) => _expandedStockId = _expandedStockId == stockId ? null : stockId;
+    private static string ProfitClass(decimal value) => value > 0m ? "positive" : value < 0m ? "negative" : string.Empty;
+    private static string FormatMoney(decimal value) => $"{value.ToString("N2", RussianCulture)} €";
+    private static string FormatSignedMoney(decimal value) => $"{(value >= 0m ? "+" : "−")}{FormatMoney(Math.Abs(value))}";
+
+    private sealed class TradingStock
+    {
+        public int StockId { get; set; }
+        public string Ticker { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public int SalesCount { get; set; }
+        public decimal TotalProfitLoss { get; set; }
+        public decimal RemainingQuantity { get; set; }
+        public decimal AverageBuyPrice { get; set; }
+        public List<TradingSale> Sales { get; set; } = [];
+    }
+
+    private sealed class TradingSale
+    {
+        public DateTime? Date { get; set; }
+        public decimal UnitPrice { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal AverageBuyPrice { get; set; }
+        public decimal DifferencePerUnit { get; set; }
+        public decimal ProfitLoss { get; set; }
+    }
+}

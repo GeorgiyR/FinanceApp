@@ -32,6 +32,7 @@
                 <summary><span class="nav-label">@portfolio.Name @if (portfolio.IsDemo) { <span class="nav-demo-tag" title="@L.T("common.demo")">@L.T("nav.demo")</span> }</span></summary>
                 <div class="nav-children">
                     <NavLink class="nav-link" href="@($"/stockpilot/portfolios/{portfolio.Id}?section=positions")">@L.T("portfolios.positions")</NavLink>
+                    <NavLink class="nav-link" href="@($"/stockpilot/portfolios/{portfolio.Id}?section=trading")">@L.T("nav.trading")</NavLink>
                     <NavLink class="nav-link" href="@($"/stockpilot/portfolios/{portfolio.Id}?section=transactions")">@L.T("portfolios.transactions")</NavLink>
                 </div>
             </details>
