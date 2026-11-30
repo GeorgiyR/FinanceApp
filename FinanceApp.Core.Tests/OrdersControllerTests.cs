@@ -449,10 +449,11 @@ public class OrdersControllerTests
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 1, Ticker = "AAPL", Name = "Apple", CommonName = "Apple", Exchange = StockExchanges.Nasdaq, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow });
         context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 120m, ExecutedAt = new DateTime(2025, 2, 1) },
-            new Order { Id = 3, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, ExecutedAt = new DateTime(2025, 3, 1) },
-            new Order { Id = 4, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 15m, FilledQuantity = 15m, AverageFillPrice = 140m, ExecutedAt = new DateTime(2025, 4, 1) });
+            new Order { Id = 1, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 120m, Price = 120m, ExecutedAt = new DateTime(2025, 2, 1) },
+            new Order { Id = 3, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 3, 1) },
+            new Order { Id = 4, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 15m, FilledQuantity = 15m, AverageFillPrice = 140m, Price = 140m, ExecutedAt = new DateTime(2025, 4, 1) },
+            new Order { Id = 5, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 2m, FilledQuantity = 2m, AverageFillPrice = null, Price = 0m, ExecutedAt = new DateTime(2025, 2, 15) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -470,6 +471,8 @@ public class OrdersControllerTests
         Assert.Equal(110m, firstSale.AverageBuyPrice);
         Assert.Equal(40m, firstSale.DifferencePerUnit);
         Assert.Equal(200m, firstSale.ProfitLoss);
+        Assert.Equal(new DateTime(2025, 2, 1), firstSale.LastBuyAt);
+        Assert.DoesNotContain(item.Sales, x => x.Date == new DateTime(2025, 2, 15));
     }
 
     private static AppDbContext CreateContext()
