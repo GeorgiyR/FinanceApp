@@ -1123,3 +1123,15 @@ a { color: inherit; text-decoration: none; }
     .system-runs-toolbar .search-field,
     .constituents-toolbar .search-field { width: 100%; }
 }
+.trading-table-wrap { overflow-x: auto; border: 1px solid #00327F; border-radius: 9px; background: #fff; }
+.trading-table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 15px; }
+.trading-table th, .trading-table td { padding: 8px 10px; border: 1px solid #00327F; text-align: left; white-space: nowrap; }
+.trading-table th { background: #f8fafc; color: #566477; }
+.trading-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.trading-stock-name { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.trading-sales-row > td { padding: 0 !important; white-space: normal !important; background: #f8fafc; }
+.trading-sales-table { width: calc(100% - 24px); min-width: 760px; margin: 8px 12px; border-collapse: collapse; font-size: 14px; }
+.trading-sales-table th, .trading-sales-table td { padding: 6px 9px; border: 1px solid #00327F; text-align: left; white-space: nowrap; }
+.trading-sales-table th { background: #eef4ff; color: #344054; }
+.trading-sales-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.trading-sales-empty { padding: 10px 14px; color: #697586; }
