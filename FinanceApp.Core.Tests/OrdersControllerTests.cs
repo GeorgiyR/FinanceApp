@@ -483,20 +483,18 @@ public class OrdersControllerTests
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.AddRange(
             new Stock { Id = 20, Ticker = "NVDA", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Nyse, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow },
-            new Stock { Id = 21, Ticker = "NVD", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Frankfurt, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow });
+            new Stock { Id = 21, Ticker = "NVD", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Frankfurt, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow },
+            new Stock { Id = 22, Ticker = "MSF", Isin = "US5949181045", Name = "Microsoft", CommonName = "Microsoft", Exchange = StockExchanges.Frankfurt, CurrentPrice = 200m, UpdatedAt = DateTime.UtcNow },
+            new Stock { Id = 23, Ticker = "MSFT", Isin = "US5949181045", Name = "Microsoft", CommonName = "Microsoft", Exchange = StockExchanges.Nasdaq, CurrentPrice = 200m, UpdatedAt = DateTime.UtcNow });
         context.Orders.AddRange(
             new Order { Id = 1, PortfolioId = 1, StockId = 20, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 21, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) });
+            new Order { Id = 2, PortfolioId = 1, StockId = 21, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) },
+            // No buy order at all: the whole position was transferred from another depot.
+            new Order { Id = 3, PortfolioId = 1, StockId = 23, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 3m, FilledQuantity = 3m, AverageFillPrice = 200m, Price = 200m, ExecutedAt = new DateTime(2025, 3, 1) });
         // Shares transferred from another depot have no buy order, but the position exists.
-        context.PortfolioItems.Add(new PortfolioItem
-        {
-            Id = 1,
-            PortfolioId = 1,
-            StockId = 21,
-            Quantity = 30m,
-            BuyPrice = 120m,
-            BoughtAt = new DateTime(2024, 12, 1),
-        });
+        context.PortfolioItems.AddRange(
+            new PortfolioItem { Id = 1, PortfolioId = 1, StockId = 21, Quantity = 30m, BuyPrice = 120m, BoughtAt = new DateTime(2024, 12, 1) },
+            new PortfolioItem { Id = 2, PortfolioId = 1, StockId = 22, Quantity = 5m, BuyPrice = 180m, BoughtAt = new DateTime(2024, 12, 1) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -504,12 +502,22 @@ public class OrdersControllerTests
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var items = Assert.IsAssignableFrom<IReadOnlyList<TradingStockDto>>(ok.Value).ToList();
-        var item = Assert.Single(items);
-        Assert.Equal("US67066G1040", item.Isin);
-        Assert.Equal(1, item.SalesCount);
-        Assert.Equal(250m, item.TotalProfitLoss);
-        Assert.Equal(30m, item.RemainingQuantity);
-        Assert.Equal(100m, item.AverageBuyPrice);
+        Assert.Equal(2, items.Count);
+
+        var nvidia = Assert.Single(items, x => x.Isin == "US67066G1040");
+        Assert.Equal(1, nvidia.SalesCount);
+        Assert.Equal(30m, nvidia.RemainingQuantity);
+        // Transferred shares are valued at the position's average purchase price.
+        Assert.Equal(120m, nvidia.AverageBuyPrice);
+        Assert.Equal(150m, nvidia.TotalProfitLoss);
+        Assert.Equal(120m, Assert.Single(nvidia.Sales).AverageBuyPrice);
+
+        var microsoft = Assert.Single(items, x => x.Isin == "US5949181045");
+        Assert.Equal(1, microsoft.SalesCount);
+        Assert.Equal(5m, microsoft.RemainingQuantity);
+        Assert.Equal(180m, microsoft.AverageBuyPrice);
+        Assert.Equal(60m, microsoft.TotalProfitLoss);
+        Assert.Null(Assert.Single(microsoft.Sales).LastBuyAt);
     }
 
     private static AppDbContext CreateContext()

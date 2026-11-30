@@ -82,15 +82,44 @@ public class OrdersController : ControllerBase
             .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin))
             .GroupBy(i => i.Stock!.Isin!)
             .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
+        var positionAverageBuyByIsin = positionItems
+            .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin) && i.BuyPrice > 0m)
+            .GroupBy(i => i.Stock!.Isin!)
+            .ToDictionary(g => g.Key, g =>
+            {
+                var totalQuantity = g.Sum(i => i.Quantity);
+                return totalQuantity > 0m
+                    ? g.Sum(i => i.Quantity * i.BuyPrice) / totalQuantity
+                    : 0m;
+            });
 
         var result = new List<TradingStockDto>();
         foreach (var group in orders.GroupBy(GetTradingKey))
         {
             var groupOrders = group.ToList();
-            if (!groupOrders.Any(o => o.Side == OrderSide.Buy)) continue;
+
+            var positionQuantity = positionQuantityByIsin.TryGetValue(group.Key, out var knownPosition)
+                ? knownPosition
+                : (decimal?)null;
+            var positionAverageBuy = positionAverageBuyByIsin.TryGetValue(group.Key, out var knownAverage)
+                ? knownAverage
+                : 0m;
+
+            // Shares can arrive through a depot transfer: they have no buy order but
+            // are part of the current position and its average purchase price.
+            var boughtQuantity = groupOrders.Where(o => o.Side == OrderSide.Buy).Sum(o => o.Quantity);
+            var soldQuantity = groupOrders
+                .Where(o => o.Side != OrderSide.Buy && (o.AverageFillPrice ?? o.Price) > 0m)
+                .Sum(o => o.Quantity);
+            var transferredQuantity = positionQuantity is decimal quantityInPosition
+                ? Math.Max(0m, quantityInPosition - (boughtQuantity - soldQuantity))
+                : 0m;
+            var usePositionCost = transferredQuantity > 0m && positionAverageBuy > 0m;
+
+            if (!groupOrders.Any(o => o.Side == OrderSide.Buy) && transferredQuantity <= 0m) continue;
 
             decimal quantity = 0m;
-            decimal averageBuyPrice = 0m;
+            decimal averageBuyPrice = usePositionCost ? positionAverageBuy : 0m;
             DateTime? lastBuyAt = null;
             var sales = new List<TradingSaleDto>();
 
@@ -101,9 +130,12 @@ public class OrdersController : ControllerBase
                 if (order.Side == OrderSide.Buy)
                 {
                     var buyQuantity = order.Quantity;
-                    averageBuyPrice = quantity <= 0m
-                        ? price
-                        : (quantity * averageBuyPrice + buyQuantity * price) / (quantity + buyQuantity);
+                    if (!usePositionCost)
+                    {
+                        averageBuyPrice = quantity <= 0m
+                            ? price
+                            : (quantity * averageBuyPrice + buyQuantity * price) / (quantity + buyQuantity);
+                    }
                     quantity += buyQuantity;
                     lastBuyAt = executedAt;
                     continue;
@@ -113,19 +145,19 @@ public class OrdersController : ControllerBase
                 // completely: no sale row, no P&L and no quantity change.
                 if (price <= 0m) continue;
 
-                var soldQuantity = order.Quantity;
+                var soldQuantityPerOrder = order.Quantity;
                 var difference = price - averageBuyPrice;
                 sales.Add(new TradingSaleDto
                 {
                     Date = executedAt,
                     LastBuyAt = lastBuyAt,
                     UnitPrice = price,
-                    Quantity = soldQuantity,
+                    Quantity = soldQuantityPerOrder,
                     AverageBuyPrice = averageBuyPrice,
                     DifferencePerUnit = difference,
-                    ProfitLoss = difference * soldQuantity,
+                    ProfitLoss = difference * soldQuantityPerOrder,
                 });
-                quantity = Math.Max(0m, quantity - soldQuantity);
+                quantity = Math.Max(0m, quantity - soldQuantityPerOrder);
             }
 
             result.Add(new TradingStockDto
@@ -136,9 +168,7 @@ public class OrdersController : ControllerBase
                 Name = groupOrders[0].Stock?.Name ?? string.Empty,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
-                RemainingQuantity = positionQuantityByIsin.TryGetValue(group.Key, out var positionQuantity)
-                    ? positionQuantity
-                    : quantity,
+                RemainingQuantity = positionQuantity ?? quantity,
                 AverageBuyPrice = averageBuyPrice,
                 Sales = sales.OrderByDescending(x => x.Date).ToList(),
             });
