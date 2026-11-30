@@ -60,10 +60,10 @@ else
                                             <tr>
                                                 <th>@L.T("trading.buyDate")</th>
                                                 <th>@L.T("trading.saleDate")</th>
-                                                <th class="numeric">@L.T("trading.salePrice")</th>
-                                                <th class="numeric">@L.T("table.quantity")</th>
                                                 <th class="numeric">@L.T("trading.avgBuy")</th>
+                                                <th class="numeric">@L.T("trading.salePrice")</th>
                                                 <th class="numeric">@L.T("trading.difference")</th>
+                                                <th class="numeric">@L.T("table.quantity")</th>
                                                 <th class="numeric">@L.T("trading.result")</th>
                                             </tr>
                                         </thead>
@@ -73,10 +73,10 @@ else
                                                 <tr>
                                                     <td>@(sale.LastBuyAt is DateTime boughtAt ? boughtAt.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
                                                     <td>@(sale.Date is DateTime date ? date.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
-                                                    <td class="numeric">@FormatMoney(sale.UnitPrice)</td>
-                                                    <td class="numeric">@sale.Quantity.ToString("N2", RussianCulture)</td>
                                                     <td class="numeric">@FormatMoney(sale.AverageBuyPrice)</td>
+                                                    <td class="numeric">@FormatMoney(sale.UnitPrice)</td>
                                                     <td class="numeric @ProfitClass(sale.DifferencePerUnit)">@FormatSignedMoney(sale.DifferencePerUnit)</td>
+                                                    <td class="numeric">@sale.Quantity.ToString("N2", RussianCulture)</td>
                                                     <td class="numeric @ProfitClass(sale.ProfitLoss)">@FormatSignedMoney(sale.ProfitLoss)</td>
                                                 </tr>
                                             }
