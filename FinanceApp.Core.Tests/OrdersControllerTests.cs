@@ -475,6 +475,43 @@ public class OrdersControllerTests
         Assert.DoesNotContain(item.Sales, x => x.Date == new DateTime(2025, 2, 15));
     }
 
+    [Fact]
+    public async Task GetTrading_MergesOrdersByIsinAndUsesPositionQuantity()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.AddRange(
+            new Stock { Id = 20, Ticker = "NVDA", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Nyse, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow },
+            new Stock { Id = 21, Ticker = "NVD", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Frankfurt, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 20, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 21, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) });
+        // Shares transferred from another depot have no buy order, but the position exists.
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            Id = 1,
+            PortfolioId = 1,
+            StockId = 21,
+            Quantity = 30m,
+            BuyPrice = 120m,
+            BoughtAt = new DateTime(2024, 12, 1),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var items = Assert.IsAssignableFrom<IReadOnlyList<TradingStockDto>>(ok.Value).ToList();
+        var item = Assert.Single(items);
+        Assert.Equal("US67066G1040", item.Isin);
+        Assert.Equal(1, item.SalesCount);
+        Assert.Equal(250m, item.TotalProfitLoss);
+        Assert.Equal(30m, item.RemainingQuantity);
+        Assert.Equal(100m, item.AverageBuyPrice);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

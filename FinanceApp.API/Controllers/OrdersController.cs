@@ -33,6 +33,15 @@ public class OrdersController : ControllerBase
     private async Task<bool> PortfolioBelongsToUser(int portfolioId) =>
         await _context.Portfolios.AnyAsync(p => p.Id == portfolioId && p.UserId == GetUserId());
 
+    /// <summary>
+    /// One trading row per ISIN: the same instrument can exist several times in the
+    /// catalog (different exchanges) and orders must not be split between those copies.
+    /// </summary>
+    private static string GetTradingKey(Order order) =>
+        !string.IsNullOrWhiteSpace(order.Stock?.Isin)
+            ? order.Stock!.Isin
+            : $"stock:{order.StockId}";
+
     [HttpGet]
     public async Task<ActionResult<IEnumerable<OrderDto>>> GetAll(int portfolioId)
     {
@@ -62,8 +71,20 @@ public class OrdersController : ControllerBase
             .ThenBy(o => o.Id)
             .ToListAsync();
 
+        // Current holdings are authoritative for the remaining quantity: shares can
+        // arrive through a depot transfer, which has no buy order.
+        var positionItems = await _context.PortfolioItems
+            .AsNoTracking()
+            .Where(i => i.PortfolioId == portfolioId)
+            .Include(i => i.Stock)
+            .ToListAsync();
+        var positionQuantityByIsin = positionItems
+            .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin))
+            .GroupBy(i => i.Stock!.Isin!)
+            .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
+
         var result = new List<TradingStockDto>();
-        foreach (var group in orders.GroupBy(o => o.StockId))
+        foreach (var group in orders.GroupBy(GetTradingKey))
         {
             var groupOrders = group.ToList();
             if (!groupOrders.Any(o => o.Side == OrderSide.Buy)) continue;
@@ -109,12 +130,15 @@ public class OrdersController : ControllerBase
 
             result.Add(new TradingStockDto
             {
-                StockId = group.Key,
+                StockId = groupOrders[0].StockId,
+                Isin = groupOrders[0].Stock?.Isin ?? string.Empty,
                 Ticker = groupOrders[0].Stock?.Ticker ?? string.Empty,
                 Name = groupOrders[0].Stock?.Name ?? string.Empty,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
-                RemainingQuantity = quantity,
+                RemainingQuantity = positionQuantityByIsin.TryGetValue(group.Key, out var positionQuantity)
+                    ? positionQuantity
+                    : quantity,
                 AverageBuyPrice = averageBuyPrice,
                 Sales = sales.OrderByDescending(x => x.Date).ToList(),
             });
@@ -528,6 +552,7 @@ public sealed class TradingSaleDto
 public sealed class TradingStockDto
 {
     public int StockId { get; init; }
+    public string Isin { get; init; } = string.Empty;
     public string Ticker { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public int SalesCount { get; init; }
