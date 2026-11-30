@@ -462,6 +462,7 @@ public class AppDbContext : DbContext
     public DbSet<Industry> Industries { get; set; } = null!;
     public DbSet<MarketIndex> MarketIndices { get; set; } = null!;
     public DbSet<StockMarketIndex> StockMarketIndices { get; set; } = null!;
+    public DbSet<StockSplit> StockSplits { get; set; } = null!;
     public DbSet<MarketIndexHistoricalPrice> MarketIndexHistoricalPrices { get; set; } = null!;
     public DbSet<CatalogStockRefreshRun> CatalogStockRefreshRuns { get; set; } = null!;
     public DbSet<CatalogFundamentalsRefreshRun> CatalogFundamentalsRefreshRuns { get; set; } = null!;
@@ -649,6 +650,16 @@ public class AppDbContext : DbContext
             // Historical rows are distinguished by EffectiveFrom / EffectiveTo.
             entity.HasIndex(x => new { x.StockId, x.MarketIndexId })
                 .HasDatabaseName("IX_StockMarketIndices_StockId_MarketIndexId");
+        });
+
+        modelBuilder.Entity<StockSplit>(entity =>
+        {
+            entity.Property(x => x.Factor).HasPrecision(18, 6);
+            entity.HasIndex(x => new { x.StockId, x.SplitDate }).IsUnique();
+            entity.HasOne(x => x.Stock)
+                .WithMany()
+                .HasForeignKey(x => x.StockId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<UserTrackedStock>(entity =>

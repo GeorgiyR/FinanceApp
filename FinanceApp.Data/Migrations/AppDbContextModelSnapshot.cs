@@ -1867,6 +1867,35 @@ namespace FinanceApp.Data.Migrations
                     b.ToTable("StockMetadataIndustryMappings");
                 });
 
+            modelBuilder.Entity("FinanceApp.Core.Models.StockSplit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<decimal>("Factor")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<DateTime>("SplitDate")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("StockId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StockId", "SplitDate")
+                        .IsUnique();
+
+                    b.ToTable("StockSplits");
+                });
+
             modelBuilder.Entity("FinanceApp.Core.Models.SystemProcessRun", b =>
                 {
                     b.Property<long>("Id")
@@ -2297,6 +2326,17 @@ namespace FinanceApp.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Industry");
+                });
+
+            modelBuilder.Entity("FinanceApp.Core.Models.StockSplit", b =>
+                {
+                    b.HasOne("FinanceApp.Core.Models.Stock", "Stock")
+                        .WithMany()
+                        .HasForeignKey("StockId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Stock");
                 });
 
             modelBuilder.Entity("FinanceApp.Core.Models.Transaction", b =>

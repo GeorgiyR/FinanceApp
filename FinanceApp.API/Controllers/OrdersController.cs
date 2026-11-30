@@ -113,6 +113,33 @@ public class OrdersController : ControllerBase
             .GroupBy(i => i.StockId)
             .ToDictionary(g => g.Key, g => g.First().Stock!);
 
+        var tradingStockIds = orders.Select(o => o.StockId)
+            .Concat(positionItems.Select(i => i.StockId))
+            .Distinct()
+            .ToList();
+        var tradingIsins = orders.Select(o => o.Stock?.Isin)
+            .Concat(positionItems.Select(i => i.Stock?.Isin))
+            .Where(isin => !string.IsNullOrWhiteSpace(isin))
+            .Select(isin => isin!)
+            .Distinct()
+            .ToList();
+        var splits = await _context.StockSplits
+            .AsNoTracking()
+            .Include(x => x.Stock)
+            .Where(x => tradingStockIds.Contains(x.StockId)
+                || (x.Stock!.Isin != null && tradingIsins.Contains(x.Stock.Isin)))
+            .ToListAsync();
+        var splitsByTradingKey = splits
+            .GroupBy(x => !string.IsNullOrWhiteSpace(x.Stock?.Isin)
+                ? x.Stock!.Isin!
+                : $"stock:{x.StockId}")
+            .ToDictionary(
+                g => g.Key,
+                g => g.GroupBy(x => (x.SplitDate.Date, x.Factor))
+                    .Select(x => x.First())
+                    .OrderBy(x => x.SplitDate)
+                    .ToList());
+
         var result = new List<TradingStockDto>();
         foreach (var group in orders.GroupBy(GetTradingKey))
         {
@@ -157,6 +184,11 @@ public class OrdersController : ControllerBase
 
             if (!groupOrders.Any(o => o.Side == OrderSide.Buy) && transferredQuantity <= 0m) continue;
 
+            var groupSplits = splitsByTradingKey.TryGetValue(group.Key, out var knownSplits)
+                ? knownSplits
+                : [];
+            var splitIndex = 0;
+
             decimal quantity = 0m;
             decimal averageBuyPrice = usePositionCost ? positionAverageBuy : 0m;
             DateTime? lastBuyAt = null;
@@ -166,6 +198,24 @@ public class OrdersController : ControllerBase
             {
                 var price = order.AverageFillPrice ?? order.Price;
                 var executedAt = order.ExecutedAt ?? order.CreatedAt;
+
+                if (!usePositionCost)
+                {
+                    // Apply splits that became effective before this order: the running
+                    // average is then already expressed in the order's share units.
+                    while (splitIndex < groupSplits.Count
+                        && groupSplits[splitIndex].SplitDate.Date <= executedAt.Date)
+                    {
+                        var factor = groupSplits[splitIndex].Factor;
+                        if (factor > 0m && quantity > 0m)
+                        {
+                            averageBuyPrice /= factor;
+                            quantity *= factor;
+                        }
+                        splitIndex++;
+                    }
+                }
+
                 if (order.Side == OrderSide.Buy)
                 {
                     var buyQuantity = order.Quantity;
@@ -185,18 +235,45 @@ public class OrdersController : ControllerBase
                 if (price <= 0m) continue;
 
                 var soldQuantityPerOrder = order.Quantity;
-                var difference = price - averageBuyPrice;
+                var costBasis = averageBuyPrice;
+                if (usePositionCost)
+                {
+                    // The position's BuyPrice is expressed in today's post-split shares.
+                    // For a sale before a later split, convert it back to that date's units.
+                    foreach (var split in groupSplits.Where(x => x.SplitDate.Date > executedAt.Date))
+                    {
+                        if (split.Factor > 0m) costBasis *= split.Factor;
+                    }
+                }
+
+                var difference = price - costBasis;
                 sales.Add(new TradingSaleDto
                 {
                     Date = executedAt,
                     LastBuyAt = lastBuyAt,
                     UnitPrice = price,
                     Quantity = soldQuantityPerOrder,
-                    AverageBuyPrice = averageBuyPrice,
+                    AverageBuyPrice = costBasis,
                     DifferencePerUnit = difference,
                     ProfitLoss = difference * soldQuantityPerOrder,
                 });
                 quantity = Math.Max(0m, quantity - soldQuantityPerOrder);
+            }
+
+            if (!usePositionCost)
+            {
+                // Bring the displayed average to current share units as well.
+                while (splitIndex < groupSplits.Count
+                    && groupSplits[splitIndex].SplitDate.Date <= DateTime.UtcNow.Date)
+                {
+                    var factor = groupSplits[splitIndex].Factor;
+                    if (factor > 0m && quantity > 0m)
+                    {
+                        averageBuyPrice /= factor;
+                        quantity *= factor;
+                    }
+                    splitIndex++;
+                }
             }
 
             positionStockByIsin.TryGetValue(group.Key, out var positionStock);

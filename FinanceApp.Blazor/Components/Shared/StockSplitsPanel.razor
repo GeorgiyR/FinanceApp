@@ -1,0 +1,310 @@
+@using System.Globalization
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using System.Text.Json
+@inject IHttpClientFactory HttpClientFactory
+@inject IJSRuntime JS
+@inject UiLanguageService L
+
+<section class="stock-splits-panel">
+    <div class="stock-splits-heading">
+        <div>
+            <h2>@L.T("splits.title")</h2>
+            <p>@L.T("splits.subtitle")</p>
+        </div>
+    </div>
+
+    <form class="stock-splits-form" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+        <label>
+            <span>@L.T("splits.stock")</span>
+            <select @bind="_form.StockId" disabled="@_saving">
+                <option value="">@L.T("splits.chooseStock")</option>
+                @foreach (var stock in _stocks)
+                {
+                    <option value="@stock.Id">@stock.Ticker — @stock.Name</option>
+                }
+            </select>
+        </label>
+        <label>
+            <span>@L.T("splits.date")</span>
+            <input type="date" @bind="_form.SplitDate" disabled="@_saving" />
+        </label>
+        <label>
+            <span>@L.T("splits.factor")</span>
+            <input type="number" step="0.000001" min="0.000001" @bind="_form.Factor" disabled="@_saving" />
+        </label>
+        <div class="stock-splits-form-actions">
+            <button type="submit" class="portfolio-primary-button" disabled="@_saving">
+                @(_editingId is null ? L.T("splits.add") : L.T("splits.save"))
+            </button>
+            @if (_editingId is not null)
+            {
+                <button type="button" class="dialog-secondary-button" @onclick="CancelEdit" disabled="@_saving">@L.T("splits.cancel")</button>
+            }
+        </div>
+    </form>
+    <p class="stock-splits-hint">@L.T("splits.factorHint")</p>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="portfolio-state portfolio-state-error" role="alert">@_error</div>
+    }
+    else if (_loading)
+    {
+        <div class="portfolio-state">@L.T("splits.loading")</div>
+    }
+    else if (_splits.Count == 0)
+    {
+        <div class="portfolio-state">@L.T("splits.empty")</div>
+    }
+    else
+    {
+        <div class="positions-table-wrap">
+            <table class="positions-table stock-splits-table">
+                <thead>
+                    <tr>
+                        <th>@L.T("table.ticker")</th>
+                        <th>@L.T("table.name")</th>
+                        <th>@L.T("splits.date")</th>
+                        <th class="numeric">@L.T("splits.factor")</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var split in _splits)
+                    {
+                        <tr>
+                            <td>@split.Ticker</td>
+                            <td>@split.Name</td>
+                            <td>@split.SplitDate.ToString("dd.MM.yyyy", RussianCulture)</td>
+                            <td class="numeric">@split.Factor.ToString("0.######", RussianCulture)</td>
+                            <td class="stock-splits-actions">
+                                <button type="button" class="stocks-toolbar-button" @onclick="() => BeginEdit(split)" disabled="@_saving">@L.T("splits.edit")</button>
+                                <button type="button" class="stocks-toolbar-button stock-splits-delete" @onclick="() => DeleteAsync(split)" disabled="@_saving">@L.T("splits.delete")</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private static readonly CultureInfo RussianCulture = CultureInfo.GetCultureInfo("ru-RU");
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { PropertyNameCaseInsensitive = true };
+    private readonly List<StockSplitViewModel> _splits = [];
+    private readonly List<StockOptionViewModel> _stocks = [];
+    private readonly SplitForm _form = new();
+    private bool _loading = true;
+    private bool _saving;
+    private string? _error;
+    private int? _editingId;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null)
+            {
+                _error = L.T("splits.login");
+                return;
+            }
+
+            var splitsTask = client.GetAsync("stock-splits");
+            var stocksTask = client.GetAsync("Stocks/tracked");
+            await Task.WhenAll(splitsTask, stocksTask);
+
+            using var splitsResponse = await splitsTask;
+            using var stocksResponse = await stocksTask;
+            if (!splitsResponse.IsSuccessStatusCode)
+            {
+                _error = $"{L.T("splits.error")} (HTTP {(int)splitsResponse.StatusCode}).";
+                return;
+            }
+
+            _splits.Clear();
+            _splits.AddRange(await splitsResponse.Content.ReadFromJsonAsync<List<StockSplitViewModel>>(JsonOptions) ?? []);
+            _stocks.Clear();
+            if (stocksResponse.IsSuccessStatusCode)
+            {
+                _stocks.AddRange(await stocksResponse.Content.ReadFromJsonAsync<List<StockOptionViewModel>>(JsonOptions) ?? []);
+            }
+        }
+        catch (Exception)
+        {
+            _error = L.T("splits.error");
+        }
+        finally
+        {
+            _loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void BeginEdit(StockSplitViewModel split)
+    {
+        _editingId = split.Id;
+        _form.StockId = split.StockId;
+        _form.SplitDate = split.SplitDate.Date;
+        _form.Factor = split.Factor;
+        _error = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = null;
+        ResetForm();
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        if (_form.StockId is not int stockId)
+        {
+            _error = L.T("splits.chooseStockError");
+            return;
+        }
+        if (_form.Factor is not decimal factor || factor <= 0m)
+        {
+            _error = L.T("splits.factorError");
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null)
+            {
+                _error = L.T("splits.login");
+                return;
+            }
+
+            var payload = new { stockId, splitDate = _form.SplitDate.Date, factor };
+            using var response = _editingId is int id
+                ? await client.PutAsJsonAsync($"stock-splits/{id}", payload)
+                : await client.PostAsJsonAsync("stock-splits", payload);
+            if (!response.IsSuccessStatusCode)
+            {
+                _error = await ReadErrorAsync(response);
+                return;
+            }
+
+            _editingId = null;
+            ResetForm();
+            await LoadAsync();
+        }
+        catch (Exception)
+        {
+            _error = L.T("splits.saveError");
+        }
+        finally
+        {
+            _saving = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task DeleteAsync(StockSplitViewModel split)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", L.T("splits.confirmDelete")))
+        {
+            return;
+        }
+
+        _saving = true;
+        _error = null;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null)
+            {
+                _error = L.T("splits.login");
+                return;
+            }
+
+            using var response = await client.DeleteAsync($"stock-splits/{split.Id}");
+            if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+            {
+                _error = await ReadErrorAsync(response);
+                return;
+            }
+
+            if (_editingId == split.Id)
+            {
+                _editingId = null;
+                ResetForm();
+            }
+            await LoadAsync();
+        }
+        catch (Exception)
+        {
+            _error = L.T("splits.saveError");
+        }
+        finally
+        {
+            _saving = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ResetForm()
+    {
+        _form.StockId = null;
+        _form.SplitDate = DateTime.Today;
+        _form.Factor = null;
+    }
+
+    private async Task<string> ReadErrorAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        return string.IsNullOrWhiteSpace(body)
+            ? $"{L.T("splits.saveError")} (HTTP {(int)response.StatusCode})."
+            : $"{L.T("splits.saveError")}: {body}";
+    }
+
+    private async Task<HttpClient?> CreateAuthenticatedClientAsync()
+    {
+        var module = await JS.InvokeAsync<IJSObjectReference>("import", "./portfolioApi.js");
+        string? token;
+        try { token = await module.InvokeAsync<string?>("getToken"); }
+        finally { await module.DisposeAsync(); }
+        if (string.IsNullOrWhiteSpace(token)) return null;
+
+        var client = HttpClientFactory.CreateClient("FinanceApi");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private sealed class SplitForm
+    {
+        public int? StockId { get; set; }
+        public DateTime SplitDate { get; set; } = DateTime.Today;
+        public decimal? Factor { get; set; }
+    }
+
+    private sealed class StockSplitViewModel
+    {
+        public int Id { get; set; }
+        public int StockId { get; set; }
+        public string Ticker { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string? Isin { get; set; }
+        public DateTime SplitDate { get; set; }
+        public decimal Factor { get; set; }
+    }
+
+    private sealed class StockOptionViewModel
+    {
+        public int Id { get; set; }
+        public string Ticker { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+    }
+}

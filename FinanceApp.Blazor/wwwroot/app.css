@@ -1135,3 +1135,20 @@ a { color: inherit; text-decoration: none; }
 .trading-sales-table th { background: #eef4ff; color: #344054; }
 .trading-sales-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .trading-sales-empty { padding: 10px 14px; color: #697586; }
+.stock-splits-panel { margin-top: 28px; padding-top: 22px; border-top: 1px solid #d6e0ee; }
+.stock-splits-heading h2 { margin: 0 0 4px; font-size: 20px; color: #172b4d; }
+.stock-splits-heading p { margin: 0 0 14px; color: #697586; font-size: 13px; }
+.stock-splits-form { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.stock-splits-form label { display: flex; flex-direction: column; gap: 5px; color: #566477; font-size: 13px; }
+.stock-splits-form select, .stock-splits-form input { min-width: 170px; padding: 8px 10px; border: 1px solid #c7d3e3; border-radius: 8px; background: #fff; color: #172b4d; font-size: 14px; }
+.stock-splits-form-actions { display: flex; gap: 8px; }
+.stock-splits-hint { margin: 0 0 16px; color: #697586; font-size: 12px; }
+.stock-splits-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.stock-splits-table th, .stock-splits-table td { padding: 8px 10px; border: 1px solid #00327F; text-align: left; }
+.stock-splits-table th { background: #f8fafc; color: #566477; }
+.stock-splits-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.stock-splits-actions { display: flex; gap: 6px; white-space: nowrap; }
+.stock-splits-delete { color: #b42318; }
+@media (max-width: 720px) {
+    .stock-splits-form label, .stock-splits-form select, .stock-splits-form input { width: 100%; min-width: 0; }
+}
