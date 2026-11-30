@@ -49,6 +49,72 @@ public class OrdersController : ControllerBase
         return Ok(orders.Select(OrderDto.FromEntity).ToList());
     }
 
+    [HttpGet("trading")]
+    public async Task<ActionResult<IReadOnlyList<TradingStockDto>>> GetTrading(int portfolioId)
+    {
+        if (!await PortfolioBelongsToUser(portfolioId)) return NotFound();
+
+        var orders = await _context.Orders
+            .AsNoTracking()
+            .Where(o => o.PortfolioId == portfolioId && o.Status == OrderStatus.Executed)
+            .Include(o => o.Stock)
+            .OrderBy(o => o.ExecutedAt ?? o.CreatedAt)
+            .ThenBy(o => o.Id)
+            .ToListAsync();
+
+        var result = new List<TradingStockDto>();
+        foreach (var group in orders.GroupBy(o => o.StockId))
+        {
+            var groupOrders = group.ToList();
+            if (!groupOrders.Any(o => o.Side == OrderSide.Buy)) continue;
+
+            decimal quantity = 0m;
+            decimal averageBuyPrice = 0m;
+            var sales = new List<TradingSaleDto>();
+
+            foreach (var order in groupOrders)
+            {
+                var price = order.AverageFillPrice ?? order.Price;
+                if (order.Side == OrderSide.Buy)
+                {
+                    var buyQuantity = order.Quantity;
+                    averageBuyPrice = quantity <= 0m
+                        ? price
+                        : (quantity * averageBuyPrice + buyQuantity * price) / (quantity + buyQuantity);
+                    quantity += buyQuantity;
+                    continue;
+                }
+
+                var soldQuantity = order.Quantity;
+                var difference = price - averageBuyPrice;
+                sales.Add(new TradingSaleDto
+                {
+                    Date = order.ExecutedAt ?? order.CreatedAt,
+                    UnitPrice = price,
+                    Quantity = soldQuantity,
+                    AverageBuyPrice = averageBuyPrice,
+                    DifferencePerUnit = difference,
+                    ProfitLoss = difference * soldQuantity,
+                });
+                quantity = Math.Max(0m, quantity - soldQuantity);
+            }
+
+            result.Add(new TradingStockDto
+            {
+                StockId = group.Key,
+                Ticker = groupOrders[0].Stock?.Ticker ?? string.Empty,
+                Name = groupOrders[0].Stock?.Name ?? string.Empty,
+                SalesCount = sales.Count,
+                TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
+                RemainingQuantity = quantity,
+                AverageBuyPrice = averageBuyPrice,
+                Sales = sales.OrderByDescending(x => x.Date).ToList(),
+            });
+        }
+
+        return Ok(result.OrderBy(x => x.Ticker).ToList());
+    }
+
     [HttpPost]
     public async Task<ActionResult<OrderDto>> Create(int portfolioId, CreateOrderDto dto)
     {
@@ -438,4 +504,26 @@ public class UpdateOrderDto
     public decimal? StopLoss { get; set; }
     public decimal? StopMarket { get; set; }
     public DateTime? ExpiresAt { get; set; }
+}
+
+public sealed class TradingSaleDto
+{
+    public DateTime? Date { get; init; }
+    public decimal UnitPrice { get; init; }
+    public decimal Quantity { get; init; }
+    public decimal AverageBuyPrice { get; init; }
+    public decimal DifferencePerUnit { get; init; }
+    public decimal ProfitLoss { get; init; }
+}
+
+public sealed class TradingStockDto
+{
+    public int StockId { get; init; }
+    public string Ticker { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public int SalesCount { get; init; }
+    public decimal TotalProfitLoss { get; init; }
+    public decimal RemainingQuantity { get; init; }
+    public decimal AverageBuyPrice { get; init; }
+    public IReadOnlyList<TradingSaleDto> Sales { get; init; } = [];
 }
