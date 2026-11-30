@@ -42,7 +42,7 @@ else
                         </td>
                         <td class="trading-stock-name">@stock.Name</td>
                         <td class="numeric">@stock.SalesCount</td>
-                        <td class="numeric">@stock.RemainingQuantity.ToString("N2", RussianCulture)</td>
+                        <td class="numeric">@stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
                         <td class="numeric @ProfitClass(stock.TotalProfitLoss)">@FormatSignedMoney(stock.TotalProfitLoss)</td>
                     </tr>
                     @if (_expandedStockId == stock.StockId)

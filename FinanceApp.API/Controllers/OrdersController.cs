@@ -82,9 +82,22 @@ public class OrdersController : ControllerBase
             .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin))
             .GroupBy(i => i.Stock!.Isin!)
             .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
+        var positionQuantityByStockId = positionItems
+            .GroupBy(i => i.StockId)
+            .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
         var positionAverageBuyByIsin = positionItems
             .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin) && i.BuyPrice > 0m)
             .GroupBy(i => i.Stock!.Isin!)
+            .ToDictionary(g => g.Key, g =>
+            {
+                var totalQuantity = g.Sum(i => i.Quantity);
+                return totalQuantity > 0m
+                    ? g.Sum(i => i.Quantity * i.BuyPrice) / totalQuantity
+                    : 0m;
+            });
+        var positionAverageBuyByStockId = positionItems
+            .Where(i => i.BuyPrice > 0m)
+            .GroupBy(i => i.StockId)
             .ToDictionary(g => g.Key, g =>
             {
                 var totalQuantity = g.Sum(i => i.Quantity);
@@ -96,18 +109,40 @@ public class OrdersController : ControllerBase
             .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin))
             .GroupBy(i => i.Stock!.Isin!)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(i => i.Quantity).First().Stock!);
+        var positionStockByStockId = positionItems
+            .GroupBy(i => i.StockId)
+            .ToDictionary(g => g.Key, g => g.First().Stock!);
 
         var result = new List<TradingStockDto>();
         foreach (var group in orders.GroupBy(GetTradingKey))
         {
             var groupOrders = group.ToList();
 
+            var positionStockIds = groupOrders
+                .Select(o => o.StockId)
+                .Distinct()
+                .Where(positionQuantityByStockId.ContainsKey)
+                .ToList();
+
             var positionQuantity = positionQuantityByIsin.TryGetValue(group.Key, out var knownPosition)
                 ? knownPosition
-                : (decimal?)null;
+                : positionStockIds.Count > 0
+                    ? positionStockIds.Sum(stockId => positionQuantityByStockId[stockId])
+                    : (decimal?)null;
+
             var positionAverageBuy = positionAverageBuyByIsin.TryGetValue(group.Key, out var knownAverage)
                 ? knownAverage
                 : 0m;
+            if (positionAverageBuy <= 0m && positionStockIds.Count > 0)
+            {
+                var totalQuantity = positionStockIds.Sum(stockId => positionQuantityByStockId[stockId]);
+                if (totalQuantity > 0m)
+                {
+                    positionAverageBuy = positionStockIds
+                        .Sum(stockId => positionQuantityByStockId[stockId] * positionAverageBuyByStockId.GetValueOrDefault(stockId))
+                        / totalQuantity;
+                }
+            }
 
             // Shares can arrive through a depot transfer: they have no buy order but
             // are part of the current position and its average purchase price.
@@ -165,6 +200,10 @@ public class OrdersController : ControllerBase
             }
 
             positionStockByIsin.TryGetValue(group.Key, out var positionStock);
+            if (positionStock is null && positionStockIds.Count > 0)
+            {
+                positionStock = positionStockByStockId[positionStockIds[0]];
+            }
 
             result.Add(new TradingStockDto
             {
@@ -174,7 +213,7 @@ public class OrdersController : ControllerBase
                 Name = positionStock?.Name ?? groupOrders[0].Stock?.Name ?? string.Empty,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
-                RemainingQuantity = positionQuantity ?? quantity,
+                RemainingQuantity = positionQuantity ?? 0m,
                 AverageBuyPrice = averageBuyPrice,
                 Sales = sales.OrderByDescending(x => x.Date).ToList(),
             });
