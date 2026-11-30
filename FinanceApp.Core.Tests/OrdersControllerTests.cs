@@ -441,6 +441,37 @@ public class OrdersControllerTests
         Assert.Equal(110m, item.BuyPrice);
     }
 
+    [Fact]
+    public async Task GetTrading_ComputesAverageBuyPriceAndSales()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 1, Ticker = "AAPL", Name = "Apple", CommonName = "Apple", Exchange = StockExchanges.Nasdaq, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 120m, ExecutedAt = new DateTime(2025, 2, 1) },
+            new Order { Id = 3, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, ExecutedAt = new DateTime(2025, 3, 1) },
+            new Order { Id = 4, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 15m, FilledQuantity = 15m, AverageFillPrice = 140m, ExecutedAt = new DateTime(2025, 4, 1) });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var items = Assert.IsAssignableFrom<IReadOnlyList<TradingStockDto>>(ok.Value).ToList();
+        var item = Assert.Single(items);
+        Assert.Equal("AAPL", item.Ticker);
+        Assert.Equal(2, item.SalesCount);
+        Assert.Equal(110m, item.AverageBuyPrice);
+        Assert.Equal(650m, item.TotalProfitLoss);
+        Assert.Equal(0m, item.RemainingQuantity);
+        var firstSale = Assert.Single(item.Sales.Where(x => x.Date == new DateTime(2025, 3, 1)));
+        Assert.Equal(110m, firstSale.AverageBuyPrice);
+        Assert.Equal(40m, firstSale.DifferencePerUnit);
+        Assert.Equal(200m, firstSale.ProfitLoss);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
