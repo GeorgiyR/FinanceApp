@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,15 +18,18 @@ public class OrdersController : ControllerBase
     private readonly AppDbContext _context;
     private readonly IOrderExecutionService _executionService;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger<OrdersController>? _logger;
 
     public OrdersController(
         AppDbContext context,
         IOrderExecutionService executionService,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ILogger<OrdersController>? logger = null)
     {
         _context = context;
         _executionService = executionService;
         _timeProvider = timeProvider;
+        _logger = logger;
     }
 
     private int GetUserId() => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -123,12 +127,23 @@ public class OrdersController : ControllerBase
             .Select(isin => isin!)
             .Distinct()
             .ToList();
-        var splits = await _context.StockSplits
-            .AsNoTracking()
-            .Include(x => x.Stock)
-            .Where(x => tradingStockIds.Contains(x.StockId)
-                || (x.Stock!.Isin != null && tradingIsins.Contains(x.Stock.Isin)))
-            .ToListAsync();
+        List<StockSplit> splits;
+        try
+        {
+            splits = await _context.StockSplits
+                .AsNoTracking()
+                .Include(x => x.Stock)
+                .Where(x => tradingStockIds.Contains(x.StockId)
+                    || (x.Stock!.Isin != null && tradingIsins.Contains(x.Stock.Isin)))
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            // Splits are optional enrichment. If the migration was not applied yet,
+            // trading must still work — just without split adjustments.
+            _logger?.LogWarning(ex, "Could not load stock splits; trading will ignore splits.");
+            splits = [];
+        }
         var splitsByTradingKey = splits
             .GroupBy(x => !string.IsNullOrWhiteSpace(x.Stock?.Isin)
                 ? x.Stock!.Isin!
