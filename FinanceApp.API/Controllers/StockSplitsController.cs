@@ -43,11 +43,6 @@ public class StockSplitsController : ControllerBase
         }
 
         var splitDate = dto.SplitDate.Date;
-        if (await _context.StockSplits.AnyAsync(x => x.StockId == dto.StockId && x.SplitDate == splitDate))
-        {
-            return Conflict("A split with this date already exists for the stock.");
-        }
-
         var split = new StockSplit
         {
             StockId = dto.StockId,
@@ -77,11 +72,6 @@ public class StockSplitsController : ControllerBase
         }
 
         var splitDate = dto.SplitDate.Date;
-        if (await _context.StockSplits.AnyAsync(x => x.Id != id && x.StockId == dto.StockId && x.SplitDate == splitDate))
-        {
-            return Conflict("A split with this date already exists for the stock.");
-        }
-
         split.StockId = dto.StockId;
         split.SplitDate = splitDate;
         split.Factor = dto.Factor;

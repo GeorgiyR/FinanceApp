@@ -656,7 +656,7 @@ public class AppDbContext : DbContext
         {
             entity.ToTable("stocksplits");
             entity.Property(x => x.Factor).HasPrecision(18, 6);
-            entity.HasIndex(x => new { x.StockId, x.SplitDate }).IsUnique();
+            entity.HasIndex(x => new { x.StockId, x.SplitDate });
             entity.HasOne(x => x.Stock)
                 .WithMany()
                 .HasForeignKey(x => x.StockId)

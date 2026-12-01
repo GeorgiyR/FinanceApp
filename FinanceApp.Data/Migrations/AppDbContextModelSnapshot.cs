@@ -1890,10 +1890,9 @@ namespace FinanceApp.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("StockId", "SplitDate")
-                        .IsUnique();
+                    b.HasIndex("StockId", "SplitDate");
 
-                    b.ToTable("stocksplits");
+                    b.ToTable("stocksplits", (string)null);
                 });
 
             modelBuilder.Entity("FinanceApp.Core.Models.SystemProcessRun", b =>

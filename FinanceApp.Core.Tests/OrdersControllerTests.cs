@@ -577,6 +577,31 @@ public class OrdersControllerTests
         Assert.Equal(-450m, transferSale.ProfitLoss);
     }
 
+    [Fact]
+    public async Task GetTrading_AppliesSeveralSplitsOfTheSameStock()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 40, Ticker = "MULTI", Isin = "US0000000040", Name = "Multi Split", CommonName = "Multi Split", Exchange = StockExchanges.Nyse, CurrentPrice = 75m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 40, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 400m, Price = 400m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 40, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 75m, Price = 75m, ExecutedAt = new DateTime(2025, 6, 1) });
+        context.StockSplits.AddRange(
+            new StockSplit { Id = 1, StockId = 40, SplitDate = new DateTime(2025, 3, 1), Factor = 4m },
+            new StockSplit { Id = 2, StockId = 40, SplitDate = new DateTime(2025, 5, 1), Factor = 2m });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var item = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        var sale = Assert.Single(item.Sales);
+        Assert.Equal(50m, sale.AverageBuyPrice);
+        Assert.Equal(25m, sale.DifferencePerUnit);
+        Assert.Equal(250m, sale.ProfitLoss);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
