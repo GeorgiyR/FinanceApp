@@ -62,6 +62,7 @@ else
                                                 <th>@L.T("trading.saleDate")</th>
                                                 <th class="numeric">@L.T("trading.avgBuy")</th>
                                                 <th class="numeric">@L.T("trading.salePrice")</th>
+                                                <th class="numeric">@L.T("trading.totalPrice")</th>
                                                 <th class="numeric">@L.T("trading.difference")</th>
                                                 <th class="numeric">@L.T("table.quantity")</th>
                                                 <th class="numeric">@L.T("trading.result")</th>
@@ -75,6 +76,7 @@ else
                                                     <td>@(sale.Date is DateTime date ? date.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
                                                     <td class="numeric">@FormatMoney(sale.AverageBuyPrice)</td>
                                                     <td class="numeric">@FormatMoney(sale.UnitPrice)</td>
+                                                    <td class="numeric">@(sale.TotalPrice is decimal totalPrice ? FormatMoney(totalPrice) : "—")</td>
                                                     <td class="numeric @ProfitClass(sale.DifferencePerUnit)">@FormatSignedMoney(sale.DifferencePerUnit)</td>
                                                     <td class="numeric">@sale.Quantity.ToString("N2", RussianCulture)</td>
                                                     <td class="numeric @ProfitClass(sale.ProfitLoss)">@FormatSignedMoney(sale.ProfitLoss)</td>
@@ -171,6 +173,7 @@ else
         public DateTime? Date { get; set; }
         public DateTime? LastBuyAt { get; set; }
         public decimal UnitPrice { get; set; }
+        public decimal? TotalPrice { get; set; }
         public decimal Quantity { get; set; }
         public decimal AverageBuyPrice { get; set; }
         public decimal DifferencePerUnit { get; set; }

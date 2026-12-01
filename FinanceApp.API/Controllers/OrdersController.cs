@@ -46,6 +46,24 @@ public class OrdersController : ControllerBase
             ? order.Stock!.Isin
             : $"stock:{order.StockId}";
 
+    private static string GetTransactionTradingKey(Transaction transaction, IReadOnlyDictionary<int, string> stockKeyById)
+    {
+        if (transaction.StockId is int stockId && stockKeyById.TryGetValue(stockId, out var key))
+        {
+            return key;
+        }
+        if (transaction.InstrumentCodeType == InstrumentCodeType.ISIN
+            && !string.IsNullOrWhiteSpace(transaction.InstrumentCode))
+        {
+            return transaction.InstrumentCode.Trim();
+        }
+        if (transaction.Stock is not null)
+        {
+            return GetTradingKey(new Order { StockId = transaction.StockId ?? 0, Stock = transaction.Stock });
+        }
+        return string.Empty;
+    }
+
     /// <summary>
     /// Cumulative factor of all splits that happened after the given date. Used to
     /// express historical prices and quantities in today's (post-split) share units:
@@ -149,6 +167,31 @@ public class OrdersController : ControllerBase
         var positionStockByStockId = positionItems
             .GroupBy(i => i.StockId)
             .ToDictionary(g => g.Key, g => g.First().Stock!);
+
+        // The booking amount of a sale lives in Transactions, not in Orders. Prefer
+        // the explicit order link; legacy imports without it are matched by ISIN,
+        // quantity and unit price.
+        var sellTransactions = await _context.Transactions
+            .AsNoTracking()
+            .Where(t => t.PortfolioId == portfolioId && t.Type == TransactionType.Sell)
+            .Include(t => t.Stock)
+            .OrderBy(t => t.CreatedAt)
+            .ThenBy(t => t.Id)
+            .ToListAsync();
+        var transactionsByOrderId = sellTransactions
+            .Where(t => t.OrderId.HasValue)
+            .GroupBy(t => t.OrderId!.Value)
+            .ToDictionary(g => g.Key, g => g.First());
+        var stockKeyById = new Dictionary<int, string>();
+        foreach (var order in orders.Where(o => o.Stock is not null))
+        {
+            stockKeyById.TryAdd(order.StockId, GetTradingKey(order));
+        }
+        foreach (var item in positionItems.Where(i => i.Stock is not null))
+        {
+            stockKeyById.TryAdd(item.StockId, GetTradingKey(new Order { StockId = item.StockId, Stock = item.Stock }));
+        }
+        var usedTransactionIds = new HashSet<int>();
 
         var tradingStockIds = orders.Select(o => o.StockId)
             .Concat(positionItems.Select(i => i.StockId))
@@ -271,11 +314,39 @@ public class OrdersController : ControllerBase
 
                 var costBasis = averageBuyPrice;
                 var difference = price - costBasis;
+
+                Transaction? booking = null;
+                if (transactionsByOrderId.TryGetValue(order.Id, out var linkedBooking)
+                    && !usedTransactionIds.Contains(linkedBooking.Id))
+                {
+                    booking = linkedBooking;
+                }
+                else
+                {
+                    var candidates = sellTransactions
+                        .Where(t => !usedTransactionIds.Contains(t.Id)
+                            && string.Equals(GetTransactionTradingKey(t, stockKeyById), group.Key, StringComparison.OrdinalIgnoreCase)
+                            && (t.Quantity is null || Math.Abs(t.Quantity.Value - order.Quantity) <= 0.0000001m))
+                        .ToList();
+                    booking = candidates
+                        .Where(t => t.UnitPrice is null || Math.Abs(t.UnitPrice.Value - rawPrice) <= 0.02m)
+                        .OrderBy(t => Math.Abs((t.CreatedAt - executedAt).TotalDays))
+                        .FirstOrDefault()
+                        ?? candidates
+                            .OrderBy(t => Math.Abs((t.CreatedAt - executedAt).TotalDays))
+                            .FirstOrDefault();
+                }
+                if (booking is not null)
+                {
+                    usedTransactionIds.Add(booking.Id);
+                }
+
                 sales.Add(new TradingSaleDto
                 {
                     Date = executedAt,
                     LastBuyAt = lastBuyAt,
                     UnitPrice = price,
+                    TotalPrice = booking?.Amount,
                     Quantity = orderQuantity,
                     AverageBuyPrice = costBasis,
                     DifferencePerUnit = difference,
@@ -703,6 +774,7 @@ public sealed class TradingSaleDto
     public DateTime? Date { get; init; }
     public DateTime? LastBuyAt { get; init; }
     public decimal UnitPrice { get; init; }
+    public decimal? TotalPrice { get; init; }
     public decimal Quantity { get; init; }
     public decimal AverageBuyPrice { get; init; }
     public decimal DifferencePerUnit { get; init; }
