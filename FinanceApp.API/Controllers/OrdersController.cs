@@ -262,12 +262,19 @@ public class OrdersController : ControllerBase
                 }
             }
 
+            var groupSplits = splitsByTradingKey.TryGetValue(group.Key, out var knownSplits)
+                ? knownSplits
+                : [];
+
             // Shares can arrive through a depot transfer: they have no buy order but
-            // are part of the current position and its average purchase price.
-            var boughtQuantity = groupOrders.Where(o => o.Side == OrderSide.Buy).Sum(o => o.Quantity);
+            // are part of the current position. Their cost comes from the position's
+            // average price; shares with real buy orders still use those orders.
+            var boughtQuantity = groupOrders
+                .Where(o => o.Side == OrderSide.Buy)
+                .Sum(o => o.Quantity * SplitFactorAfter(groupSplits, o.ExecutedAt ?? o.CreatedAt));
             var soldQuantity = groupOrders
                 .Where(o => o.Side != OrderSide.Buy && (o.AverageFillPrice ?? o.Price) > 0m)
-                .Sum(o => o.Quantity);
+                .Sum(o => o.Quantity * SplitFactorAfter(groupSplits, o.ExecutedAt ?? o.CreatedAt));
             var transferredQuantity = positionQuantity is decimal quantityInPosition
                 ? Math.Max(0m, quantityInPosition - (boughtQuantity - soldQuantity))
                 : 0m;
@@ -275,11 +282,7 @@ public class OrdersController : ControllerBase
 
             if (!groupOrders.Any(o => o.Side == OrderSide.Buy) && transferredQuantity <= 0m) continue;
 
-            var groupSplits = splitsByTradingKey.TryGetValue(group.Key, out var knownSplits)
-                ? knownSplits
-                : [];
-
-            decimal quantity = 0m;
+            decimal quantity = usePositionCost ? transferredQuantity : 0m;
             decimal averageBuyPrice = usePositionCost ? positionAverageBuy : 0m;
             DateTime? lastBuyAt = null;
             var sales = new List<TradingSaleDto>();
@@ -297,12 +300,9 @@ public class OrdersController : ControllerBase
 
                 if (order.Side == OrderSide.Buy)
                 {
-                    if (!usePositionCost)
-                    {
-                        averageBuyPrice = quantity <= 0m
-                            ? price
-                            : (quantity * averageBuyPrice + orderQuantity * price) / (quantity + orderQuantity);
-                    }
+                    averageBuyPrice = quantity <= 0m
+                        ? price
+                        : (quantity * averageBuyPrice + orderQuantity * price) / (quantity + orderQuantity);
                     quantity += orderQuantity;
                     lastBuyAt = executedAt;
                     continue;
