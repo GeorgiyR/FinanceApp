@@ -631,6 +631,33 @@ public class OrdersControllerTests
         Assert.Equal(-2500m, sale.ProfitLoss);
     }
 
+    [Fact]
+    public async Task GetTrading_CollapsesIdenticalDuplicateOrders()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.AddRange(
+            new Stock { Id = 60, Ticker = "NVDA", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Nyse, CurrentPrice = 70m, UpdatedAt = DateTime.UtcNow },
+            new Stock { Id = 61, Ticker = "NVD", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Frankfurt, CurrentPrice = 70m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 60, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 50m, Price = 50m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 60, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 60m, Price = 60m, ExecutedAt = new DateTime(2025, 2, 1) },
+            new Order { Id = 3, PortfolioId = 1, StockId = 61, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 60m, Price = 60m, ExecutedAt = new DateTime(2025, 2, 1) },
+            new Order { Id = 4, PortfolioId = 1, StockId = 61, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 60m, Price = 60m, ExecutedAt = new DateTime(2025, 2, 1) },
+            new Order { Id = 5, PortfolioId = 1, StockId = 61, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 2m, FilledQuantity = 2m, AverageFillPrice = 70m, Price = 70m, ExecutedAt = new DateTime(2025, 2, 1) });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal(2, stock.SalesCount);
+        Assert.Equal(90m, stock.TotalProfitLoss);
+        Assert.Equal(1, stock.Sales.Count(x => x.UnitPrice == 60m && x.Quantity == 5m));
+        Assert.Equal(40m, Assert.Single(stock.Sales, x => x.UnitPrice == 70m).ProfitLoss);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
