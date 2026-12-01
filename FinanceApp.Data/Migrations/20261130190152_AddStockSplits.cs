@@ -13,7 +13,7 @@ namespace FinanceApp.Data.Migrations
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
-                name: "StockSplits",
+                name: "stocksplits",
                 columns: table => new
                 {
                     Id = table.Column<int>(type: "int", nullable: false)
@@ -37,7 +37,7 @@ namespace FinanceApp.Data.Migrations
 
             migrationBuilder.CreateIndex(
                 name: "IX_StockSplits_StockId_SplitDate",
-                table: "StockSplits",
+                table: "stocksplits",
                 columns: new[] { "StockId", "SplitDate" },
                 unique: true);
         }
@@ -46,7 +46,7 @@ namespace FinanceApp.Data.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
-                name: "StockSplits");
+                name: "stocksplits");
         }
     }
 }

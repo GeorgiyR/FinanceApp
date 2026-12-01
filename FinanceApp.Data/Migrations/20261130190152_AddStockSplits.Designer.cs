@@ -1896,7 +1896,7 @@ namespace FinanceApp.Data.Migrations
                     b.HasIndex("StockId", "SplitDate")
                         .IsUnique();
 
-                    b.ToTable("StockSplits");
+                    b.ToTable("stocksplits");
                 });
 
             modelBuilder.Entity("FinanceApp.Core.Models.SystemProcessRun", b =>

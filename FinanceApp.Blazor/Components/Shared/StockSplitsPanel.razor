@@ -8,12 +8,15 @@
 @inject UiLanguageService L
 
 <section class="stock-splits-panel">
-    <div class="stock-splits-heading">
-        <div>
-            <h2>@L.T("splits.title")</h2>
-            <p>@L.T("splits.subtitle")</p>
+    @if (ShowHeading)
+    {
+        <div class="stock-splits-heading">
+            <div>
+                <h2>@L.T("splits.title")</h2>
+                <p>@L.T("splits.subtitle")</p>
+            </div>
         </div>
-    </div>
+    }
 
     <form class="stock-splits-form" @onsubmit="SaveAsync" @onsubmit:preventDefault>
         <label>
@@ -101,6 +104,8 @@
     private bool _saving;
     private string? _error;
     private int? _editingId;
+
+    [Parameter] public bool ShowHeading { get; set; } = true;
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 

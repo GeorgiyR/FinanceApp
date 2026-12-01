@@ -1,0 +1,15 @@
+@page "/stock-splits"
+@inject UiLanguageService L
+
+<PageTitle>Stockpilot</PageTitle>
+
+<div class="tracked-stocks-page directories-page">
+    <div class="tracked-stocks-heading">
+        <div>
+            <h1>@L.T("splits.title")</h1>
+            <p>@L.T("splits.subtitle")</p>
+        </div>
+    </div>
+
+    <StockSplitsPanel ShowHeading="false" />
+</div>

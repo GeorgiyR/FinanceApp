@@ -654,6 +654,7 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<StockSplit>(entity =>
         {
+            entity.ToTable("stocksplits");
             entity.Property(x => x.Factor).HasPrecision(18, 6);
             entity.HasIndex(x => new { x.StockId, x.SplitDate }).IsUnique();
             entity.HasOne(x => x.Stock)
