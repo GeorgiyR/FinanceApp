@@ -140,6 +140,13 @@
             if (stocksResponse.IsSuccessStatusCode)
             {
                 _stocks.AddRange(await stocksResponse.Content.ReadFromJsonAsync<List<StockOptionViewModel>>(JsonOptions) ?? []);
+                _stocks.Sort((left, right) =>
+                {
+                    var byName = string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase);
+                    return byName != 0
+                        ? byName
+                        : string.Compare(left.Ticker, right.Ticker, StringComparison.CurrentCultureIgnoreCase);
+                });
             }
         }
         catch (Exception)
