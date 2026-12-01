@@ -93,6 +93,21 @@ public class OrdersController : ControllerBase
             .ThenBy(o => o.Id)
             .ToListAsync();
 
+        // Legacy imports can contain the very same execution several times, sometimes
+        // attached to different catalog copies of the same ISIN. Collapse those exact
+        // duplicates so one real sale produces one trading row.
+        orders = orders
+            .GroupBy(o => (
+                Key: GetTradingKey(o),
+                o.Side,
+                Date: (o.ExecutedAt ?? o.CreatedAt).Date,
+                Price: o.AverageFillPrice ?? o.Price,
+                o.Quantity))
+            .Select(g => g.OrderBy(o => o.Id).First())
+            .OrderBy(o => o.ExecutedAt ?? o.CreatedAt)
+            .ThenBy(o => o.Id)
+            .ToList();
+
         // Current holdings are authoritative for the remaining quantity: shares can
         // arrive through a depot transfer, which has no buy order.
         var positionItems = await _context.PortfolioItems
