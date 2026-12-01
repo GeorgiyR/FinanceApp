@@ -341,16 +341,19 @@ public class OrdersController : ControllerBase
                     usedTransactionIds.Add(booking.Id);
                 }
 
+                var totalPrice = booking?.Amount;
                 sales.Add(new TradingSaleDto
                 {
                     Date = executedAt,
                     LastBuyAt = lastBuyAt,
                     UnitPrice = price,
-                    TotalPrice = booking?.Amount,
+                    TotalPrice = totalPrice,
                     Quantity = orderQuantity,
                     AverageBuyPrice = costBasis,
                     DifferencePerUnit = difference,
-                    ProfitLoss = difference * orderQuantity,
+                    // Booked total proceeds minus the cost of the sold quantity.
+                    // Without a transaction, fall back to the unit-price calculation.
+                    ProfitLoss = (totalPrice ?? price * orderQuantity) - costBasis * orderQuantity,
                 });
                 quantity = Math.Max(0m, quantity - orderQuantity);
             }

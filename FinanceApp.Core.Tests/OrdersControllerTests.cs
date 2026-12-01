@@ -663,6 +663,41 @@ public class OrdersControllerTests
         Assert.Equal(40m, Assert.Single(stock.Sales, x => x.UnitPrice == 70m).ProfitLoss);
     }
 
+    [Fact]
+    public async Task GetTrading_UsesTransactionTotalForProfitLoss()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 70, Ticker = "TOTAL", Isin = "US0000000070", Name = "Total Corp", CommonName = "Total Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 150m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 70, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 70, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) });
+        context.Transactions.Add(new Transaction
+        {
+            Id = 1,
+            PortfolioId = 1,
+            Type = TransactionType.Sell,
+            Amount = 900m,
+            SignedAmount = 900m,
+            StockId = 70,
+            OrderId = 2,
+            Quantity = 5m,
+            UnitPrice = 150m,
+            CreatedAt = new DateTime(2025, 2, 2),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        var sale = Assert.Single(stock.Sales);
+        Assert.Equal(900m, sale.TotalPrice);
+        Assert.Equal(400m, sale.ProfitLoss);
+        Assert.Equal(400m, stock.TotalProfitLoss);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
