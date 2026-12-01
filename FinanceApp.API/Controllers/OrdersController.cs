@@ -46,6 +46,24 @@ public class OrdersController : ControllerBase
             ? order.Stock!.Isin
             : $"stock:{order.StockId}";
 
+    /// <summary>
+    /// Cumulative factor of all splits that happened after the given date. Used to
+    /// express historical prices and quantities in today's (post-split) share units:
+    /// price / factor and quantity * factor keep profit/loss unchanged.
+    /// </summary>
+    private static decimal SplitFactorAfter(IReadOnlyList<StockSplit> splits, DateTime date)
+    {
+        var factor = 1m;
+        foreach (var split in splits)
+        {
+            if (split.SplitDate.Date > date.Date && split.Factor > 0m)
+            {
+                factor *= split.Factor;
+            }
+        }
+        return factor;
+    }
+
     [HttpGet]
     public async Task<ActionResult<IEnumerable<OrderDto>>> GetAll(int portfolioId)
     {
@@ -202,7 +220,6 @@ public class OrdersController : ControllerBase
             var groupSplits = splitsByTradingKey.TryGetValue(group.Key, out var knownSplits)
                 ? knownSplits
                 : [];
-            var splitIndex = 0;
 
             decimal quantity = 0m;
             decimal averageBuyPrice = usePositionCost ? positionAverageBuy : 0m;
@@ -211,84 +228,45 @@ public class OrdersController : ControllerBase
 
             foreach (var order in groupOrders)
             {
-                var price = order.AverageFillPrice ?? order.Price;
+                var rawPrice = order.AverageFillPrice ?? order.Price;
                 var executedAt = order.ExecutedAt ?? order.CreatedAt;
+                var factorAfter = SplitFactorAfter(groupSplits, executedAt);
 
-                if (!usePositionCost)
-                {
-                    // Apply splits that became effective before this order: the running
-                    // average is then already expressed in the order's share units.
-                    while (splitIndex < groupSplits.Count
-                        && groupSplits[splitIndex].SplitDate.Date <= executedAt.Date)
-                    {
-                        var factor = groupSplits[splitIndex].Factor;
-                        if (factor > 0m && quantity > 0m)
-                        {
-                            averageBuyPrice /= factor;
-                            quantity *= factor;
-                        }
-                        splitIndex++;
-                    }
-                }
+                // Recalculate pre-split orders into current share units. P&L stays the
+                // same because price is divided by the same factor quantity is multiplied by.
+                var price = factorAfter > 0m ? rawPrice / factorAfter : rawPrice;
+                var orderQuantity = factorAfter * order.Quantity;
 
                 if (order.Side == OrderSide.Buy)
                 {
-                    var buyQuantity = order.Quantity;
                     if (!usePositionCost)
                     {
                         averageBuyPrice = quantity <= 0m
                             ? price
-                            : (quantity * averageBuyPrice + buyQuantity * price) / (quantity + buyQuantity);
+                            : (quantity * averageBuyPrice + orderQuantity * price) / (quantity + orderQuantity);
                     }
-                    quantity += buyQuantity;
+                    quantity += orderQuantity;
                     lastBuyAt = executedAt;
                     continue;
                 }
 
                 // Sell orders without a known sale price (legacy imports) are ignored
                 // completely: no sale row, no P&L and no quantity change.
-                if (price <= 0m) continue;
+                if (rawPrice <= 0m) continue;
 
-                var soldQuantityPerOrder = order.Quantity;
                 var costBasis = averageBuyPrice;
-                if (usePositionCost)
-                {
-                    // The position's BuyPrice is expressed in today's post-split shares.
-                    // For a sale before a later split, convert it back to that date's units.
-                    foreach (var split in groupSplits.Where(x => x.SplitDate.Date > executedAt.Date))
-                    {
-                        if (split.Factor > 0m) costBasis *= split.Factor;
-                    }
-                }
-
                 var difference = price - costBasis;
                 sales.Add(new TradingSaleDto
                 {
                     Date = executedAt,
                     LastBuyAt = lastBuyAt,
                     UnitPrice = price,
-                    Quantity = soldQuantityPerOrder,
+                    Quantity = orderQuantity,
                     AverageBuyPrice = costBasis,
                     DifferencePerUnit = difference,
-                    ProfitLoss = difference * soldQuantityPerOrder,
+                    ProfitLoss = difference * orderQuantity,
                 });
-                quantity = Math.Max(0m, quantity - soldQuantityPerOrder);
-            }
-
-            if (!usePositionCost)
-            {
-                // Bring the displayed average to current share units as well.
-                while (splitIndex < groupSplits.Count
-                    && groupSplits[splitIndex].SplitDate.Date <= DateTime.UtcNow.Date)
-                {
-                    var factor = groupSplits[splitIndex].Factor;
-                    if (factor > 0m && quantity > 0m)
-                    {
-                        averageBuyPrice /= factor;
-                        quantity *= factor;
-                    }
-                    splitIndex++;
-                }
+                quantity = Math.Max(0m, quantity - orderQuantity);
             }
 
             positionStockByIsin.TryGetValue(group.Key, out var positionStock);

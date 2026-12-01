@@ -556,7 +556,7 @@ public class OrdersControllerTests
         });
         context.StockSplits.AddRange(
             new StockSplit { Id = 1, StockId = 30, SplitDate = new DateTime(2025, 3, 1), Factor = 4m },
-            // Split after the sale: the position's current average must be converted back.
+            // Split after the sale: the sale itself is converted into current units.
             new StockSplit { Id = 2, StockId = 31, SplitDate = new DateTime(2025, 6, 1), Factor = 2m });
         await context.SaveChangesAsync();
 
@@ -572,8 +572,10 @@ public class OrdersControllerTests
         Assert.Equal(500m, splitSale.ProfitLoss);
 
         var transferSale = Assert.Single(Assert.Single(items, x => x.StockId == 31).Sales);
-        Assert.Equal(240m, transferSale.AverageBuyPrice);
-        Assert.Equal(-90m, transferSale.DifferencePerUnit);
+        Assert.Equal(75m, transferSale.UnitPrice);
+        Assert.Equal(10m, transferSale.Quantity);
+        Assert.Equal(120m, transferSale.AverageBuyPrice);
+        Assert.Equal(-45m, transferSale.DifferencePerUnit);
         Assert.Equal(-450m, transferSale.ProfitLoss);
     }
 
@@ -600,6 +602,33 @@ public class OrdersControllerTests
         Assert.Equal(50m, sale.AverageBuyPrice);
         Assert.Equal(25m, sale.DifferencePerUnit);
         Assert.Equal(250m, sale.ProfitLoss);
+    }
+
+    [Fact]
+    public async Task GetTrading_RestatesPreSplitPricesAndQuantityInCurrentUnits()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 50, Ticker = "OLD", Isin = "US0000000050", Name = "Old Split", CommonName = "Old Split", Exchange = StockExchanges.Nyse, CurrentPrice = 37.5m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 50, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 400m, Price = 400m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 50, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) });
+        context.StockSplits.Add(new StockSplit { Id = 1, StockId = 50, SplitDate = new DateTime(2025, 3, 1), Factor = 4m });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        var sale = Assert.Single(stock.Sales);
+        Assert.Equal(100m, stock.AverageBuyPrice);
+        Assert.Equal(100m, sale.AverageBuyPrice);
+        Assert.Equal(37.5m, sale.UnitPrice);
+        Assert.Equal(40m, sale.Quantity);
+        Assert.Equal(-62.5m, sale.DifferencePerUnit);
+        // Same economic result as (150 - 400) * 10 before the split.
+        Assert.Equal(-2500m, sale.ProfitLoss);
     }
 
     private static AppDbContext CreateContext()
