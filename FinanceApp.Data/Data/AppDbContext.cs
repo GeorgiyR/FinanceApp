@@ -452,6 +452,9 @@ public class AppDbContext : DbContext
     public DbSet<PortfolioItem> PortfolioItems { get; set; } = null!;
     public DbSet<Order> Orders { get; set; } = null!;
     public DbSet<OrderEventOutbox> OrderEventsOutbox { get; set; } = null!;
+    public DbSet<PriceWatcher> PriceWatchers { get; set; } = null!;
+    public DbSet<Notification> Notifications { get; set; } = null!;
+    public DbSet<NotificationOutbox> NotificationOutbox { get; set; } = null!;
     public DbSet<Transaction> Transactions { get; set; } = null!;
     public DbSet<Dividend> Dividends { get; set; } = null!;
     public DbSet<StockHistoricalPrice> StockHistoricalPrices { get; set; } = null!;
@@ -505,6 +508,70 @@ public class AppDbContext : DbContext
             entity.Property(x => x.EventType).HasMaxLength(100);
             entity.Property(x => x.Payload).HasColumnType("longtext");
             entity.Property(x => x.LastError).HasMaxLength(2000);
+        });
+
+        modelBuilder.Entity<PriceWatcher>(entity =>
+        {
+            entity.Property(x => x.Type).HasMaxLength(64);
+            entity.Property(x => x.ParametersJson).HasColumnType("longtext");
+            entity.Property(x => x.Note).HasMaxLength(500);
+            entity.Property(x => x.ReferenceValue).HasPrecision(18, 2);
+            entity.Property(x => x.TriggeredPrice).HasPrecision(18, 2);
+            entity.Property(x => x.TriggeredValue).HasPrecision(18, 4);
+            entity.HasIndex(x => new { x.PortfolioId, x.Status });
+            entity.HasIndex(x => new { x.Status, x.LastEvaluatedAt });
+            entity.HasOne(x => x.Portfolio)
+                .WithMany()
+                .HasForeignKey(x => x.PortfolioId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Stock)
+                .WithMany()
+                .HasForeignKey(x => x.StockId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<Notification>(entity =>
+        {
+            entity.Property(x => x.Type).HasMaxLength(64);
+            entity.Property(x => x.DedupKey).HasMaxLength(200);
+            entity.Property(x => x.Title).HasMaxLength(300);
+            entity.Property(x => x.Message).HasColumnType("longtext");
+            entity.Property(x => x.MetadataJson).HasColumnType("longtext");
+            entity.HasIndex(x => x.DedupKey).IsUnique();
+            entity.HasIndex(x => new { x.UserId, x.ReadAt, x.CreatedAt });
+            entity.HasIndex(x => new { x.PortfolioId, x.CreatedAt });
+            entity.HasOne(x => x.User)
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Portfolio)
+                .WithMany()
+                .HasForeignKey(x => x.PortfolioId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(x => x.Stock)
+                .WithMany()
+                .HasForeignKey(x => x.StockId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(x => x.Watcher)
+                .WithMany()
+                .HasForeignKey(x => x.WatcherId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(x => x.Order)
+                .WithMany()
+                .HasForeignKey(x => x.OrderId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<NotificationOutbox>(entity =>
+        {
+            entity.Property(x => x.EventType).HasMaxLength(100);
+            entity.Property(x => x.LastError).HasMaxLength(2000);
+            entity.HasIndex(x => x.EventId).IsUnique();
+            entity.HasIndex(x => new { x.ProcessedAt, x.OccurredAt });
+            entity.HasOne(x => x.Notification)
+                .WithMany()
+                .HasForeignKey(x => x.NotificationId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Transaction>(entity =>
