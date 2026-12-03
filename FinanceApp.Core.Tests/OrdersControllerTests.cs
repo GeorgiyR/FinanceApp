@@ -471,13 +471,49 @@ public class OrdersControllerTests
         Assert.Equal(650m, item.TotalProfitLoss);
         Assert.Equal(0m, item.RemainingQuantity);
         var firstSale = Assert.Single(item.Sales.Where(x => x.Date == new DateTime(2025, 3, 1)));
-        Assert.Equal(110m, firstSale.AverageBuyPrice);
-        Assert.Equal(40m, firstSale.DifferencePerUnit);
-        Assert.Equal(200m, firstSale.ProfitLoss);
+        // FIFO: the first five shares come from the lot bought at 100.
+        Assert.Equal(100m, firstSale.AverageBuyPrice);
+        Assert.Equal(50m, firstSale.DifferencePerUnit);
+        Assert.Equal(250m, firstSale.ProfitLoss);
         Assert.Equal(new DateTime(2025, 2, 1), firstSale.LastBuyAt);
         Assert.Equal(750m, firstSale.TotalPrice);
         Assert.DoesNotContain(item.Sales, x => x.Date == new DateTime(2025, 2, 15));
-        Assert.Equal(2100m, Assert.Single(item.Sales, x => x.Date == new DateTime(2025, 4, 1)).TotalPrice);
+        var secondSale = Assert.Single(item.Sales, x => x.Date == new DateTime(2025, 4, 1));
+        Assert.Equal(1700m / 15m, secondSale.AverageBuyPrice);
+        Assert.Equal(400m, secondSale.ProfitLoss);
+        Assert.Equal(2100m, secondSale.TotalPrice);
+    }
+
+    [Fact]
+    public async Task GetTrading_UsesFifoCostBasisAcrossBuyLots()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 2, Ticker = "FIFO", Isin = "US0000000002", Name = "Fifo Corp", CommonName = "Fifo Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 300m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 2, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 4m, FilledQuantity = 4m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 2, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 4m, FilledQuantity = 4m, AverageFillPrice = 200m, Price = 200m, ExecutedAt = new DateTime(2026, 2, 1) },
+            new Order { Id = 3, PortfolioId = 1, StockId = 2, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 6m, FilledQuantity = 6m, AverageFillPrice = 300m, Price = 300m, ExecutedAt = new DateTime(2026, 3, 1) },
+            new Order { Id = 4, PortfolioId = 1, StockId = 2, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 2m, FilledQuantity = 2m, AverageFillPrice = 300m, Price = 300m, ExecutedAt = new DateTime(2026, 4, 1) });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        var firstSale = Assert.Single(stock.Sales, x => x.Date == new DateTime(2026, 3, 1));
+        // 4 shares at 100 plus 2 shares at 200 => 800 / 6.
+        Assert.Equal(800m / 6m, firstSale.AverageBuyPrice);
+        Assert.Equal(1000m / 6m, firstSale.DifferencePerUnit);
+        Assert.Equal(1000m, firstSale.ProfitLoss);
+
+        var secondSale = Assert.Single(stock.Sales, x => x.Date == new DateTime(2026, 4, 1));
+        // Only the two remaining shares bought at 200 are left.
+        Assert.Equal(200m, secondSale.AverageBuyPrice);
+        Assert.Equal(100m, secondSale.DifferencePerUnit);
+        Assert.Equal(200m, secondSale.ProfitLoss);
+        Assert.Equal(1200m, stock.TotalProfitLoss);
     }
 
     [Fact]
