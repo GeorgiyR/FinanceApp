@@ -37,9 +37,10 @@
 
     @if (SelectedSection == "positions")
     {
-        <div class="index-tabs positions-tabs" role="tablist" aria-label="Позиции и ордера">
+        <div class="index-tabs positions-tabs" role="tablist" aria-label="Позиции, ордера и наблюдения">
             <button type="button" role="tab" class="@(_positionTab == "positions" ? "active" : "")" aria-selected="@(_positionTab == "positions")" @onclick="() => SelectPositionTab(PositionTabPositions)">@L.T("detail.positions")</button>
             <button type="button" role="tab" class="@(_positionTab == "orders" ? "active" : "")" aria-selected="@(_positionTab == "orders")" @onclick="() => SelectPositionTab(PositionTabOrders)">@L.T("detail.orders")</button>
+            <button type="button" role="tab" class="@(_positionTab == "watchers" ? "active" : "")" aria-selected="@(_positionTab == "watchers")" @onclick="() => SelectPositionTab(PositionTabWatchers)">Наблюдение</button>
         </div>
     }
 
@@ -104,6 +105,10 @@
     else if (SelectedSection == "positions" && _positionTab == "orders")
     {
         <PortfolioOrdersPanel PortfolioId="Id" />
+    }
+    else if (SelectedSection == "positions" && _positionTab == "watchers")
+    {
+        <PortfolioWatchersPanel PortfolioId="Id" />
     }
     else if (SelectedSection == "transactions")
     {
@@ -325,6 +330,7 @@
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const string PositionTabPositions = "positions";
     private const string PositionTabOrders = "orders";
+    private const string PositionTabWatchers = "watchers";
 
     [Parameter] public int Id { get; set; }
     [SupplyParameterFromQuery(Name = "section")] public string? Section { get; set; }
@@ -380,7 +386,12 @@
     {
         "transactions" => "Транзакции",
         "trading" => L.T("detail.trading"),
-        _ => _positionTab == PositionTabOrders ? "Ордера" : "Позиции",
+        _ => _positionTab switch
+        {
+            PositionTabOrders => "Ордера",
+            PositionTabWatchers => "Наблюдение",
+            _ => "Позиции",
+        },
     };
     private decimal TotalCurrentValue => _portfolio?.Items.Sum(item => (item.Stock?.CurrentPrice ?? 0m) * item.Quantity) ?? 0m;
     private decimal TotalCost => _portfolio?.Items.Sum(item => item.BuyPrice * item.Quantity) ?? 0m;
@@ -417,7 +428,9 @@
     {
         var desiredTab = string.Equals(Section, PositionTabOrders, StringComparison.OrdinalIgnoreCase)
             ? PositionTabOrders
-            : PositionTabPositions;
+            : string.Equals(Section, PositionTabWatchers, StringComparison.OrdinalIgnoreCase)
+                ? PositionTabWatchers
+                : PositionTabPositions;
         if (desiredTab != _positionTab)
         {
             _positionTab = desiredTab;
