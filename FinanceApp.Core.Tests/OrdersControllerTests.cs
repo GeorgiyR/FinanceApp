@@ -570,12 +570,14 @@ public class OrdersControllerTests
         Assert.Equal(100m, firstSale.AverageBuyPrice);
         Assert.Equal(50m, firstSale.DifferencePerUnit);
         Assert.Equal(250m, firstSale.ProfitLoss);
-        Assert.Equal(new DateTime(2025, 2, 1), firstSale.LastBuyAt);
+        // The sale consumed the lot bought on 2025-01-01, so its purchase date is the earliest one.
+        Assert.Equal(new DateTime(2025, 1, 1), firstSale.LastBuyAt);
         Assert.Equal(750m, firstSale.TotalPrice);
         Assert.DoesNotContain(item.Sales, x => x.Date == new DateTime(2025, 2, 15));
         var secondSale = Assert.Single(item.Sales, x => x.Date == new DateTime(2025, 4, 1));
         Assert.Equal(1700m / 15m, secondSale.AverageBuyPrice);
         Assert.Equal(400m, secondSale.ProfitLoss);
+        Assert.Equal(new DateTime(2025, 1, 1), secondSale.LastBuyAt);
         Assert.Equal(2100m, secondSale.TotalPrice);
     }
 
@@ -602,12 +604,15 @@ public class OrdersControllerTests
         Assert.Equal(800m / 6m, firstSale.AverageBuyPrice);
         Assert.Equal(1000m / 6m, firstSale.DifferencePerUnit);
         Assert.Equal(1000m, firstSale.ProfitLoss);
+        // The package mixes two purchase dates; the earliest one is shown.
+        Assert.Equal(new DateTime(2025, 1, 1), firstSale.LastBuyAt);
 
         var secondSale = Assert.Single(stock.Sales, x => x.Date == new DateTime(2026, 4, 1));
         // Only the two remaining shares bought at 200 are left.
         Assert.Equal(200m, secondSale.AverageBuyPrice);
         Assert.Equal(100m, secondSale.DifferencePerUnit);
         Assert.Equal(200m, secondSale.ProfitLoss);
+        Assert.Equal(new DateTime(2026, 2, 1), secondSale.LastBuyAt);
         Assert.Equal(1200m, stock.TotalProfitLoss);
     }
 
