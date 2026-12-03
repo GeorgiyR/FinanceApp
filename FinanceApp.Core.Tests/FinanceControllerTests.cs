@@ -859,6 +859,97 @@ public class FinanceControllerTests
         Assert.IsType<NotFoundResult>(result.Result);
     }
 
+    [Fact]
+    public async Task CreateTransaction_SellRecalculatesRemainingAverageBuyPriceWithFifo()
+    {
+        await using var context = CreateContext();
+        var stock = new Stock
+        {
+            Id = 80,
+            Ticker = "FIFO",
+            Isin = "US0000000080",
+            Name = "Fifo Corp",
+            CommonName = "Fifo Corp",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 300m,
+            UpdatedAt = DateTime.UtcNow,
+        };
+        context.Stocks.Add(stock);
+        context.Portfolios.Add(new Portfolio { Id = 31, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            Id = 1,
+            PortfolioId = 31,
+            StockId = 80,
+            Stock = stock,
+            Quantity = 8m,
+            BuyPrice = 150m,
+            BoughtAt = new DateTime(2025, 1, 1),
+        });
+        context.Transactions.AddRange(
+            new Transaction
+            {
+                Id = 1,
+                PortfolioId = 31,
+                Type = TransactionType.Buy,
+                Amount = 400m,
+                SignedAmount = -400m,
+                StockId = 80,
+                Quantity = 4m,
+                UnitPrice = 100m,
+                CreatedAt = new DateTime(2025, 1, 1),
+            },
+            new Transaction
+            {
+                Id = 2,
+                PortfolioId = 31,
+                Type = TransactionType.Buy,
+                Amount = 800m,
+                SignedAmount = -800m,
+                StockId = 80,
+                Quantity = 4m,
+                UnitPrice = 200m,
+                CreatedAt = new DateTime(2026, 2, 1),
+            });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var firstSale = await controller.CreateTransaction(31, new CreateTransactionDto
+        {
+            Type = TransactionType.Sell,
+            Amount = 1800m,
+            CreatedAt = new DateTime(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc),
+            StockId = 80,
+            Quantity = 6m,
+            UnitPrice = 300m,
+        });
+
+        Assert.IsType<OkObjectResult>(firstSale.Result);
+
+        var item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 31 && i.StockId == 80);
+        Assert.Equal(2m, item.Quantity);
+        // 4 shares at 100 plus 2 shares at 200 were sold, so only 2 shares at 200 remain.
+        Assert.Equal(200m, item.BuyPrice);
+        Assert.Equal(new DateTime(2026, 2, 1), item.BoughtAt);
+
+        var secondSale = await controller.CreateTransaction(31, new CreateTransactionDto
+        {
+            Type = TransactionType.Sell,
+            Amount = 300m,
+            CreatedAt = new DateTime(2026, 4, 1, 12, 0, 0, DateTimeKind.Utc),
+            StockId = 80,
+            Quantity = 1m,
+            UnitPrice = 300m,
+        });
+
+        Assert.IsType<OkObjectResult>(secondSale.Result);
+
+        item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 31 && i.StockId == 80);
+        Assert.Equal(1m, item.Quantity);
+        Assert.Equal(200m, item.BuyPrice);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

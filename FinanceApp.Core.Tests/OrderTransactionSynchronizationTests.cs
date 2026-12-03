@@ -185,6 +185,72 @@ public class OrderTransactionSynchronizationTests
         Assert.Empty(await context.OrderEventsOutbox.ToListAsync());
     }
 
+    [Fact]
+    public async Task Execute_SellRecalculatesPositionAverageBuyPriceWithFifo()
+    {
+        await using var context = CreateContext();
+        await SeedPortfolioAsync(context, 1);
+        await SeedStockAsync(context, 14, isin: "US0000000014");
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            Id = 1,
+            PortfolioId = 1,
+            StockId = 14,
+            Quantity = 8m,
+            BuyPrice = 150m,
+            BoughtAt = new DateTime(2025, 1, 1),
+        });
+        context.Transactions.AddRange(
+            new Transaction
+            {
+                Id = 301,
+                PortfolioId = 1,
+                Type = TransactionType.Buy,
+                Amount = 400m,
+                SignedAmount = -400m,
+                StockId = 14,
+                Quantity = 4m,
+                UnitPrice = 100m,
+                CreatedAt = new DateTime(2025, 1, 1),
+            },
+            new Transaction
+            {
+                Id = 302,
+                PortfolioId = 1,
+                Type = TransactionType.Buy,
+                Amount = 800m,
+                SignedAmount = -800m,
+                StockId = 14,
+                Quantity = 4m,
+                UnitPrice = 200m,
+                CreatedAt = new DateTime(2026, 2, 1),
+            });
+
+        var order = new Order
+        {
+            Id = 401,
+            PortfolioId = 1,
+            StockId = 14,
+            Side = OrderSide.Sell,
+            Kind = OrderKind.Market,
+            Status = OrderStatus.Pending,
+            Quantity = 6m,
+            Price = 300m,
+            CreatedAt = new DateTime(2026, 3, 1),
+        };
+        context.Orders.Add(order);
+        await context.SaveChangesAsync();
+
+        var service = new OrderExecutionService(context, TimeProvider.System);
+        var result = await service.ExecuteAsync(order, 300m, OrderExecutionSource.Manual, triggerReason: null);
+
+        Assert.True(result.IsSuccess);
+        var item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 1 && i.StockId == 14);
+        Assert.Equal(2m, item.Quantity);
+        Assert.Equal(200m, item.BuyPrice);
+        Assert.Equal(new DateTime(2026, 2, 1), item.BoughtAt);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

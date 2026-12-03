@@ -361,6 +361,101 @@ public class OrdersControllerTests
     }
 
     [Fact]
+    public async Task Update_ExecutedSellOrder_RecalculatesRemainingAverageBuyPriceWithFifo()
+    {
+        await using var context = CreateContext();
+        context.Portfolios.Add(new Portfolio { Id = 9, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock
+        {
+            Id = 19,
+            Ticker = "FIFO2",
+            Isin = "US0000000019",
+            Name = "Fifo Two",
+            CommonName = "Fifo Two",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 300m,
+            UpdatedAt = DateTime.UtcNow,
+        });
+        context.Transactions.AddRange(
+            new Transaction
+            {
+                Id = 401,
+                PortfolioId = 9,
+                StockId = 19,
+                Type = TransactionType.Buy,
+                Amount = 400m,
+                SignedAmount = TransactionDirection.DeriveSignedAmount(TransactionType.Buy, 400m),
+                Quantity = 4m,
+                UnitPrice = 100m,
+                CreatedAt = new DateTime(2025, 1, 1),
+            },
+            new Transaction
+            {
+                Id = 402,
+                PortfolioId = 9,
+                StockId = 19,
+                Type = TransactionType.Buy,
+                Amount = 800m,
+                SignedAmount = TransactionDirection.DeriveSignedAmount(TransactionType.Buy, 800m),
+                Quantity = 4m,
+                UnitPrice = 200m,
+                CreatedAt = new DateTime(2026, 2, 1),
+            },
+            new Transaction
+            {
+                Id = 403,
+                PortfolioId = 9,
+                StockId = 19,
+                OrderId = 301,
+                Type = TransactionType.Sell,
+                Amount = 1800m,
+                SignedAmount = TransactionDirection.DeriveSignedAmount(TransactionType.Sell, 1800m),
+                Quantity = 6m,
+                UnitPrice = 300m,
+                CreatedAt = new DateTime(2026, 3, 1),
+            });
+        context.Orders.Add(new Order
+        {
+            Id = 301,
+            PortfolioId = 9,
+            StockId = 19,
+            Side = OrderSide.Sell,
+            Kind = OrderKind.Market,
+            Status = OrderStatus.Executed,
+            Quantity = 6m,
+            FilledQuantity = 6m,
+            Price = 300m,
+            AverageFillPrice = 300m,
+            CreatedAt = new DateTime(2026, 3, 1),
+            ExecutedAt = new DateTime(2026, 3, 1),
+        });
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            Id = 501,
+            PortfolioId = 9,
+            StockId = 19,
+            Quantity = 2m,
+            BuyPrice = 200m,
+            BoughtAt = new DateTime(2026, 2, 1),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.Update(9, 301, new UpdateOrderDto
+        {
+            Quantity = 2m,
+            Price = 300m,
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+
+        var item = await context.PortfolioItems.SingleAsync();
+        Assert.Equal(6m, item.Quantity);
+        // Selling only two shares consumes the first lot (4 x 100): 2 x 100 + 4 x 200 = 1000 / 6.
+        Assert.Equal(1000m / 6m, item.BuyPrice);
+    }
+
+    [Fact]
     public async Task Update_ExecutedOrder_CorrectsQuantityPriceAndLinkedTransaction()
     {
         await using var context = CreateContext();
