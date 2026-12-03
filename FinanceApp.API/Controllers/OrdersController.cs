@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using FinanceApp.Data.Data;
 using FinanceApp.Core.Models;
+using FinanceApp.API.Extensions;
 using FinanceApp.API.Services;
 using System.Security.Claims;
 using System.Text.Json.Serialization;
@@ -596,6 +597,7 @@ public class OrdersController : ControllerBase
             .FirstOrDefaultAsync(i => i.PortfolioId == order.PortfolioId && i.StockId == order.StockId);
         if (item is null) return;
 
+        var previousBuyPrice = item.BuyPrice;
         var quantityDelta = newQuantity - oldQuantity;
         var costDelta = newQuantity * newFillPrice - oldQuantity * oldFillPrice;
         var newPositionQuantity = transaction.Type == TransactionType.Buy
@@ -612,6 +614,21 @@ public class OrdersController : ControllerBase
         {
             var newCostBasis = item.BuyPrice * item.Quantity + costDelta;
             item.BuyPrice = newCostBasis > 0m ? newCostBasis / newPositionQuantity : 0m;
+        }
+        else
+        {
+            // FIFO: an edited sale changes which lots remain, so the average price of the
+            // position has to be rebuilt as well. The edited transaction is already tracked
+            // and therefore included in the history with its new quantity.
+            item.Quantity = newPositionQuantity;
+            PortfolioFifoCostBasis.RecalculateAfterSale(
+                _context,
+                order.PortfolioId,
+                order.StockId,
+                item,
+                pendingTransaction: null,
+                fallbackBuyPrice: previousBuyPrice);
+            return;
         }
 
         item.Quantity = newPositionQuantity;

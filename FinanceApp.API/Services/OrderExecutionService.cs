@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using FinanceApp.API.Extensions;
 using FinanceApp.Core.Models;
 using FinanceApp.Core.Models.RabbitMQ.Events;
 using FinanceApp.Data.Data;
@@ -157,6 +158,7 @@ public sealed class OrderExecutionService : IOrderExecutionService
         }
 
         var alreadyLinked = await _context.Transactions.AnyAsync(t => t.OrderId == order.Id, cancellationToken);
+        Transaction? pendingTransaction = null;
         if (!alreadyLinked)
         {
             var txType = order.Side == OrderSide.Buy ? TransactionType.Buy : TransactionType.Sell;
@@ -168,7 +170,7 @@ public sealed class OrderExecutionService : IOrderExecutionService
             var description = $"{typeLabel} — {stockTicker} · {stockName}";
             var (instrumentCode, instrumentCodeType) = TransactionInstrumentSnapshot.ResolveFromStock(order.Stock);
 
-            _context.Transactions.Add(new Transaction
+            pendingTransaction = new Transaction
             {
                 PortfolioId = order.PortfolioId,
                 Type = txType,
@@ -182,7 +184,20 @@ public sealed class OrderExecutionService : IOrderExecutionService
                 InstrumentCodeType = instrumentCodeType,
                 Quantity = order.Quantity,
                 UnitPrice = fillPrice,
-            });
+            };
+            _context.Transactions.Add(pendingTransaction);
+        }
+
+        if (item is not null && item.Quantity > 0m && order.Side == OrderSide.Sell)
+        {
+            // FIFO: reduce the position's average price to the lots that are still held.
+            PortfolioFifoCostBasis.RecalculateAfterSale(
+                _context,
+                order.PortfolioId,
+                order.StockId,
+                item,
+                pendingTransaction,
+                item.BuyPrice);
         }
 
         order.Status = OrderStatus.Executed;

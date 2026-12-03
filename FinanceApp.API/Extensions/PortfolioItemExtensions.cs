@@ -51,7 +51,7 @@ public static class PortfolioItemExtensions
                         {
                             PortfolioId = portfolioId,
                             StockId = transaction.StockId.Value,
-                            Quantity = transaction.Quantity.Value,
+                            Quantity = transaction.Quantity!.Value,
                             BuyPrice = transaction.UnitPrice ?? 0m,
                             BoughtAt = transaction.CreatedAt
                         });
@@ -70,7 +70,18 @@ public static class PortfolioItemExtensions
                     if (portfolioItem.Quantity <= 0)
                     {
                         context.PortfolioItems.Remove(portfolioItem);
+                        break;
                     }
+
+                    // FIFO: the shares sold first are the ones bought first, so the average
+                    // price of the remaining position must be rebuilt from the later lots.
+                    PortfolioFifoCostBasis.RecalculateAfterSale(
+                        context,
+                        portfolioId,
+                        transaction.StockId.Value,
+                        portfolioItem,
+                        transaction,
+                        portfolioItem.BuyPrice);
 
                     break;
                 }
