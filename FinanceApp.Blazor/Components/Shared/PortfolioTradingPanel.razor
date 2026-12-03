@@ -24,9 +24,9 @@ else
         <label class="trading-view-filter">
             @L.T("trading.view")
             <select @bind="_viewMode" @bind:after="OnViewModeChanged" aria-label="@L.T("trading.view")">
-                <option value="all">@L.T("trading.viewAll")</option>
                 <option value="year">@L.T("trading.viewByYear")</option>
-            </select>
+                <option value="all">@L.T("trading.viewAll")</option>
+             </select>
         </label>
     </div>
     <div class="positions-table-wrap trading-table-wrap">
@@ -125,7 +125,7 @@ else
     private bool _loading = true;
     private string? _error;
     private int? _loadedPortfolioId;
-    private string _viewMode = "all";
+    private string _viewMode = "year";
 
     [Parameter, EditorRequired] public int PortfolioId { get; set; }
 
