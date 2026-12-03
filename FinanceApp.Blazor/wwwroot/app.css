@@ -1123,6 +1123,17 @@ a { color: inherit; text-decoration: none; }
     .system-runs-toolbar .search-field,
     .constituents-toolbar .search-field { width: 100%; }
 }
+.trading-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-bottom: 10px; }
+    .trading-toolbar select {
+        min-height: 38px;
+        padding: 7px 10px;
+        border: 1px solid #4cb833;
+        border-radius: 6px;
+        background: #fff;
+        color: #253247;
+        font: inherit;
+    }
+.trading-view-filter { display: flex; align-items: center; gap: 6px; color: #4b5563; white-space: nowrap; }
 .trading-table-wrap { overflow-x: auto; border: 1px solid #00327F; border-radius: 9px; background: #fff; }
 .trading-table { width: 100%; min-width: 900px; border-collapse: collapse; font-size: 15px; }
     .trading-table th, .trading-table td {
@@ -1149,6 +1160,7 @@ a { color: inherit; text-decoration: none; }
 .trading-sales-table th, .trading-sales-table td { padding: 6px 9px; border: 1px solid #00327F; text-align: left; white-space: nowrap; }
 .trading-sales-table th { background: #eef4ff; color: #344054; }
 .trading-sales-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.trading-sales-year-row > td { background: #e8f0fe !important; color: #073f86; font-weight: 600; }
 .trading-sales-empty { padding: 10px 14px; color: #697586; }
 .stock-splits-panel { margin-top: 28px; padding-top: 22px; border-top: 1px solid #d6e0ee; }
 .stock-splits-heading h2 { margin: 0 0 4px; font-size: 20px; color: #172b4d; }
