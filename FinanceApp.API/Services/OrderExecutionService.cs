@@ -37,6 +37,7 @@ public sealed class OrderExecutionService : IOrderExecutionService
 {
     public const string OrderExecutedEventType = "order.executed.v1";
     public const string OrderRejectedEventType = "order.rejected.v1";
+    public const string OrderTriggeredEventType = "order.triggered.v1";
 
     private static readonly JsonSerializerOptions EventJsonOptions = new(JsonSerializerDefaults.Web)
     {

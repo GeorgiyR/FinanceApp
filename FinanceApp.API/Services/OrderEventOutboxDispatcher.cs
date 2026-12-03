@@ -158,6 +158,7 @@ public sealed class OrderEventOutboxDispatcher : BackgroundService
                 .Take(Math.Max(1, _options.BatchSize))
                 .ToListAsync(cancellationToken);
 
+            var notificationService = scope.ServiceProvider.GetRequiredService<INotificationService>();
             var published = 0;
 
             foreach (var entry in pending)
@@ -166,16 +167,28 @@ public sealed class OrderEventOutboxDispatcher : BackgroundService
 
                 try
                 {
-                    if (entry.EventType == OrderExecutionService.OrderExecutedEventType && handlers.Count > 0)
+                    OrderExecutedEvent? orderEvent = null;
+                    if (entry.EventType is OrderExecutionService.OrderExecutedEventType
+                        or OrderExecutionService.OrderRejectedEventType
+                        or OrderExecutionService.OrderTriggeredEventType)
                     {
-                        var orderEvent = JsonSerializer.Deserialize<OrderExecutedEvent>(entry.Payload, EventJsonOptions);
-                        if (orderEvent is not null)
+                        orderEvent = JsonSerializer.Deserialize<OrderExecutedEvent>(entry.Payload, EventJsonOptions);
+                    }
+
+                    if (orderEvent is not null)
+                    {
+                        if (entry.EventType == OrderExecutionService.OrderExecutedEventType)
                         {
                             foreach (var handler in handlers)
                             {
                                 await handler.HandleAsync(orderEvent, cancellationToken);
                             }
                         }
+
+                        await notificationService.CreateOrderEventNotificationAsync(
+                            orderEvent,
+                            entry.EventType,
+                            cancellationToken);
                     }
 
                     var routingKey = ResolveRoutingKey(entry.EventType);
@@ -222,6 +235,7 @@ public sealed class OrderEventOutboxDispatcher : BackgroundService
     private static string ResolveRoutingKey(string eventType) => eventType switch
     {
         OrderExecutionService.OrderRejectedEventType => "orders.rejected",
+        OrderExecutionService.OrderTriggeredEventType => "orders.triggered",
         _ => "orders.executed",
     };
 }

@@ -175,7 +175,7 @@ public class RabbitMqService : IRabbitMqService
             cancellationToken: cancellationToken);
 
         _logger.LogInformation(
-            "Published order event {RoutingKey} to queue {Queue}.",
+            "Published event {RoutingKey} to queue {Queue}.",
             routingKey,
             queueName);
     }

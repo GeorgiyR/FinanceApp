@@ -227,10 +227,21 @@ builder.Services.Configure<OrderEvaluationOptions>(
     builder.Configuration.GetSection("OrderEvaluation"));
 builder.Services.Configure<OrderEventOutboxOptions>(
     builder.Configuration.GetSection("OrderEvents"));
+builder.Services.Configure<WatcherEvaluationOptions>(
+    builder.Configuration.GetSection("WatcherEvaluation"));
+builder.Services.Configure<NotificationOutboxOptions>(
+    builder.Configuration.GetSection("Notifications"));
 builder.Services.AddScoped<IOrderExecutionService, OrderExecutionService>();
 builder.Services.AddScoped<IOrderExecutedHandler, LoggingOrderExecutedHandler>();
+builder.Services.AddScoped<INotificationService, NotificationService>();
+builder.Services.AddScoped<IWatcherEvaluationService, WatcherEvaluationService>();
+builder.Services.AddSingleton<IWatcherEvaluator, PriceTargetWatcherEvaluator>();
+builder.Services.AddSingleton<IWatcherEvaluator, DrawdownPercentWatcherEvaluator>();
+builder.Services.AddSingleton<IWatcherEvaluator, DailyChangePercentWatcherEvaluator>();
 builder.Services.AddHostedService<OrderEvaluationHostedService>();
 builder.Services.AddHostedService<OrderEventOutboxDispatcher>();
+builder.Services.AddHostedService<WatcherEvaluationHostedService>();
+builder.Services.AddHostedService<NotificationOutboxDispatcher>();
 builder.Services.AddScoped<IRabbitMqService, RabbitMqService>();
 
 var app = builder.Build();

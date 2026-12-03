@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using FinanceApp.Core.Models;
+using FinanceApp.Core.Models.RabbitMQ.Events;
 using FinanceApp.Data.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -40,6 +43,11 @@ internal sealed record OrderEvaluationCycleResult
 /// </summary>
 public sealed class OrderEvaluationHostedService : BackgroundService
 {
+    private static readonly JsonSerializerOptions EventJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<OrderEvaluationHostedService> _logger;
@@ -147,6 +155,7 @@ public sealed class OrderEvaluationHostedService : BackgroundService
 
             var orders = await context.Orders
                 .Include(o => o.Stock)
+                .Include(o => o.Portfolio)
                 .Where(o => o.Status == OrderStatus.Pending || o.Status == OrderStatus.Triggered)
                 .OrderBy(o => o.Id)
                 .Take(Math.Max(1, _options.MaxOrdersPerRun))
@@ -219,6 +228,8 @@ public sealed class OrderEvaluationHostedService : BackgroundService
                             order.Status = OrderStatus.Triggered;
                             order.TriggeredAt ??= now;
                             order.UpdatedAt = now;
+                            context.OrderEventsOutbox.Add(
+                                CreateTriggeredOutboxEvent(order, stock.CurrentPrice, now));
                             activated++;
                             break;
 
@@ -333,8 +344,39 @@ public sealed class OrderEvaluationHostedService : BackgroundService
         }
     }
 
-    private static bool IsWithinTradingSession(string? exchange, DateTime utcNow)
+    private static OrderEventOutbox CreateTriggeredOutboxEvent(
+        Order order,
+        decimal currentPrice,
+        DateTime now)
     {
+        var orderEvent = new OrderExecutedEvent(
+            Guid.NewGuid(),
+            order.Id,
+            order.PortfolioId,
+            order.Portfolio?.UserId ?? 0,
+            order.StockId,
+            order.Stock?.Ticker ?? string.Empty,
+            order.Stock?.Name ?? string.Empty,
+            order.Side,
+            order.Kind,
+            order.Quantity,
+            currentPrice,
+            0m,
+            now,
+            OrderExecutionSource.Automatic,
+            "Условие ордера выполнено");
+
+        return new OrderEventOutbox
+        {
+            EventType = OrderExecutionService.OrderTriggeredEventType,
+            OrderId = order.Id,
+            PortfolioId = order.PortfolioId,
+            Payload = JsonSerializer.Serialize(orderEvent, EventJsonOptions),
+            OccurredAt = now,
+        };
+    }
+
+    private static bool IsWithinTradingSession(string? exchange, DateTime utcNow)    {
         if (!TradingSessionCalendar.TryGetSessionSpec(exchange, out var spec))
         {
             return true;
