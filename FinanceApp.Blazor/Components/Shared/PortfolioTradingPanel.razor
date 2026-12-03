@@ -104,6 +104,13 @@ else
                             </tr>
                         }
                     }
+                    @if (group.Year is int totalYear)
+                    {
+                        <tr class="trading-year-total-row">
+                            <td colspan="4">@L.T("trading.yearTotal") @totalYear</td>
+                            <td class="numeric @ProfitClass(group.ProfitLoss)">@FormatSignedMoney(group.ProfitLoss)</td>
+                        </tr>
+                    }
                 }
             </tbody>
         </table>
@@ -246,7 +253,10 @@ else
         public List<TradingSale> Sales { get; set; } = [];
     }
 
-    private sealed record StockGroup(int? Year, IReadOnlyList<StockView> Stocks);
+    private sealed record StockGroup(int? Year, IReadOnlyList<StockView> Stocks)
+    {
+        public decimal ProfitLoss => Stocks.Sum(view => view.ProfitLoss);
+    }
 
     private sealed record StockView(TradingStock Stock, int? Year, IReadOnlyList<TradingSale> Sales, string Key)
     {
