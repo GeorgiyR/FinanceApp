@@ -23,7 +23,7 @@ else
     <div class="trading-toolbar">
         <label class="trading-view-filter">
             @L.T("trading.view")
-            <select value="@_viewMode" @onchange="OnViewModeChanged" aria-label="@L.T("trading.view")">
+            <select @bind="_viewMode" @bind:after="OnViewModeChanged" aria-label="@L.T("trading.view")">
                 <option value="all">@L.T("trading.viewAll")</option>
                 <option value="year">@L.T("trading.viewByYear")</option>
             </select>
@@ -41,50 +41,50 @@ else
                 </tr>
             </thead>
             <tbody>
-                @foreach (var stock in _stocks)
+                @foreach (var group in StockGroups())
                 {
-                    <tr class="trading-stock-row">
-                        <td class="ticker-cell">
-                            <button type="button" class="ticker-chart-toggle" @onclick="() => Toggle(stock.StockId)" aria-expanded="@(_expandedStockId == stock.StockId)">
-                                <span class="ticker-chart-caret @(_expandedStockId == stock.StockId ? "expanded" : "")">›</span>@stock.Ticker
-                            </button>
-                        </td>
-                        <td class="trading-stock-name">@stock.Name</td>
-                        <td class="numeric">@stock.SalesCount</td>
-                        <td class="numeric">@stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
-                        <td class="numeric @ProfitClass(stock.TotalProfitLoss)">@FormatSignedMoney(stock.TotalProfitLoss)</td>
-                    </tr>
-                    @if (_expandedStockId == stock.StockId)
+                    @if (group.Year is int year)
                     {
-                        <tr class="trading-sales-row">
-                            <td colspan="5">
-                                @if (stock.Sales.Count == 0)
-                                {
-                                    <div class="trading-sales-empty">@L.T("trading.noSales")</div>
-                                }
-                                else
-                                {
-                                    <table class="positions-table trading-sales-table">
-                                        <thead>
-                                            <tr>
-                                                <th>@L.T("trading.buyDate")</th>
-                                                <th>@L.T("trading.saleDate")</th>
-                                                <th class="numeric">@L.T("table.quantity")</th>
-                                                <th class="numeric">@L.T("trading.avgBuy")</th>
-                                                <th class="numeric">@L.T("trading.salePrice")</th>
-                                                <th class="numeric">@L.T("trading.difference")</th>
-                                                <th class="numeric">@L.T("trading.totalPrice")</th>
-                                                <th class="numeric">@L.T("trading.result")</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            @foreach (var group in SaleGroups(stock))
-                                            {
-                                                @if (group.Year is int year)
-                                                {
-                                                    <tr class="trading-sales-year-row"><td colspan="8">@year</td></tr>
-                                                }
-                                                @foreach (var sale in group.Sales)
+                        <tr class="trading-year-row"><td colspan="5">@year</td></tr>
+                    }
+                    @foreach (var view in group.Stocks)
+                    {
+                        <tr class="trading-stock-row">
+                            <td class="ticker-cell">
+                                <button type="button" class="ticker-chart-toggle" @onclick="() => Toggle(view.Key)" aria-expanded="@(_expandedKey == view.Key)">
+                                    <span class="ticker-chart-caret @(_expandedKey == view.Key ? "expanded" : "")">›</span>@view.Stock.Ticker
+                                </button>
+                            </td>
+                            <td class="trading-stock-name">@view.Stock.Name</td>
+                            <td class="numeric">@view.Sales.Count</td>
+                            <td class="numeric">@view.Stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
+                            <td class="numeric @ProfitClass(view.ProfitLoss)">@FormatSignedMoney(view.ProfitLoss)</td>
+                        </tr>
+                        @if (_expandedKey == view.Key)
+                        {
+                            <tr class="trading-sales-row">
+                                <td colspan="5">
+                                    @if (view.Sales.Count == 0)
+                                    {
+                                        <div class="trading-sales-empty">@L.T("trading.noSales")</div>
+                                    }
+                                    else
+                                    {
+                                        <table class="positions-table trading-sales-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>@L.T("trading.buyDate")</th>
+                                                    <th>@L.T("trading.saleDate")</th>
+                                                    <th class="numeric">@L.T("table.quantity")</th>
+                                                    <th class="numeric">@L.T("trading.avgBuy")</th>
+                                                    <th class="numeric">@L.T("trading.salePrice")</th>
+                                                    <th class="numeric">@L.T("trading.difference")</th>
+                                                    <th class="numeric">@L.T("trading.totalPrice")</th>
+                                                    <th class="numeric">@L.T("trading.result")</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach (var sale in view.Sales)
                                                 {
                                                     <tr>
                                                         <td>@(sale.LastBuyAt is DateTime boughtAt ? boughtAt.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
@@ -97,12 +97,12 @@ else
                                                         <td class="numeric @ProfitClass(sale.ProfitLoss)">@FormatSignedMoney(sale.ProfitLoss)</td>
                                                     </tr>
                                                 }
-                                            }
-                                        </tbody>
-                                    </table>
-                                }
-                            </td>
-                        </tr>
+                                            </tbody>
+                                        </table>
+                                    }
+                                </td>
+                            </tr>
+                        }
                     }
                 }
             </tbody>
@@ -114,7 +114,7 @@ else
     private static readonly CultureInfo RussianCulture = CultureInfo.GetCultureInfo("ru-RU");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { PropertyNameCaseInsensitive = true };
     private readonly List<TradingStock> _stocks = [];
-    private int? _expandedStockId;
+    private string? _expandedKey;
     private bool _loading = true;
     private string? _error;
     private int? _loadedPortfolioId;
@@ -154,8 +154,9 @@ else
                 return;
             }
 
+            var loaded = await response.Content.ReadFromJsonAsync<List<TradingStock>>(JsonOptions) ?? [];
             _stocks.Clear();
-            _stocks.AddRange(await response.Content.ReadFromJsonAsync<List<TradingStock>>(JsonOptions) ?? []);
+            _stocks.AddRange(loaded.Where(stock => stock.Sales.Count > 0));
         }
         catch (Exception)
         {
@@ -168,30 +169,66 @@ else
         }
     }
 
-    private void Toggle(int stockId) => _expandedStockId = _expandedStockId == stockId ? null : stockId;
+    private void Toggle(string key) => _expandedKey = _expandedKey == key ? null : key;
 
-    private void OnViewModeChanged(ChangeEventArgs args)
+    private void OnViewModeChanged()
     {
-        _viewMode = string.Equals(args.Value?.ToString(), "year", StringComparison.Ordinal) ? "year" : "all";
+        if (_viewMode != "year") _viewMode = "all";
+        _expandedKey = null;
     }
 
-    private IEnumerable<SaleGroup> SaleGroups(TradingStock stock)
+    private IReadOnlyList<StockGroup> StockGroups()
     {
-        var ordered = stock.Sales
-            .OrderByDescending(sale => sale.Date ?? DateTime.MinValue)
+        var stocks = _stocks
+            .Where(stock => stock.Sales.Count > 0)
+            .OrderBy(stock => stock.Ticker, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(stock => stock.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
         if (_viewMode != "year")
         {
-            return [new SaleGroup(null, ordered)];
+            return
+            [
+                new StockGroup(null, stocks
+                    .Select(stock => new StockView(
+                        stock,
+                        null,
+                        SortSales(stock.Sales),
+                        stock.StockId.ToString(CultureInfo.InvariantCulture)))
+                    .ToList())
+            ];
         }
 
-        return ordered
-            .GroupBy(sale => sale.Date?.ToLocalTime().Year)
+        var views = new List<StockView>();
+        foreach (var stock in stocks)
+        {
+            var salesByYear = stock.Sales
+                .GroupBy(sale => sale.Date?.ToLocalTime().Year)
+                .OrderByDescending(group => group.Key ?? int.MinValue);
+            foreach (var yearSales in salesByYear)
+            {
+                var year = yearSales.Key;
+                var key = year is int yearValue
+                    ? $"{stock.StockId.ToString(CultureInfo.InvariantCulture)}:{yearValue.ToString(CultureInfo.InvariantCulture)}"
+                    : stock.StockId.ToString(CultureInfo.InvariantCulture);
+                views.Add(new StockView(stock, year, SortSales(yearSales), key));
+            }
+        }
+
+        return views
+            .GroupBy(view => view.Year)
             .OrderByDescending(group => group.Key ?? int.MinValue)
-            .Select(group => new SaleGroup(group.Key, group.ToList()))
+            .Select(group => new StockGroup(
+                group.Key,
+                group
+                    .OrderBy(view => view.Stock.Ticker, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(view => view.Stock.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ToList()))
             .ToList();
     }
+
+    private static List<TradingSale> SortSales(IEnumerable<TradingSale> sales) =>
+        sales.OrderByDescending(sale => sale.Date ?? DateTime.MinValue).ToList();
 
     private static string ProfitClass(decimal value) => value > 0m ? "positive" : value < 0m ? "negative" : string.Empty;
     private static string FormatMoney(decimal value) => $"{value.ToString("N2", RussianCulture)} €";
@@ -209,7 +246,12 @@ else
         public List<TradingSale> Sales { get; set; } = [];
     }
 
-    private sealed record SaleGroup(int? Year, IReadOnlyList<TradingSale> Sales);
+    private sealed record StockGroup(int? Year, IReadOnlyList<StockView> Stocks);
+
+    private sealed record StockView(TradingStock Stock, int? Year, IReadOnlyList<TradingSale> Sales, string Key)
+    {
+        public decimal ProfitLoss => Sales.Sum(sale => sale.ProfitLoss);
+    }
 
     private sealed class TradingSale
     {
