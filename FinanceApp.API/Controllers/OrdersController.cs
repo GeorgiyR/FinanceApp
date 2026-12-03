@@ -288,7 +288,7 @@ public class OrdersController : ControllerBase
             var lots = new Queue<TradingLot>();
             if (usePositionCost)
             {
-                lots.Enqueue(new TradingLot(transferredQuantity, positionAverageBuy));
+                lots.Enqueue(new TradingLot(transferredQuantity, positionAverageBuy, date: null));
             }
 
             decimal averageBuyPrice = usePositionCost ? positionAverageBuy : 0m;
@@ -310,7 +310,7 @@ public class OrdersController : ControllerBase
 
                 if (order.Side == OrderSide.Buy)
                 {
-                    lots.Enqueue(new TradingLot(orderQuantity, price));
+                    lots.Enqueue(new TradingLot(orderQuantity, price, executedAt));
                     totalBuyQuantity += orderQuantity;
                     totalBuyCost += orderQuantity * price;
                     if (!usePositionCost)
@@ -327,10 +327,16 @@ public class OrdersController : ControllerBase
 
                 var remainingToSell = orderQuantity;
                 var costTotal = 0m;
+                DateTime? earliestConsumedBuyAt = null;
                 while (remainingToSell > 0m && lots.Count > 0)
                 {
                     var lot = lots.Peek();
                     var taken = Math.Min(lot.Quantity, remainingToSell);
+                    if (taken > 0m && lot.Date is DateTime lotDate
+                        && (earliestConsumedBuyAt is null || lotDate < earliestConsumedBuyAt.Value))
+                    {
+                        earliestConsumedBuyAt = lotDate;
+                    }
                     costTotal += taken * lot.Price;
                     lot.Quantity -= taken;
                     remainingToSell -= taken;
@@ -380,7 +386,7 @@ public class OrdersController : ControllerBase
                 sales.Add(new TradingSaleDto
                 {
                     Date = executedAt,
-                    LastBuyAt = lastBuyAt,
+                    LastBuyAt = earliestConsumedBuyAt ?? lastBuyAt,
                     UnitPrice = price,
                     TotalPrice = totalPrice,
                     Quantity = orderQuantity,
@@ -704,14 +710,16 @@ public class OrdersController : ControllerBase
 
     private sealed class TradingLot
     {
-        public TradingLot(decimal quantity, decimal price)
+        public TradingLot(decimal quantity, decimal price, DateTime? date)
         {
             Quantity = quantity;
             Price = price;
+            Date = date;
         }
 
         public decimal Quantity { get; set; }
         public decimal Price { get; }
+        public DateTime? Date { get; }
     }
 }
 
