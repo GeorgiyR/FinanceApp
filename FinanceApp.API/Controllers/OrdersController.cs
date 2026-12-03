@@ -282,8 +282,17 @@ public class OrdersController : ControllerBase
 
             if (!groupOrders.Any(o => o.Side == OrderSide.Buy) && transferredQuantity <= 0m) continue;
 
-            decimal quantity = usePositionCost ? transferredQuantity : 0m;
+            // FIFO: the earliest purchased shares are sold first. Transferred shares
+            // (no buy order) are treated as the oldest lot at the position's average price.
+            var lots = new Queue<TradingLot>();
+            if (usePositionCost)
+            {
+                lots.Enqueue(new TradingLot(transferredQuantity, positionAverageBuy));
+            }
+
             decimal averageBuyPrice = usePositionCost ? positionAverageBuy : 0m;
+            decimal totalBuyQuantity = 0m;
+            decimal totalBuyCost = 0m;
             DateTime? lastBuyAt = null;
             var sales = new List<TradingSaleDto>();
 
@@ -300,10 +309,13 @@ public class OrdersController : ControllerBase
 
                 if (order.Side == OrderSide.Buy)
                 {
-                    averageBuyPrice = quantity <= 0m
-                        ? price
-                        : (quantity * averageBuyPrice + orderQuantity * price) / (quantity + orderQuantity);
-                    quantity += orderQuantity;
+                    lots.Enqueue(new TradingLot(orderQuantity, price));
+                    totalBuyQuantity += orderQuantity;
+                    totalBuyCost += orderQuantity * price;
+                    if (!usePositionCost)
+                    {
+                        averageBuyPrice = totalBuyQuantity > 0m ? totalBuyCost / totalBuyQuantity : 0m;
+                    }
                     lastBuyAt = executedAt;
                     continue;
                 }
@@ -312,7 +324,29 @@ public class OrdersController : ControllerBase
                 // completely: no sale row, no P&L and no quantity change.
                 if (rawPrice <= 0m) continue;
 
-                var costBasis = averageBuyPrice;
+                var remainingToSell = orderQuantity;
+                var costTotal = 0m;
+                while (remainingToSell > 0m && lots.Count > 0)
+                {
+                    var lot = lots.Peek();
+                    var taken = Math.Min(lot.Quantity, remainingToSell);
+                    costTotal += taken * lot.Price;
+                    lot.Quantity -= taken;
+                    remainingToSell -= taken;
+                    if (lot.Quantity <= 0m)
+                    {
+                        lots.Dequeue();
+                    }
+                }
+
+                // Inconsistent data can produce a sale larger than all known purchases.
+                // Value the uncovered remainder at the last known average purchase price.
+                if (remainingToSell > 0m)
+                {
+                    costTotal += remainingToSell * (averageBuyPrice > 0m ? averageBuyPrice : positionAverageBuy);
+                }
+
+                var costBasis = orderQuantity > 0m ? costTotal / orderQuantity : 0m;
                 var difference = price - costBasis;
 
                 Transaction? booking = null;
@@ -355,7 +389,6 @@ public class OrdersController : ControllerBase
                     // Without a transaction, fall back to the unit-price calculation.
                     ProfitLoss = (totalPrice ?? price * orderQuantity) - costBasis * orderQuantity,
                 });
-                quantity = Math.Max(0m, quantity - orderQuantity);
             }
 
             positionStockByIsin.TryGetValue(group.Key, out var positionStock);
@@ -650,6 +683,18 @@ public class OrdersController : ControllerBase
                 : "Для трейлинг-стоп укажите либо абсолютный размер, либо процент (ровно один).",
             _ => "Неизвестный тип ордера.",
         };
+    }
+
+    private sealed class TradingLot
+    {
+        public TradingLot(decimal quantity, decimal price)
+        {
+            Quantity = quantity;
+            Price = price;
+        }
+
+        public decimal Quantity { get; set; }
+        public decimal Price { get; }
     }
 }
 
