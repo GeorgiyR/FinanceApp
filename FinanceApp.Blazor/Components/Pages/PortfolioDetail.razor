@@ -310,6 +310,13 @@
                         <div class="login-field"><label for="transaction-quantity">Количество</label><InputNumber id="transaction-quantity" @bind-Value="_transactionForm.Quantity" min="0" step="0.00000001" /></div>
                         <div class="login-field"><label for="transaction-unit-price">Цена за единицу (€)</label><InputNumber id="transaction-unit-price" @bind-Value="_transactionForm.UnitPrice" min="0" step="0.01" /></div>
                     </div>
+                    @if (_transactionForm.Type is "Buy" or "Sell")
+                    {
+                        <div class="login-field">
+                            <label>Комиссия (€)</label>
+                            <div class="transaction-commission-preview">@(TransactionCommissionPreview is decimal commission ? FormatMoney(commission) : "—")</div>
+                        </div>
+                    }
                     <div class="transaction-form-grid">
                         <div class="login-field"><label for="transaction-code-type">Тип кода</label><InputSelect id="transaction-code-type" @bind-Value="_transactionForm.InstrumentCodeType"><option value="">Не указан</option><option value="ISIN">ISIN</option><option value="Ticker">Ticker</option></InputSelect></div>
                         <div class="login-field"><label for="transaction-code">Код инструмента</label><InputText id="transaction-code" @bind-Value="_transactionForm.InstrumentCode" maxlength="32" /></div>
@@ -357,6 +364,15 @@
     private bool _transactionStockSearchLoading;
     private List<StockOption> _transactionStockOptions = [];
     private CancellationTokenSource? _transactionStockSearchCancellation;
+    private decimal? TransactionCommissionPreview
+    {
+        get
+        {
+            if (_transactionForm.Type is not ("Buy" or "Sell")) return null;
+            if (_transactionForm.Quantity is not decimal quantity || _transactionForm.UnitPrice is not decimal unitPrice) return null;
+            return Math.Round(Math.Abs(Math.Abs(_transactionForm.Amount) - (quantity * unitPrice)), 2, MidpointRounding.AwayFromZero);
+        }
+    }
     private PortfolioPositionViewModel? _editingPosition;
     private bool _addPositionOpen;
     private bool _loadingStockOptions;

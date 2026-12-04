@@ -35,6 +35,19 @@ public class Transaction
     [Column(TypeName = "decimal(18,8)")]
     public decimal? UnitPrice { get; set; }
 
+    /// <summary>
+    /// Commission implied by the difference between the booked cash amount and
+    /// quantity * unit price. Positive for both buys and sells; null for non-trade
+    /// transactions or when quantity/unit price is unknown.
+    /// </summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal? Commission { get; set; }
+
+    public void RecalculateCommission()
+    {
+        Commission = TransactionCommission.Calculate(Type, Amount, Quantity, UnitPrice);
+    }
+
     public decimal GetEffectiveSignedAmount() => TransactionDirection.ResolveSignedAmount(Type, Amount, SignedAmount);
 
     public void ApplySignedAmount(decimal signedAmount, TransactionType fallbackType)
@@ -42,6 +55,31 @@ public class Transaction
         SignedAmount = signedAmount;
         Amount = TransactionDirection.GetDisplayAmount(signedAmount);
         Type = TransactionDirection.ResolveType(signedAmount, fallbackType);
+    }
+}
+
+public static class TransactionCommission
+{
+    /// <summary>
+    /// Commission is the absolute difference between the booked cash amount and
+    /// quantity * unit price. It is only defined for trades.
+    /// </summary>
+    public static decimal? Calculate(
+        TransactionType type,
+        decimal amount,
+        decimal? quantity,
+        decimal? unitPrice)
+    {
+        if (type is not (TransactionType.Buy or TransactionType.Sell))
+            return null;
+
+        if (quantity is not decimal q || unitPrice is not decimal p)
+            return null;
+
+        if (q < 0m || p < 0m)
+            return null;
+
+        return Math.Round(Math.Abs(amount - (q * p)), 2, MidpointRounding.AwayFromZero);
     }
 }
 

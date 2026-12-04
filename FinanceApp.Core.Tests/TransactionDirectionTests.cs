@@ -83,5 +83,50 @@ public class TransactionDirectionTests
         var signed = TransactionDirection.DeriveSignedAmount(type, 123.45m);
         Assert.True(signed < 0);
     }
+
+    [Fact]
+    public void CalculateCommission_ReturnsAbsoluteDifferenceForBuy()
+    {
+        var commission = TransactionCommission.Calculate(
+            TransactionType.Buy, 1600m, 10m, 150m);
+
+        Assert.Equal(100m, commission);
+    }
+
+    [Fact]
+    public void CalculateCommission_ReturnsPositiveDifferenceForSellNetProceeds()
+    {
+        var commission = TransactionCommission.Calculate(
+            TransactionType.Sell, 1400m, 10m, 150m);
+
+        Assert.Equal(100m, commission);
+    }
+
+    [Fact]
+    public void CalculateCommission_ReturnsZeroWhenAmountMatchesTradeValue()
+    {
+        var commission = TransactionCommission.Calculate(
+            TransactionType.Buy, 1500m, 10m, 150m);
+
+        Assert.Equal(0m, commission);
+    }
+
+    [Theory]
+    [InlineData(TransactionType.Deposit)]
+    [InlineData(TransactionType.Withdrawal)]
+    [InlineData(TransactionType.Dividend)]
+    public void CalculateCommission_ReturnsNullForNonTradeTypes(TransactionType type)
+    {
+        var commission = TransactionCommission.Calculate(type, 100m, 10m, 10m);
+
+        Assert.Null(commission);
+    }
+
+    [Fact]
+    public void CalculateCommission_ReturnsNullWhenQuantityOrUnitPriceIsMissing()
+    {
+        Assert.Null(TransactionCommission.Calculate(TransactionType.Buy, 100m, null, 10m));
+        Assert.Null(TransactionCommission.Calculate(TransactionType.Buy, 100m, 10m, null));
+    }
 }
 

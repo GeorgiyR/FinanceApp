@@ -408,6 +408,110 @@ public class FinanceControllerTests
     }
 
     [Fact]
+    public async Task CreateTransaction_Buy_CalculatesCommissionAsAmountMinusQuantityTimesUnitPrice()
+    {
+        await using var context = CreateContext();
+        context.Portfolios.Add(new Portfolio { Id = 32, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var result = await controller.CreateTransaction(32, new CreateTransactionDto
+        {
+            Type = TransactionType.Buy,
+            Amount = 1600m,
+            CreatedAt = new DateTime(2026, 8, 5, 9, 30, 0, DateTimeKind.Utc),
+            Quantity = 10m,
+            UnitPrice = 150m,
+        });
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var transaction = Assert.IsType<Transaction>(ok.Value);
+        Assert.Equal(100m, transaction.Commission);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_Sell_CalculatesPositiveCommissionWhenProceedsAreNetOfFees()
+    {
+        await using var context = CreateContext();
+        context.Portfolios.Add(new Portfolio { Id = 33, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var result = await controller.CreateTransaction(33, new CreateTransactionDto
+        {
+            Type = TransactionType.Sell,
+            Amount = 1400m,
+            CreatedAt = new DateTime(2026, 8, 5, 9, 30, 0, DateTimeKind.Utc),
+            Quantity = 10m,
+            UnitPrice = 150m,
+        });
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var transaction = Assert.IsType<Transaction>(ok.Value);
+        Assert.Equal(100m, transaction.Commission);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_NonTrade_LeavesCommissionNull()
+    {
+        await using var context = CreateContext();
+        context.Portfolios.Add(new Portfolio { Id = 34, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var result = await controller.CreateTransaction(34, new CreateTransactionDto
+        {
+            Type = TransactionType.Dividend,
+            Amount = 50m,
+            CreatedAt = new DateTime(2026, 8, 5, 9, 30, 0, DateTimeKind.Utc),
+            Quantity = 10m,
+            UnitPrice = 5m,
+        });
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var transaction = Assert.IsType<Transaction>(ok.Value);
+        Assert.Null(transaction.Commission);
+    }
+
+    [Fact]
+    public async Task UpdateTransaction_RecalculatesCommission()
+    {
+        await using var context = CreateContext();
+        context.Portfolios.Add(new Portfolio { Id = 35, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Transactions.Add(new Transaction
+        {
+            Id = 91,
+            PortfolioId = 35,
+            Type = TransactionType.Buy,
+            Amount = 1000m,
+            SignedAmount = -1000m,
+            Quantity = 10m,
+            UnitPrice = 100m,
+            Commission = 0m,
+            CreatedAt = new DateTime(2026, 8, 4, 9, 30, 0, DateTimeKind.Utc),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var result = await controller.UpdateTransaction(35, 91, new UpdateTransactionDto
+        {
+            Type = TransactionType.Buy,
+            Amount = 1050m,
+            CreatedAt = new DateTime(2026, 8, 5, 9, 30, 0, DateTimeKind.Utc),
+            Quantity = 10m,
+            UnitPrice = 100m,
+        });
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var transaction = Assert.IsType<Transaction>(ok.Value);
+        Assert.Equal(50m, transaction.Commission);
+    }
+
+    [Fact]
     public async Task CreateTransaction_WithStockIdAndOmittedSnapshot_ResolvesIsin()
     {
         await using var context = CreateContext();

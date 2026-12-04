@@ -598,6 +598,7 @@ public class OrdersController : ControllerBase
         transaction.UnitPrice = newFillPrice;
         transaction.Amount = newQuantity * newFillPrice;
         transaction.SignedAmount = TransactionDirection.DeriveSignedAmount(transaction.Type, transaction.Amount);
+        transaction.RecalculateCommission();
 
         var item = await _context.PortfolioItems
             .FirstOrDefaultAsync(i => i.PortfolioId == order.PortfolioId && i.StockId == order.StockId);

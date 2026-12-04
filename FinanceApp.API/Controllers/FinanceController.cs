@@ -117,6 +117,7 @@ public class FinanceController : ControllerBase
             Quantity = normalizedSnapshot.Quantity,
             UnitPrice = normalizedSnapshot.UnitPrice,
         };
+        transaction.RecalculateCommission();
         _context.Transactions.Add(transaction);
 
         // Update portfolio items (position quantities) to reflect the transaction
@@ -161,6 +162,7 @@ public class FinanceController : ControllerBase
         transaction.InstrumentCodeType = normalizedSnapshot.InstrumentCodeType;
         transaction.Quantity = normalizedSnapshot.Quantity;
         transaction.UnitPrice = normalizedSnapshot.UnitPrice;
+        transaction.RecalculateCommission();
 
         await _context.SaveChangesAsync();
         await SyncEditedTransactionWithOrderAsync(transaction);

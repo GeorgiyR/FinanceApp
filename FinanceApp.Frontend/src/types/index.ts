@@ -410,6 +410,7 @@ export interface Transaction {
   instrumentCodeType: InstrumentCodeType | null;
   quantity: number | null;
   unitPrice: number | null;
+  commission?: number | null;
 }
 
 export interface Dividend {

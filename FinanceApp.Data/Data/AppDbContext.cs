@@ -590,6 +590,8 @@ public class AppDbContext : DbContext
                 .HasPrecision(18, 8);
             entity.Property(x => x.UnitPrice)
                 .HasPrecision(18, 8);
+            entity.Property(x => x.Commission)
+                .HasPrecision(18, 2);
         });
 
         modelBuilder.Entity<StockHistoricalPrice>(entity =>

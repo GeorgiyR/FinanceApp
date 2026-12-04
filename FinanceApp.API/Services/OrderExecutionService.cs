@@ -185,6 +185,7 @@ public sealed class OrderExecutionService : IOrderExecutionService
                 InstrumentCodeType = instrumentCodeType,
                 Quantity = order.Quantity,
                 UnitPrice = fillPrice,
+                Commission = TransactionCommission.Calculate(txType, totalAmount, order.Quantity, fillPrice),
             };
             _context.Transactions.Add(pendingTransaction);
         }

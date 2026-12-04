@@ -47,6 +47,7 @@ public sealed class PortfolioTransactionViewModel
     public string? InstrumentCodeType { get; set; }
     public decimal? Quantity { get; set; }
     public decimal? UnitPrice { get; set; }
+    public decimal? Commission { get; set; }
 }
 
 public sealed class PortfolioTransactionStockViewModel
