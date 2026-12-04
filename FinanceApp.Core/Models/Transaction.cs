@@ -50,6 +50,22 @@ public class Transaction
         Commission = TransactionCommission.Calculate(Type, Amount, Quantity, UnitPrice);
     }
 
+    /// <summary>
+    /// Effective per-share cost of a buy, including the signed commission.
+    /// Buys store the fee as a negative expense, so it increases the cost basis.
+    /// </summary>
+    public decimal GetEffectiveBuyUnitPrice()
+    {
+        var quantity = Quantity ?? 0m;
+        if (quantity <= 0m)
+            return UnitPrice ?? 0m;
+
+        var unitPrice = UnitPrice ?? Amount / quantity;
+        return Commission is decimal commission
+            ? unitPrice - (commission / quantity)
+            : unitPrice;
+    }
+
     public decimal GetEffectiveSignedAmount() => TransactionDirection.ResolveSignedAmount(Type, Amount, SignedAmount);
 
     public void ApplySignedAmount(decimal signedAmount, TransactionType fallbackType)

@@ -128,7 +128,11 @@ public sealed class OrderExecutionService : IOrderExecutionService
         {
             if (order.Side == OrderSide.Buy)
             {
-                item.Quantity += order.Quantity;
+                var newQuantity = item.Quantity + order.Quantity;
+                item.BuyPrice = newQuantity > 0m
+                    ? ((item.BuyPrice * item.Quantity) + (fillPrice * order.Quantity)) / newQuantity
+                    : fillPrice;
+                item.Quantity = newQuantity;
             }
             else
             {

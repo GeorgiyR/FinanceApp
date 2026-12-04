@@ -582,6 +582,36 @@ public class OrdersControllerTests
     }
 
     [Fact]
+    public async Task GetTrading_IncludesBuyAdjustmentInAverageBuyPriceAndProfitLoss()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 1, Ticker = "AAPL", Isin = "US0378331005", Name = "Apple", CommonName = "Apple", Exchange = StockExchanges.Nasdaq, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.AddRange(
+            new Order { Id = 1, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
+            new Order { Id = 2, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 120m, Price = 120m, ExecutedAt = new DateTime(2025, 2, 1) });
+        context.Transactions.AddRange(
+            // 10 shares at 100 plus a 7.90 expense: the effective cost is 100.79 per share.
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1007.90m, SignedAmount = -1007.90m, StockId = 1, OrderId = 1, Quantity = 10m, UnitPrice = 100m, Commission = -7.90m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 1200m, SignedAmount = 1200m, StockId = 1, OrderId = 2, Quantity = 10m, UnitPrice = 120m, CreatedAt = new DateTime(2025, 2, 1) });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var item = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<TradingStockDto>>(ok.Value));
+        Assert.Equal(100.79m, item.AverageBuyPrice);
+        var sale = Assert.Single(item.Sales);
+        Assert.Equal(100.79m, sale.AverageBuyPrice);
+        Assert.Equal(19.21m, sale.DifferencePerUnit);
+        // 1200 proceeds minus the adjusted cost of 1007.90.
+        Assert.Equal(192.10m, sale.ProfitLoss);
+        Assert.Equal(192.10m, item.TotalProfitLoss);
+    }
+
+    [Fact]
     public async Task GetTrading_UsesFifoCostBasisAcrossBuyLots()
     {
         await using var context = CreateContext();

@@ -987,6 +987,130 @@ public class FinanceControllerTests
     }
 
     [Fact]
+    public async Task CreateTransaction_BuyAddsCommissionToPositionAveragePrice()
+    {
+        await using var context = CreateContext();
+        var stock = new Stock
+        {
+            Id = 81,
+            Ticker = "AVG",
+            Isin = "US0000000081",
+            Name = "Avg Corp",
+            CommonName = "Avg Corp",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 160m,
+            UpdatedAt = DateTime.UtcNow,
+        };
+        context.Stocks.Add(stock);
+        context.Portfolios.Add(new Portfolio { Id = 32, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            Id = 1,
+            PortfolioId = 32,
+            StockId = 81,
+            Stock = stock,
+            Quantity = 5m,
+            BuyPrice = 100m,
+            BoughtAt = new DateTime(2025, 1, 1),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var result = await controller.CreateTransaction(32, new CreateTransactionDto
+        {
+            Type = TransactionType.Buy,
+            Amount = 1507.90m,
+            CreatedAt = new DateTime(2025, 2, 1, 12, 0, 0, DateTimeKind.Utc),
+            StockId = 81,
+            Quantity = 10m,
+            UnitPrice = 150m,
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+
+        var item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 32 && i.StockId == 81);
+        // The 7.90 expense adds 0.79 per share: (5 * 100 + 10 * 150.79) / 15 = 133.86.
+        Assert.Equal(133.86m, item.BuyPrice);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_SellRecalculatesFifoUsingCommissionAdjustedBuyPrices()
+    {
+        await using var context = CreateContext();
+        var stock = new Stock
+        {
+            Id = 82,
+            Ticker = "FIFOC",
+            Isin = "US0000000082",
+            Name = "Fifo Commission Corp",
+            CommonName = "Fifo Commission Corp",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 300m,
+            UpdatedAt = DateTime.UtcNow,
+        };
+        context.Stocks.Add(stock);
+        context.Portfolios.Add(new Portfolio { Id = 33, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            Id = 1,
+            PortfolioId = 33,
+            StockId = 82,
+            Stock = stock,
+            Quantity = 8m,
+            BuyPrice = 150m,
+            BoughtAt = new DateTime(2025, 1, 1),
+        });
+        context.Transactions.AddRange(
+            new Transaction
+            {
+                Id = 1,
+                PortfolioId = 33,
+                Type = TransactionType.Buy,
+                Amount = 400m,
+                SignedAmount = -400m,
+                StockId = 82,
+                Quantity = 4m,
+                UnitPrice = 100m,
+                Commission = -4m,
+                CreatedAt = new DateTime(2025, 1, 1),
+            },
+            new Transaction
+            {
+                Id = 2,
+                PortfolioId = 33,
+                Type = TransactionType.Buy,
+                Amount = 800m,
+                SignedAmount = -800m,
+                StockId = 82,
+                Quantity = 4m,
+                UnitPrice = 200m,
+                Commission = -8m,
+                CreatedAt = new DateTime(2026, 2, 1),
+            });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var sale = await controller.CreateTransaction(33, new CreateTransactionDto
+        {
+            Type = TransactionType.Sell,
+            Amount = 1800m,
+            CreatedAt = new DateTime(2026, 3, 1, 12, 0, 0, DateTimeKind.Utc),
+            StockId = 82,
+            Quantity = 6m,
+            UnitPrice = 300m,
+        });
+
+        Assert.IsType<OkObjectResult>(sale.Result);
+
+        var item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 33 && i.StockId == 82);
+        Assert.Equal(2m, item.Quantity);
+        // 4 shares cost 101 and 4 cost 202; after selling 6, two shares at 202 remain.
+        Assert.Equal(202m, item.BuyPrice);
+    }
+
+    [Fact]
     public async Task CreateTransaction_SellRecalculatesRemainingAverageBuyPriceWithFifo()
     {
         await using var context = CreateContext();

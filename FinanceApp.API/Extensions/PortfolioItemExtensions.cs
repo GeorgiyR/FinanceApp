@@ -40,7 +40,7 @@ public static class PortfolioItemExtensions
 
                         portfolioItem.BuyPrice =
                             ((portfolioItem.BuyPrice * oldQuantity) +
-                             ((transaction.UnitPrice ?? 0m) * transaction.Quantity.Value))
+                             (transaction.GetEffectiveBuyUnitPrice() * transaction.Quantity.Value))
                             / newQuantity;
 
                         portfolioItem.Quantity = newQuantity;
@@ -52,7 +52,7 @@ public static class PortfolioItemExtensions
                             PortfolioId = portfolioId,
                             StockId = transaction.StockId.Value,
                             Quantity = transaction.Quantity!.Value,
-                            BuyPrice = transaction.UnitPrice ?? 0m,
+                            BuyPrice = transaction.GetEffectiveBuyUnitPrice(),
                             BoughtAt = transaction.CreatedAt
                         });
                     }

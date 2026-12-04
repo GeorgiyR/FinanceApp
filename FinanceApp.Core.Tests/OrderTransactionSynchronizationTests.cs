@@ -186,6 +186,47 @@ public class OrderTransactionSynchronizationTests
     }
 
     [Fact]
+    public async Task Execute_BuyRecalculatesPositionAverageBuyPrice()
+    {
+        await using var context = CreateContext();
+        await SeedPortfolioAsync(context, 1);
+        await SeedStockAsync(context, 15, isin: "US0000000015");
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            Id = 1,
+            PortfolioId = 1,
+            StockId = 15,
+            Quantity = 5m,
+            BuyPrice = 100m,
+            BoughtAt = new DateTime(2025, 1, 1),
+        });
+
+        var order = new Order
+        {
+            Id = 402,
+            PortfolioId = 1,
+            StockId = 15,
+            Side = OrderSide.Buy,
+            Kind = OrderKind.Market,
+            Status = OrderStatus.Pending,
+            Quantity = 10m,
+            Price = 150m,
+            CreatedAt = new DateTime(2026, 2, 1),
+        };
+        context.Orders.Add(order);
+        await context.SaveChangesAsync();
+
+        var service = new OrderExecutionService(context, TimeProvider.System);
+        var result = await service.ExecuteAsync(order, 150m, OrderExecutionSource.Manual, triggerReason: null);
+
+        Assert.True(result.IsSuccess);
+        var item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 1 && i.StockId == 15);
+        Assert.Equal(15m, item.Quantity);
+        // (5 * 100 + 10 * 150) / 15 = 133.333...
+        Assert.Equal(2000m / 15m, item.BuyPrice);
+    }
+
+    [Fact]
     public async Task Execute_SellRecalculatesPositionAverageBuyPriceWithFifo()
     {
         await using var context = CreateContext();

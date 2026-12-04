@@ -159,7 +159,7 @@ public static class PortfolioFifoCostBasis
 
         if (transaction.Type == TransactionType.Buy)
         {
-            var price = transaction.UnitPrice ?? transaction.Amount / quantity;
+            var price = transaction.GetEffectiveBuyUnitPrice();
             events.Add(new TradeEvent(transaction.CreatedAt, transaction.Id, IsBuy: true, quantity, price));
             boughtQuantity += quantity;
             return;

@@ -169,17 +169,22 @@ public class OrdersController : ControllerBase
             .GroupBy(i => i.StockId)
             .ToDictionary(g => g.Key, g => g.First().Stock!);
 
-        // The booking amount of a sale lives in Transactions, not in Orders. Prefer
-        // the explicit order link; legacy imports without it are matched by ISIN,
-        // quantity and unit price.
-        var sellTransactions = await _context.Transactions
+        // The booking amount of a trade lives in Transactions, not in Orders. Buys
+        // carry the signed adjustment that belongs to the cost basis; sells carry
+        // the booked proceeds. Prefer the explicit order link; legacy imports
+        // without it are matched by ISIN, quantity and unit price.
+        var tradeTransactions = await _context.Transactions
             .AsNoTracking()
-            .Where(t => t.PortfolioId == portfolioId && t.Type == TransactionType.Sell)
+            .Where(t => t.PortfolioId == portfolioId
+                && (t.Type == TransactionType.Buy || t.Type == TransactionType.Sell))
             .Include(t => t.Stock)
             .OrderBy(t => t.CreatedAt)
             .ThenBy(t => t.Id)
             .ToListAsync();
-        var transactionsByOrderId = sellTransactions
+        var sellTransactions = tradeTransactions
+            .Where(t => t.Type == TransactionType.Sell)
+            .ToList();
+        var transactionsByOrderId = tradeTransactions
             .Where(t => t.OrderId.HasValue)
             .GroupBy(t => t.OrderId!.Value)
             .ToDictionary(g => g.Key, g => g.First());
@@ -310,9 +315,23 @@ public class OrdersController : ControllerBase
 
                 if (order.Side == OrderSide.Buy)
                 {
-                    lots.Enqueue(new TradingLot(orderQuantity, price, executedAt));
+                    // Include the signed adjustment from the linked booking in the cost
+                    // basis. A buy stores its fee as a negative commission, so the
+                    // effective unit price is higher than the fill price.
+                    var effectiveBuyPrice = price;
+                    if (transactionsByOrderId.TryGetValue(order.Id, out var buyBooking)
+                        && buyBooking.Type == TransactionType.Buy)
+                    {
+                        var bookedUnitPrice = buyBooking.GetEffectiveBuyUnitPrice();
+                        if (bookedUnitPrice > 0m)
+                        {
+                            effectiveBuyPrice = factorAfter > 0m ? bookedUnitPrice / factorAfter : bookedUnitPrice;
+                        }
+                    }
+
+                    lots.Enqueue(new TradingLot(orderQuantity, effectiveBuyPrice, executedAt));
                     totalBuyQuantity += orderQuantity;
-                    totalBuyCost += orderQuantity * price;
+                    totalBuyCost += orderQuantity * effectiveBuyPrice;
                     if (!usePositionCost)
                     {
                         averageBuyPrice = totalBuyQuantity > 0m ? totalBuyCost / totalBuyQuantity : 0m;
