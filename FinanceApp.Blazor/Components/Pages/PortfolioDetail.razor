@@ -313,7 +313,7 @@
                     @if (_transactionForm.Type is "Buy" or "Sell")
                     {
                         <div class="login-field">
-                            <label>Комиссия (€)</label>
+                            <label>Корректировка суммы (€)</label>
                             <div class="transaction-commission-preview">@(TransactionCommissionPreview is decimal commission ? FormatSignedMoney(commission) : "—")</div>
                         </div>
                     }

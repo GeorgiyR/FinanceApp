@@ -1380,7 +1380,7 @@ const PortfolioDetailPage: React.FC = () => {
                           },
                         },
                         {
-                          title: 'Комиссия', key: 'commission', align: 'right' as const,
+                          title: 'Корректировка', key: 'commission', align: 'right' as const,
                           render: (_: unknown, t: Transaction) => t.commission == null ? '—' : fmtCur(t.commission, '€', { signed: true }),
                         },
                         {
