@@ -85,19 +85,28 @@ public class TransactionDirectionTests
     }
 
     [Fact]
-    public void CalculateCommission_ReturnsAbsoluteDifferenceForBuy()
+    public void CalculateCommission_ReturnsNegativeDifferenceForBuy()
     {
         var commission = TransactionCommission.Calculate(
             TransactionType.Buy, 1600m, 10m, 150m);
 
-        Assert.Equal(100m, commission);
+        Assert.Equal(-100m, commission);
     }
 
     [Fact]
-    public void CalculateCommission_ReturnsPositiveDifferenceForSellNetProceeds()
+    public void CalculateCommission_ReturnsNegativeDifferenceForSellNetProceeds()
     {
         var commission = TransactionCommission.Calculate(
             TransactionType.Sell, 1400m, 10m, 150m);
+
+        Assert.Equal(-100m, commission);
+    }
+
+    [Fact]
+    public void CalculateCommission_ReturnsPositiveDifferenceForSellAboveTradeValue()
+    {
+        var commission = TransactionCommission.Calculate(
+            TransactionType.Sell, 1600m, 10m, 150m);
 
         Assert.Equal(100m, commission);
     }

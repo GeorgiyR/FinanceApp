@@ -314,7 +314,7 @@
                     {
                         <div class="login-field">
                             <label>Комиссия (€)</label>
-                            <div class="transaction-commission-preview">@(TransactionCommissionPreview is decimal commission ? FormatMoney(commission) : "—")</div>
+                            <div class="transaction-commission-preview">@(TransactionCommissionPreview is decimal commission ? FormatSignedMoney(commission) : "—")</div>
                         </div>
                     }
                     <div class="transaction-form-grid">
@@ -370,7 +370,9 @@
         {
             if (_transactionForm.Type is not ("Buy" or "Sell")) return null;
             if (_transactionForm.Quantity is not decimal quantity || _transactionForm.UnitPrice is not decimal unitPrice) return null;
-            return Math.Round(Math.Abs(Math.Abs(_transactionForm.Amount) - (quantity * unitPrice)), 2, MidpointRounding.AwayFromZero);
+            var difference = _transactionForm.Amount - (quantity * unitPrice);
+            var signed = _transactionForm.Type == "Buy" ? -difference : difference;
+            return Math.Round(signed, 2, MidpointRounding.AwayFromZero);
         }
     }
     private PortfolioPositionViewModel? _editingPosition;

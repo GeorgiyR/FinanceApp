@@ -67,7 +67,7 @@
                             <td><button type="button" class="transaction-type-toggle" @onclick="() => ToggleDescription(transaction.Id)" aria-expanded="@(_expandedId == transaction.Id)"><span class="transaction-type-tag transaction-@transaction.Type.ToLowerInvariant()">@TypeLabel(transaction.Type)</span><span class="transaction-description-caret @(_expandedId == transaction.Id ? "expanded" : "")">›</span></button></td>
                             <td>@transaction.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", RussianCulture)</td>
                             <td class="numeric @AmountClass(transaction)">@FormatSignedMoney(EffectiveAmount(transaction))</td>
-                            <td class="numeric">@(transaction.Commission is decimal commission ? FormatMoney(commission) : "—")</td>
+                            <td class="numeric">@(transaction.Commission is decimal commission ? FormatSignedMoney(commission) : "—")</td>
                             <td>@((transaction.Type is "Buy" or "Sell" or "Dividend") ? StockName(transaction) : "—")</td>
                             <td>@(transaction.Stock?.Isin ?? (transaction.InstrumentCodeType == "ISIN" ? transaction.InstrumentCode : null) ?? "—")</td>
                             <td class="numeric">@((transaction.Type is "Buy" or "Sell") && transaction.UnitPrice is decimal unitPrice ? FormatMoney(unitPrice) : "—")</td>

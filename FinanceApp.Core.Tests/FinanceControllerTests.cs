@@ -408,7 +408,7 @@ public class FinanceControllerTests
     }
 
     [Fact]
-    public async Task CreateTransaction_Buy_CalculatesCommissionAsAmountMinusQuantityTimesUnitPrice()
+    public async Task CreateTransaction_Buy_StoresCommissionAsNegativeExpense()
     {
         await using var context = CreateContext();
         context.Portfolios.Add(new Portfolio { Id = 32, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
@@ -427,11 +427,11 @@ public class FinanceControllerTests
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var transaction = Assert.IsType<Transaction>(ok.Value);
-        Assert.Equal(100m, transaction.Commission);
+        Assert.Equal(-100m, transaction.Commission);
     }
 
     [Fact]
-    public async Task CreateTransaction_Sell_CalculatesPositiveCommissionWhenProceedsAreNetOfFees()
+    public async Task CreateTransaction_Sell_StoresNegativeCommissionWhenProceedsAreNetOfFees()
     {
         await using var context = CreateContext();
         context.Portfolios.Add(new Portfolio { Id = 33, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
@@ -443,6 +443,29 @@ public class FinanceControllerTests
         {
             Type = TransactionType.Sell,
             Amount = 1400m,
+            CreatedAt = new DateTime(2026, 8, 5, 9, 30, 0, DateTimeKind.Utc),
+            Quantity = 10m,
+            UnitPrice = 150m,
+        });
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var transaction = Assert.IsType<Transaction>(ok.Value);
+        Assert.Equal(-100m, transaction.Commission);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_Sell_StoresPositiveCommissionWhenProceedsExceedTradeValue()
+    {
+        await using var context = CreateContext();
+        context.Portfolios.Add(new Portfolio { Id = 36, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+
+        var result = await controller.CreateTransaction(36, new CreateTransactionDto
+        {
+            Type = TransactionType.Sell,
+            Amount = 1600m,
             CreatedAt = new DateTime(2026, 8, 5, 9, 30, 0, DateTimeKind.Utc),
             Quantity = 10m,
             UnitPrice = 150m,
@@ -508,7 +531,7 @@ public class FinanceControllerTests
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var transaction = Assert.IsType<Transaction>(ok.Value);
-        Assert.Equal(50m, transaction.Commission);
+        Assert.Equal(-50m, transaction.Commission);
     }
 
     [Fact]

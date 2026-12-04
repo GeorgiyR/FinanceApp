@@ -36,9 +36,11 @@ public class Transaction
     public decimal? UnitPrice { get; set; }
 
     /// <summary>
-    /// Commission implied by the difference between the booked cash amount and
-    /// quantity * unit price. Positive for both buys and sells; null for non-trade
-    /// transactions or when quantity/unit price is unknown.
+    /// Signed commission implied by the difference between the booked cash amount
+    /// and quantity * unit price. Buys store the fee as a negative expense; sells
+    /// keep the difference as-is (negative when proceeds are net of fees, positive
+    /// when proceeds exceed the trade value). Null for non-trade transactions or
+    /// when quantity/unit price is unknown.
     /// </summary>
     [Column(TypeName = "decimal(18,2)")]
     public decimal? Commission { get; set; }
@@ -61,8 +63,9 @@ public class Transaction
 public static class TransactionCommission
 {
     /// <summary>
-    /// Commission is the absolute difference between the booked cash amount and
-    /// quantity * unit price. It is only defined for trades.
+    /// Signed commission for a trade. Buys treat the difference as an expense, so
+    /// the sign is inverted; sells keep the difference as-is. Only defined for
+    /// trades with a known quantity and unit price.
     /// </summary>
     public static decimal? Calculate(
         TransactionType type,
@@ -79,7 +82,9 @@ public static class TransactionCommission
         if (q < 0m || p < 0m)
             return null;
 
-        return Math.Round(Math.Abs(amount - (q * p)), 2, MidpointRounding.AwayFromZero);
+        var difference = amount - (q * p);
+        var signed = type == TransactionType.Buy ? -difference : difference;
+        return Math.Round(signed, 2, MidpointRounding.AwayFromZero);
     }
 }
 
