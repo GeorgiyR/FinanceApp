@@ -239,8 +239,14 @@ public class StocksController : ControllerBase
                 UserTrackedStockIds(CurrentUserId).Contains(stock.Id) &&
                 (stock.Ticker.Contains(term) ||
                  stock.Name.Contains(term) ||
-                 stock.CommonName.Contains(term)))
-            .OrderBy(stock => stock.Ticker == term ? 0 : stock.Ticker.StartsWith(term) ? 1 : 2)
+                 stock.CommonName.Contains(term) ||
+                 (stock.Isin != null && stock.Isin.Contains(term)) ||
+                 (stock.Wkn != null && stock.Wkn.Contains(term))))
+            .OrderBy(stock => stock.Ticker == term
+                    || stock.Isin == term
+                    || stock.Wkn == term
+                ? 0
+                : stock.Ticker.StartsWith(term) ? 1 : 2)
             .ThenBy(stock => stock.Ticker)
             .ThenBy(stock => stock.Name)
             .Take(take)

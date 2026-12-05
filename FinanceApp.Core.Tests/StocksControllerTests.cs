@@ -3376,6 +3376,55 @@ public class StocksControllerTests
     }
 
 
+    [Fact]
+    public async Task Search_MatchesIsinAndWkn()
+    {
+        await using var context = CreateContext();
+        context.Stocks.AddRange(
+            new Stock
+            {
+                Id = 1,
+                Ticker = "SAP",
+                Name = "SAP SE",
+                CommonName = "SAP",
+                Exchange = StockExchanges.Frankfurt,
+                Wkn = "716460",
+                Isin = "DE0007164600",
+                CurrentPrice = 100m,
+                TrackingStatus = StockTrackingStatus.Tracked,
+                UpdatedAt = DateTime.UtcNow,
+            },
+            new Stock
+            {
+                Id = 2,
+                Ticker = "MSFT",
+                Name = "Microsoft",
+                CommonName = "Microsoft",
+                Exchange = StockExchanges.Nasdaq,
+                Wkn = "870747",
+                Isin = "US5949181045",
+                CurrentPrice = 400m,
+                TrackingStatus = StockTrackingStatus.Tracked,
+                UpdatedAt = DateTime.UtcNow,
+            });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context);
+
+        var byIsin = Assert.IsType<OkObjectResult>((await controller.Search("DE0007164600")).Result);
+        var isinItems = Assert.IsAssignableFrom<IReadOnlyList<StockSearchResultDto>>(byIsin.Value);
+        Assert.Equal("SAP", Assert.Single(isinItems).Ticker);
+
+        var byWkn = Assert.IsType<OkObjectResult>((await controller.Search("870747")).Result);
+        var wknItems = Assert.IsAssignableFrom<IReadOnlyList<StockSearchResultDto>>(byWkn.Value);
+        Assert.Equal("MSFT", Assert.Single(wknItems).Ticker);
+
+        // Partial identifiers also match.
+        var byPartialIsin = Assert.IsType<OkObjectResult>((await controller.Search("594918")).Result);
+        var partialItems = Assert.IsAssignableFrom<IReadOnlyList<StockSearchResultDto>>(byPartialIsin.Value);
+        Assert.Equal("MSFT", Assert.Single(partialItems).Ticker);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

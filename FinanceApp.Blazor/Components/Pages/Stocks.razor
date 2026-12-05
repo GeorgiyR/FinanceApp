@@ -894,6 +894,8 @@
         || stock.Ticker.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase)
         || stock.Name.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase)
         || stock.CommonName.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase)
+        || (stock.Isin?.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase) ?? false)
+        || (stock.Wkn?.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase) ?? false)
         || stock.Exchange.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase)
         || (stock.Sector?.Name.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase) ?? false)
         || (stock.Industry?.Name.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase) ?? false)

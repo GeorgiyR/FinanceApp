@@ -140,6 +140,8 @@
             if (!(stock.Ticker.Contains(query, StringComparison.CurrentCultureIgnoreCase)
                 || stock.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
                 || stock.CommonName.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                || (stock.Isin?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false)
+                || (stock.Wkn?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false)
                 || stock.Exchange.Contains(query, StringComparison.CurrentCultureIgnoreCase)
                 || stock.MarketIndexIds.Any(id => MarketIndexNameById.TryGetValue(id, out var indexName) && indexName.Contains(query, StringComparison.CurrentCultureIgnoreCase))
                 || (stock.Sector?.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false)
