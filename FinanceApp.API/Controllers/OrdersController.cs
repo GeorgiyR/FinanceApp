@@ -481,7 +481,7 @@ public class OrdersController : ControllerBase
                 : null,
             StopLoss = dto.StopLoss,
             StopMarket = dto.StopMarket,
-            ExpiresAt = dto.ExpiresAt,
+            ExpiresAt = NormalizeClientDateTime(dto.ExpiresAt),
             CreatedAt = now,
         };
 
@@ -576,7 +576,9 @@ public class OrdersController : ControllerBase
         order.TrailPercent = trailPercent;
         order.StopLoss = dto.StopLoss ?? order.StopLoss;
         order.StopMarket = dto.StopMarket ?? order.StopMarket;
-        order.ExpiresAt = dto.ExpiresAt ?? order.ExpiresAt;
+        order.ExpiresAt = dto.ClearExpiresAt
+            ? null
+            : NormalizeClientDateTime(dto.ExpiresAt) ?? order.ExpiresAt;
         order.UpdatedAt = _timeProvider.GetUtcNow().UtcDateTime;
 
         if (dto.Status == OrderStatus.Cancelled)
@@ -694,6 +696,19 @@ public class OrdersController : ControllerBase
         _context.Orders.Remove(order);
         await _context.SaveChangesAsync();
         return NoContent();
+    }
+
+    private static DateTime? NormalizeClientDateTime(DateTime? value)
+    {
+        if (value is not DateTime dateTime)
+            return null;
+
+        return dateTime.Kind switch
+        {
+            DateTimeKind.Utc => dateTime,
+            DateTimeKind.Local => dateTime.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(dateTime, DateTimeKind.Local).ToUniversalTime(),
+        };
     }
 
     private static string? Validate(
@@ -860,6 +875,8 @@ public class UpdateOrderDto
     public decimal? StopLoss { get; set; }
     public decimal? StopMarket { get; set; }
     public DateTime? ExpiresAt { get; set; }
+    /// <summary>Explicitly removes the expiration date when true.</summary>
+    public bool ClearExpiresAt { get; set; }
 }
 
 public sealed class TradingSaleDto

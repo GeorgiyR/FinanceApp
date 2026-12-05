@@ -323,6 +323,56 @@ public class OrdersControllerTests
     }
 
     [Fact]
+    public async Task CreateAndUpdate_Order_PersistsAndClearsExpiresAt()
+    {
+        await using var context = CreateContext();
+        context.Portfolios.Add(new Portfolio { Id = 20, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock
+        {
+            Id = 30,
+            Ticker = "EXPIRE",
+            Isin = "US0000000030",
+            Name = "Expire Corp",
+            CommonName = "Expire Corp",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 100m,
+            UpdatedAt = DateTime.UtcNow,
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var expiresAt = new DateTime(2026, 12, 31, 18, 0, 0, DateTimeKind.Utc);
+
+        var created = await controller.Create(20, new CreateOrderDto
+        {
+            StockId = 30,
+            Side = OrderSide.Buy,
+            Kind = OrderKind.Limit,
+            Quantity = 1m,
+            Price = 90m,
+            ExpiresAt = expiresAt,
+        });
+
+        var ok = Assert.IsType<OkObjectResult>(created.Result);
+        var dto = Assert.IsType<OrderDto>(ok.Value);
+        Assert.Equal(expiresAt, dto.ExpiresAt);
+
+        var order = await context.Orders.SingleAsync();
+        Assert.Equal(expiresAt, order.ExpiresAt);
+
+        var cleared = await controller.Update(20, order.Id, new UpdateOrderDto
+        {
+            Quantity = 1m,
+            Price = 90m,
+            ClearExpiresAt = true,
+        });
+
+        Assert.IsType<OkObjectResult>(cleared.Result);
+        order = await context.Orders.SingleAsync();
+        Assert.Null(order.ExpiresAt);
+    }
+
+    [Fact]
     public async Task Cancel_PendingOrder_MarksCancelled()
     {
         await using var context = CreateContext();

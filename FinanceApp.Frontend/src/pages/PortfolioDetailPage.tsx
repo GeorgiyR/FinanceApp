@@ -558,21 +558,26 @@ const PortfolioDetailPage: React.FC = () => {
       price: order.price,
       stopLoss: order.stopLoss ?? undefined,
       stopMarket: order.stopMarket ?? undefined,
+      expiresAt: order.expiresAt ? dayjs.utc(order.expiresAt).local() : undefined,
     });
     setOrderModalOpen(true);
   };
   const handleOrderSubmit = async (values: {
     stockId: number; type: OrderType; status: OrderStatus;
     quantity: number; price: number; stopLoss?: number; stopMarket?: number;
+    expiresAt?: Dayjs | null;
   }) => {
     if (!id) return;
     setOrderSubmitting(true);
     try {
+      const expiresAt = values.expiresAt ? values.expiresAt.toISOString() : undefined;
       if (editingOrder) {
         await updateOrder(Number(id), editingOrder.id, {
           type: values.type, status: values.status,
           quantity: values.quantity, price: values.price,
           stopLoss: values.stopLoss, stopMarket: values.stopMarket,
+          expiresAt,
+          clearExpiresAt: !expiresAt,
         });
         message.success('Ордер обновлён');
       } else {
@@ -580,6 +585,7 @@ const PortfolioDetailPage: React.FC = () => {
           stockId: values.stockId, type: values.type,
           quantity: values.quantity, price: values.price,
           stopLoss: values.stopLoss, stopMarket: values.stopMarket,
+          expiresAt,
         });
         message.success('Ордер создан');
       }
@@ -997,6 +1003,7 @@ const PortfolioDetailPage: React.FC = () => {
     { title: 'Stop Market', dataIndex: 'stopMarket', key: 'stopMarket', align: 'right' as const, render: (v: number | null) => fmtCur(v, '€') },
     { title: 'Тек. цена', key: 'currentPrice', align: 'right' as const, render: (_: unknown, r: Order) => fmtCur(r.stock?.currentPrice ?? null, '€') },
     { title: 'Создан', dataIndex: 'createdAt', key: 'createdAt', render: (v: string) => dayjs.utc(v).local().format('DD.MM.YYYY HH:mm') },
+    { title: 'Действителен до', dataIndex: 'expiresAt', key: 'expiresAt', render: (v: string | null) => v ? dayjs.utc(v).local().format('DD.MM.YYYY HH:mm') : '—' },
     {
       title: 'Действия', key: 'actions',
       render: (_: unknown, r: Order) => (
@@ -1522,6 +1529,14 @@ const PortfolioDetailPage: React.FC = () => {
               </Form.Item>
             </Col>
           </Row>
+          <Form.Item label="Действителен до" name="expiresAt">
+            <DatePicker
+              showTime={{ format: 'HH:mm' }}
+              format="DD.MM.YYYY HH:mm"
+              style={{ width: '100%' }}
+              placeholder="Без ограничения"
+            />
+          </Form.Item>
           <Form.Item>
             <Button type="primary" htmlType="submit" loading={orderSubmitting} block>
               {editingOrder ? 'Сохранить' : 'Создать'}

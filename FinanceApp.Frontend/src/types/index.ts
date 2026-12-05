@@ -390,6 +390,7 @@ export interface Order {
   stopMarket: number | null;
   createdAt: string;
   executedAt: string | null;
+  expiresAt?: string | null;
 }
 
 export type TransactionType = 'Deposit' | 'Withdrawal' | 'Buy' | 'Sell' | 'Dividend';
@@ -651,6 +652,7 @@ export interface CreateOrderRequest {
   price: number;
   stopLoss?: number;
   stopMarket?: number;
+  expiresAt?: string | null;
 }
 
 export interface UpdateOrderRequest {
@@ -660,6 +662,8 @@ export interface UpdateOrderRequest {
   price: number;
   stopLoss?: number;
   stopMarket?: number;
+  expiresAt?: string | null;
+  clearExpiresAt?: boolean;
 }
 
 export interface UpdateStockQuoteResponse {
