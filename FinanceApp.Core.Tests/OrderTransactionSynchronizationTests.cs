@@ -186,7 +186,61 @@ public class OrderTransactionSynchronizationTests
     }
 
     [Fact]
-    public async Task Execute_BuyRecalculatesPositionAverageBuyPrice()
+    public async Task Sync_MatchesUnlinkedExecutedOrderAndLinksItWithoutDuplicate()
+    {
+        await using var context = CreateContext();
+        await SeedPortfolioAsync(context, 1);
+        await SeedStockAsync(context, 16, isin: "US0000000016");
+        var executedAt = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc);
+        context.Orders.Add(new Order
+        {
+            Id = 503,
+            PortfolioId = 1,
+            StockId = 16,
+            Side = OrderSide.Sell,
+            Kind = OrderKind.Limit,
+            Status = OrderStatus.Executed,
+            Quantity = 3m,
+            FilledQuantity = 3m,
+            Price = 100m,
+            AverageFillPrice = 100m,
+            CreatedAt = executedAt,
+            ExecutedAt = executedAt,
+            ExecutionSource = OrderExecutionSource.Automatic,
+        });
+        await context.SaveChangesAsync();
+
+        var transaction = new Transaction
+        {
+            Id = 204,
+            PortfolioId = 1,
+            Type = TransactionType.Sell,
+            Amount = 315m,
+            SignedAmount = 315m,
+            StockId = 16,
+            Quantity = 3m,
+            UnitPrice = 105m,
+            InstrumentCode = "US0000000016",
+            InstrumentCodeType = InstrumentCodeType.ISIN,
+            CreatedAt = executedAt.AddHours(4),
+        };
+        context.Transactions.Add(transaction);
+        await context.SaveChangesAsync();
+
+        var service = new OrderExecutionService(context, TimeProvider.System);
+        var synced = await service.SyncFromTransactionAsync(transaction);
+
+        Assert.NotNull(synced);
+        Assert.Equal(503, synced!.Id);
+        Assert.Equal(105m, synced.AverageFillPrice);
+        Assert.Equal(executedAt.AddHours(4), synced.ExecutedAt);
+        Assert.Equal(synced.Id, transaction.OrderId);
+        Assert.Equal(1, await context.Orders.CountAsync());
+        Assert.Empty(await context.OrderEventsOutbox.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Execute_BuyDoesNotCreateTransactionOrChangePosition()
     {
         await using var context = CreateContext();
         await SeedPortfolioAsync(context, 1);
@@ -220,14 +274,19 @@ public class OrderTransactionSynchronizationTests
         var result = await service.ExecuteAsync(order, 150m, OrderExecutionSource.Manual, triggerReason: null);
 
         Assert.True(result.IsSuccess);
+        Assert.Equal(OrderStatus.Executed, order.Status);
+        Assert.Equal(150m, order.AverageFillPrice);
+
+        // Executing an order only advances the order. Positions and bookings are
+        // maintained from transactions, never from an order execution.
         var item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 1 && i.StockId == 15);
-        Assert.Equal(15m, item.Quantity);
-        // (5 * 100 + 10 * 150) / 15 = 133.333...
-        Assert.Equal(2000m / 15m, item.BuyPrice);
+        Assert.Equal(5m, item.Quantity);
+        Assert.Equal(100m, item.BuyPrice);
+        Assert.Empty(await context.Transactions.ToListAsync());
     }
 
     [Fact]
-    public async Task Execute_SellRecalculatesPositionAverageBuyPriceWithFifo()
+    public async Task Execute_SellDoesNotCreateTransactionOrChangePosition()
     {
         await using var context = CreateContext();
         await SeedPortfolioAsync(context, 1);
@@ -287,9 +346,11 @@ public class OrderTransactionSynchronizationTests
 
         Assert.True(result.IsSuccess);
         var item = await context.PortfolioItems.SingleAsync(i => i.PortfolioId == 1 && i.StockId == 14);
-        Assert.Equal(2m, item.Quantity);
-        Assert.Equal(200m, item.BuyPrice);
-        Assert.Equal(new DateTime(2026, 2, 1), item.BoughtAt);
+        Assert.Equal(8m, item.Quantity);
+        Assert.Equal(150m, item.BuyPrice);
+        Assert.Empty(await context.Transactions
+            .Where(t => t.Type == TransactionType.Sell)
+            .ToListAsync());
     }
 
     private static AppDbContext CreateContext()

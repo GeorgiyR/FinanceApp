@@ -39,9 +39,10 @@ public class OrderEvaluationHostedServiceTests
         Assert.Equal(OrderStatus.Executed, order.Status);
         Assert.Equal(OrderExecutionSource.Automatic, order.ExecutionSource);
         Assert.Equal(90m, order.AverageFillPrice);
-        Assert.Single(await db.Transactions.Where(t => t.OrderId == 100).ToListAsync());
+        Assert.Empty(await db.Transactions.Where(t => t.OrderId == 100).ToListAsync());
         Assert.Single(await db.OrderEventsOutbox.ToListAsync());
-        Assert.Equal(2m, (await db.PortfolioItems.SingleAsync(i => i.StockId == 10)).Quantity);
+        // Execution no longer mirrors itself into positions; bookings do.
+        Assert.Empty(await db.PortfolioItems.ToListAsync());
     }
 
     [Fact]

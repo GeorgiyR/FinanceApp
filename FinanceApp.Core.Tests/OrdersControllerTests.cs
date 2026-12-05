@@ -14,7 +14,7 @@ namespace FinanceApp.Core.Tests;
 public class OrdersControllerTests
 {
     [Fact]
-    public async Task Update_ExecutedBuyOrder_SnapshotsIsinQuantityAndUnitPrice()
+    public async Task Update_ExecutedBuyOrder_MarksExecutedWithoutCreatingTransaction()
     {
         await using var context = CreateContext();
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
@@ -56,13 +56,10 @@ public class OrdersControllerTests
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         Assert.IsType<OrderDto>(ok.Value);
 
-        var transaction = await context.Transactions.SingleAsync();
-        Assert.Equal(TransactionType.Buy, transaction.Type);
-        Assert.Equal("US0378331005", transaction.InstrumentCode);
-        Assert.Equal(InstrumentCodeType.ISIN, transaction.InstrumentCodeType);
-        Assert.Equal(2.5m, transaction.Quantity);
-        Assert.Equal(123.45m, transaction.UnitPrice);
-        Assert.Equal(100, transaction.OrderId);
+        // Transactions are entered by the user and drive the orders; executing an
+        // order must not create a booking or change positions on its own.
+        Assert.Empty(await context.Transactions.ToListAsync());
+        Assert.Empty(await context.PortfolioItems.ToListAsync());
 
         var order = await context.Orders.SingleAsync();
         Assert.Equal(OrderStatus.Executed, order.Status);
@@ -110,11 +107,11 @@ public class OrdersControllerTests
         var second = await controller.Update(1, 100, dto);
 
         Assert.IsType<ConflictObjectResult>(second.Result);
-        Assert.Equal(1, await context.Transactions.CountAsync());
+        Assert.Empty(await context.Transactions.ToListAsync());
     }
 
     [Fact]
-    public async Task Update_ExecutedSellOrder_FallsBackToTickerSnapshot()
+    public async Task Update_ExecutedSellOrder_MarksExecutedWithoutChangingPosition()
     {
         await using var context = CreateContext();
         context.Portfolios.Add(new Portfolio { Id = 2, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
@@ -165,16 +162,14 @@ public class OrdersControllerTests
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         Assert.IsType<OrderDto>(ok.Value);
 
-        var transaction = await context.Transactions.SingleAsync();
-        Assert.Equal(TransactionType.Sell, transaction.Type);
-        Assert.Equal("NVDA", transaction.InstrumentCode);
-        Assert.Equal(InstrumentCodeType.Ticker, transaction.InstrumentCodeType);
-        Assert.Equal(1.25m, transaction.Quantity);
-        Assert.Equal(210.10m, transaction.UnitPrice);
+        Assert.Empty(await context.Transactions.ToListAsync());
+        var item = await context.PortfolioItems.SingleAsync();
+        Assert.Equal(4m, item.Quantity);
+        Assert.Equal(100m, item.BuyPrice);
     }
 
     [Fact]
-    public async Task Update_ExecutedBuyOrder_CreatesPositionAndResetsPurchaseCandidatePriority()
+    public async Task Update_ExecutedBuyOrder_DoesNotCreatePositionButResetsPurchaseCandidate()
     {
         await using var context = CreateContext();
         context.Portfolios.Add(new Portfolio { Id = 3, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
@@ -216,7 +211,7 @@ public class OrdersControllerTests
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         Assert.IsType<OrderDto>(ok.Value);
 
-        Assert.Equal(1, await context.PortfolioItems.CountAsync(x => x.PortfolioId == 3 && x.StockId == 12));
+        Assert.Equal(0, await context.PortfolioItems.CountAsync(x => x.PortfolioId == 3 && x.StockId == 12));
         var stock = await context.Stocks.AsNoTracking().SingleAsync(x => x.Id == 12);
         Assert.Equal(StockPurchaseCandidatePriority.None, stock.PurchaseCandidatePriority);
     }
@@ -289,7 +284,7 @@ public class OrdersControllerTests
         var order = await context.Orders.SingleAsync(o => o.Id == dto.Id);
         Assert.Equal(OrderStatus.Executed, order.Status);
         Assert.Equal(101.5m, order.AverageFillPrice);
-        Assert.Single(await context.Transactions.ToListAsync());
+        Assert.Empty(await context.Transactions.ToListAsync());
         Assert.Single(await context.OrderEventsOutbox.ToListAsync());
     }
 
@@ -1058,6 +1053,85 @@ public class OrdersControllerTests
         Assert.Equal(900m, sale.TotalPrice);
         Assert.Equal(400m, sale.ProfitLoss);
         Assert.Equal(400m, stock.TotalProfitLoss);
+    }
+
+    [Fact]
+    public async Task GetTrading_HidesAutomaticExecutionWithoutLinkedTransaction()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 80, Ticker = "MSFT", Isin = "US5949181045", Name = "Microsoft", CommonName = "Microsoft", Exchange = StockExchanges.Nasdaq, CurrentPrice = 500m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.Add(new Order
+        {
+            Id = 1,
+            PortfolioId = 1,
+            StockId = 80,
+            Side = OrderSide.Buy,
+            Kind = OrderKind.Limit,
+            Status = OrderStatus.Executed,
+            Quantity = 5m,
+            FilledQuantity = 5m,
+            Price = 400m,
+            AverageFillPrice = 400m,
+            CreatedAt = new DateTime(2026, 12, 5),
+            ExecutedAt = new DateTime(2026, 12, 5),
+            ExecutionSource = OrderExecutionSource.Automatic,
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        // Transactions are the source of truth: an automatic execution left without a
+        // booking must not appear in trading on its own.
+        Assert.Empty(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+    }
+
+    [Fact]
+    public async Task GetTrading_ShowsAutomaticExecutionWithLinkedTransaction()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 81, Ticker = "MSFT2", Isin = "US0000000081", Name = "Microsoft Linked", CommonName = "Microsoft Linked", Exchange = StockExchanges.Nasdaq, CurrentPrice = 500m, UpdatedAt = DateTime.UtcNow });
+        context.Orders.Add(new Order
+        {
+            Id = 2,
+            PortfolioId = 1,
+            StockId = 81,
+            Side = OrderSide.Buy,
+            Kind = OrderKind.Limit,
+            Status = OrderStatus.Executed,
+            Quantity = 5m,
+            FilledQuantity = 5m,
+            Price = 400m,
+            AverageFillPrice = 400m,
+            CreatedAt = new DateTime(2026, 12, 5),
+            ExecutedAt = new DateTime(2026, 12, 5),
+            ExecutionSource = OrderExecutionSource.Automatic,
+        });
+        context.Transactions.Add(new Transaction
+        {
+            Id = 1,
+            PortfolioId = 1,
+            Type = TransactionType.Buy,
+            Amount = 2000m,
+            SignedAmount = -2000m,
+            StockId = 81,
+            OrderId = 2,
+            Quantity = 5m,
+            UnitPrice = 400m,
+            CreatedAt = new DateTime(2026, 12, 5),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal("MSFT2", stock.Ticker);
+        Assert.Equal(400m, stock.AverageBuyPrice);
     }
 
     private static AppDbContext CreateContext()

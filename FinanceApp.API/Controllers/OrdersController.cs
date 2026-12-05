@@ -189,6 +189,15 @@ public class OrdersController : ControllerBase
             .Where(t => t.OrderId.HasValue)
             .GroupBy(t => t.OrderId!.Value)
             .ToDictionary(g => g.Key, g => g.First());
+
+        // Transactions are the single source of truth for trades. An automatically
+        // triggered order without a linked booking is a leftover from the old two-way
+        // synchronization and must not appear in trading on its own.
+        orders = orders
+            .Where(o => o.ExecutionSource != OrderExecutionSource.Automatic
+                || transactionsByOrderId.ContainsKey(o.Id))
+            .ToList();
+
         var stockKeyById = new Dictionary<int, string>();
         foreach (var order in orders.Where(o => o.Stock is not null))
         {

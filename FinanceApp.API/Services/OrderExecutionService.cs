@@ -27,8 +27,10 @@ public interface IOrderExecutionService
 
     /// <summary>
     /// Synchronizes an order with a manually entered Buy/Sell transaction. Finds a pending
-    /// order matching the instrument, quantity and price condition, executes it at the
-    /// transaction price, or creates an executed order from the transaction when no match exists.
+    /// order matching the instrument, quantity and price condition and executes it at the
+    /// transaction price. When no open order matches, an already executed order of the same
+    /// trade is linked instead of creating a duplicate. Only when neither exists is an
+    /// executed order created from the transaction.
     /// </summary>
     Task<Order?> SyncFromTransactionAsync(Transaction transaction, CancellationToken cancellationToken = default);
 }
@@ -38,6 +40,10 @@ public sealed class OrderExecutionService : IOrderExecutionService
     public const string OrderExecutedEventType = "order.executed.v1";
     public const string OrderRejectedEventType = "order.rejected.v1";
     public const string OrderTriggeredEventType = "order.triggered.v1";
+
+    // How far apart the order execution and the broker booking may be while still being
+    // recognized as the same trade. Bookings are usually entered within a few days.
+    private const int ExecutedOrderMatchWindowDays = 30;
 
     private static readonly JsonSerializerOptions EventJsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -80,7 +86,7 @@ public sealed class OrderExecutionService : IOrderExecutionService
     {
         if (order.Status == OrderStatus.Executed)
         {
-            // Idempotent: the linked transaction (unique OrderId) already carries the execution.
+            // Idempotent: the order was already executed once.
             return OrderExecutionResult.Success(order);
         }
 
@@ -100,6 +106,7 @@ public sealed class OrderExecutionService : IOrderExecutionService
         }
 
         var item = await _context.PortfolioItems
+            .AsNoTracking()
             .FirstOrDefaultAsync(i => i.PortfolioId == order.PortfolioId && i.StockId == order.StockId, cancellationToken);
 
         if (source == OrderExecutionSource.Automatic)
@@ -124,88 +131,16 @@ public sealed class OrderExecutionService : IOrderExecutionService
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
-        if (item is not null)
+        if (order.Side == OrderSide.Buy &&
+            order.Stock is not null &&
+            order.Stock.PurchaseCandidatePriority != StockPurchaseCandidatePriority.None)
         {
-            if (order.Side == OrderSide.Buy)
-            {
-                var newQuantity = item.Quantity + order.Quantity;
-                item.BuyPrice = newQuantity > 0m
-                    ? ((item.BuyPrice * item.Quantity) + (fillPrice * order.Quantity)) / newQuantity
-                    : fillPrice;
-                item.Quantity = newQuantity;
-            }
-            else
-            {
-                item.Quantity -= order.Quantity;
-            }
-
-            if (item.Quantity <= 0m)
-            {
-                _context.PortfolioItems.Remove(item);
-            }
-        }
-        else if (order.Side == OrderSide.Buy)
-        {
-            _context.PortfolioItems.Add(new PortfolioItem
-            {
-                PortfolioId = order.PortfolioId,
-                StockId = order.StockId,
-                Quantity = order.Quantity,
-                BuyPrice = fillPrice,
-                BoughtAt = now,
-            });
-
-            if (order.Stock is not null && order.Stock.PurchaseCandidatePriority != StockPurchaseCandidatePriority.None)
-            {
-                order.Stock.PurchaseCandidatePriority = StockPurchaseCandidatePriority.None;
-                order.Stock.UpdatedAt = now;
-            }
+            order.Stock.PurchaseCandidatePriority = StockPurchaseCandidatePriority.None;
+            order.Stock.UpdatedAt = now;
         }
 
-        var alreadyLinked = await _context.Transactions.AnyAsync(t => t.OrderId == order.Id, cancellationToken);
-        Transaction? pendingTransaction = null;
-        if (!alreadyLinked)
-        {
-            var txType = order.Side == OrderSide.Buy ? TransactionType.Buy : TransactionType.Sell;
-            var totalAmount = fillPrice * order.Quantity;
-            var signedAmount = TransactionDirection.DeriveSignedAmount(txType, totalAmount);
-            var stockName = order.Stock?.Name ?? string.Empty;
-            var stockTicker = order.Stock?.Ticker ?? string.Empty;
-            var typeLabel = order.Side == OrderSide.Buy ? "Покупка" : "Продажа";
-            var description = $"{typeLabel} — {stockTicker} · {stockName}";
-            var (instrumentCode, instrumentCodeType) = TransactionInstrumentSnapshot.ResolveFromStock(order.Stock);
-
-            pendingTransaction = new Transaction
-            {
-                PortfolioId = order.PortfolioId,
-                Type = txType,
-                Amount = totalAmount,
-                SignedAmount = signedAmount,
-                StockId = order.StockId,
-                OrderId = order.Id,
-                Description = description,
-                CreatedAt = now,
-                InstrumentCode = instrumentCode,
-                InstrumentCodeType = instrumentCodeType,
-                Quantity = order.Quantity,
-                UnitPrice = fillPrice,
-                Commission = TransactionCommission.Calculate(txType, totalAmount, order.Quantity, fillPrice),
-            };
-            _context.Transactions.Add(pendingTransaction);
-        }
-
-        if (item is not null && item.Quantity > 0m && order.Side == OrderSide.Sell)
-        {
-            // FIFO: reduce the position's average price to the lots that are still held.
-            PortfolioFifoCostBasis.RecalculateAfterSale(
-                _context,
-                order.PortfolioId,
-                order.StockId,
-                item,
-                pendingTransaction,
-                item.BuyPrice);
-        }
-
+        // Execution only advances the order. Transactions are the single source of truth for
+        // bookings and positions, so an executed order never creates or mutates them.
         order.Status = OrderStatus.Executed;
         order.FilledQuantity = order.Quantity;
         order.AverageFillPrice = fillPrice;
@@ -278,6 +213,61 @@ public sealed class OrderExecutionService : IOrderExecutionService
             await _context.SaveChangesAsync(cancellationToken);
 
             return match;
+        }
+
+        // The trade may already be recorded as an executed order (for example an
+        // automatically triggered order) while its broker booking is entered later.
+        // Link that order instead of creating a duplicate executed order.
+        var windowStart = transaction.CreatedAt.AddDays(-ExecutedOrderMatchWindowDays);
+        var windowEnd = transaction.CreatedAt.AddDays(ExecutedOrderMatchWindowDays);
+        var linkedOrderIds = await _context.Transactions
+            .Where(t => t.PortfolioId == transaction.PortfolioId && t.OrderId != null)
+            .Select(t => t.OrderId!.Value)
+            .ToListAsync(cancellationToken);
+        var executedCandidates = await _context.Orders
+            .Include(o => o.Stock)
+            .Where(o => o.PortfolioId == transaction.PortfolioId
+                && o.Side == side
+                && o.Status == OrderStatus.Executed
+                && o.Quantity == quantity)
+            .OrderBy(o => o.Id)
+            .ToListAsync(cancellationToken);
+
+        var executedMatch = executedCandidates
+            .Where(o => !linkedOrderIds.Contains(o.Id)
+                && SameInstrument(o.Stock, transaction)
+                && (o.ExecutedAt ?? o.CreatedAt) >= windowStart
+                && (o.ExecutedAt ?? o.CreatedAt) <= windowEnd)
+            .OrderBy(o => Math.Abs(((o.ExecutedAt ?? o.CreatedAt) - transaction.CreatedAt).TotalDays))
+            .ThenBy(o => o.Id)
+            .FirstOrDefault();
+
+        if (executedMatch is not null)
+        {
+            var executedFillPrice = transaction.UnitPrice
+                ?? executedMatch.AverageFillPrice
+                ?? executedMatch.Price;
+
+            if (executedFillPrice > 0m)
+            {
+                executedMatch.AverageFillPrice = executedFillPrice;
+                if (executedMatch.Kind == OrderKind.Market)
+                {
+                    executedMatch.Price = executedFillPrice;
+                }
+            }
+
+            // Keep the execution source: the order already reported its execution, so the
+            // booking only closes the link and refreshes the fill details.
+            executedMatch.FilledQuantity = executedMatch.Quantity;
+            executedMatch.ExecutedAt = transaction.CreatedAt;
+            executedMatch.UpdatedAt = now;
+            executedMatch.RejectReason = null;
+
+            transaction.OrderId = executedMatch.Id;
+            await _context.SaveChangesAsync(cancellationToken);
+
+            return executedMatch;
         }
 
         var order = new Order
