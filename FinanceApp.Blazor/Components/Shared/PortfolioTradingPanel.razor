@@ -35,6 +35,7 @@ else
                 <tr>
                     <th>@L.T("table.ticker")</th>
                     <th>@L.T("table.name")</th>
+                    <th class="numeric">@L.T("trading.currentPrice")</th>
                     <th class="numeric">@L.T("trading.sales")</th>
                     <th class="numeric">@L.T("trading.remaining")</th>
                     <th class="numeric">@L.T("trading.result")</th>
@@ -45,7 +46,7 @@ else
                 {
                     @if (group.Year is int year)
                     {
-                        <tr class="trading-year-row"><td colspan="5">@year</td></tr>
+                        <tr class="trading-year-row"><td colspan="6">@year</td></tr>
                     }
                     @foreach (var view in group.Stocks)
                     {
@@ -56,6 +57,7 @@ else
                                 </button>
                             </td>
                             <td class="trading-stock-name">@view.Stock.Name</td>
+                            <td class="numeric">@FormatMoney(view.Stock.CurrentPrice)</td>
                             <td class="numeric">@view.SalesCount</td>
                             <td class="numeric">@view.Stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
                             <td class="numeric @ProfitClass(view.ProfitLoss)">@FormatSignedMoney(view.ProfitLoss)</td>
@@ -63,7 +65,7 @@ else
                         @if (_expandedKey == view.Key)
                         {
                             <tr class="trading-sales-row">
-                                <td colspan="5">
+                                <td colspan="6">
                                     @if (view.Rows.Count == 0)
                                     {
                                         <div class="trading-sales-empty">@L.T("trading.noSales")</div>
@@ -111,7 +113,7 @@ else
                     @if (group.Year is int totalYear)
                     {
                         <tr class="trading-year-total-row">
-                            <td colspan="4">@L.T("trading.yearTotal") @totalYear</td>
+                            <td colspan="5">@L.T("trading.yearTotal") @totalYear</td>
                             <td class="numeric @ProfitClass(group.ProfitLoss)">@FormatSignedMoney(group.ProfitLoss)</td>
                         </tr>
                     }
@@ -274,6 +276,7 @@ else
         public int StockId { get; set; }
         public string Ticker { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
+        public decimal CurrentPrice { get; set; }
         public int SalesCount { get; set; }
         public decimal TotalProfitLoss { get; set; }
         public decimal RemainingQuantity { get; set; }

@@ -748,6 +748,7 @@ public class OrdersControllerTests
         var items = Assert.IsAssignableFrom<IReadOnlyList<TradingStockDto>>(ok.Value).ToList();
         var item = Assert.Single(items);
         Assert.Equal("AAPL", item.Ticker);
+        Assert.Equal(140m, item.CurrentPrice);
         Assert.Equal(2, item.SalesCount);
         Assert.Equal(110m, item.AverageBuyPrice);
         Assert.Equal(650m, item.TotalProfitLoss);

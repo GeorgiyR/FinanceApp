@@ -178,6 +178,13 @@ public class OrdersController : ControllerBase
             var groupTrades = group.ToList();
             var groupKey = group.Key;
             var displayStock = groupTrades.LastOrDefault(t => t.Stock is not null)?.Stock;
+            // Different catalog copies of the same ISIN may exist (different exchanges).
+            // Use the freshest quote among them for the current-price column.
+            var currentPriceStock = groupTrades
+                .Where(t => t.Stock is not null && t.Stock.CurrentPrice > 0m)
+                .Select(t => t.Stock!)
+                .OrderByDescending(s => s.UpdatedAt)
+                .FirstOrDefault();
             var groupSplits = splitsByTradingKey.GetValueOrDefault(groupKey, []);
 
             // FIFO: the earliest purchased shares are sold first. Prices and quantities
@@ -288,6 +295,7 @@ public class OrdersController : ControllerBase
                         : string.Empty,
                 Ticker = displayStock?.Ticker ?? groupTrades.First().Stock?.Ticker ?? groupKey,
                 Name = displayStock?.Name ?? groupTrades.First().Stock?.Name ?? string.Empty,
+                CurrentPrice = currentPriceStock?.CurrentPrice ?? displayStock?.CurrentPrice ?? 0m,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
                 RemainingQuantity = lots.Sum(lot => lot.Quantity),
@@ -842,6 +850,7 @@ public sealed class TradingStockDto
     public string Isin { get; init; } = string.Empty;
     public string Ticker { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
+    public decimal CurrentPrice { get; init; }
     public int SalesCount { get; init; }
     public decimal TotalProfitLoss { get; init; }
     public decimal RemainingQuantity { get; init; }
