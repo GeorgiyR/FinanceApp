@@ -765,6 +765,57 @@ public class OrdersControllerTests
         Assert.Equal(400m, secondSale.ProfitLoss);
         Assert.Equal(new DateTime(2025, 1, 1), secondSale.LastBuyAt);
         Assert.Equal(2100m, secondSale.TotalPrice);
+
+        Assert.Equal(2, item.Purchases.Count);
+        var newestPurchase = item.Purchases[0];
+        Assert.Equal(new DateTime(2025, 2, 1), newestPurchase.Date);
+        Assert.Equal(10m, newestPurchase.Quantity);
+        Assert.Equal(120m, newestPurchase.UnitPrice);
+        // Remaining after the first sale: 20 bought minus 5 sold.
+        Assert.Equal(15m, firstSale.RemainingQuantity);
+        Assert.Equal(0m, secondSale.RemainingQuantity);
+    }
+
+    [Fact]
+    public async Task GetTrading_IncludesPurchasesAndRunningRemainingQuantity()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 3, Ticker = "LEDGER", Isin = "US0000000003", Name = "Ledger Corp", CommonName = "Ledger Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 160m, UpdatedAt = DateTime.UtcNow });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1000m, SignedAmount = -1000m, StockId = 3, Quantity = 10m, UnitPrice = 100m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 600m, SignedAmount = 600m, StockId = 3, Quantity = 4m, UnitPrice = 150m, CreatedAt = new DateTime(2025, 2, 1) },
+            new Transaction { Id = 3, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1200m, SignedAmount = -1200m, StockId = 3, Quantity = 10m, UnitPrice = 120m, CreatedAt = new DateTime(2025, 3, 1) },
+            new Transaction { Id = 4, PortfolioId = 1, Type = TransactionType.Sell, Amount = 960m, SignedAmount = 960m, StockId = 3, Quantity = 6m, UnitPrice = 160m, CreatedAt = new DateTime(2025, 4, 1) });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal(2, stock.SalesCount);
+        Assert.Equal(10m, stock.RemainingQuantity);
+        Assert.Equal(110m, stock.AverageBuyPrice);
+        Assert.Equal(560m, stock.TotalProfitLoss);
+
+        // Purchases are returned newest first with their split-adjusted values.
+        Assert.Equal(2, stock.Purchases.Count);
+        Assert.Equal(new DateTime(2025, 3, 1), stock.Purchases[0].Date);
+        Assert.Equal(10m, stock.Purchases[0].Quantity);
+        Assert.Equal(120m, stock.Purchases[0].UnitPrice);
+        Assert.Equal(new DateTime(2025, 1, 1), stock.Purchases[1].Date);
+        Assert.Equal(10m, stock.Purchases[1].Quantity);
+        Assert.Equal(100m, stock.Purchases[1].UnitPrice);
+
+        // Each sale reports how many shares remain after it.
+        var aprilSale = Assert.Single(stock.Sales, x => x.Date == new DateTime(2025, 4, 1));
+        Assert.Equal(10m, aprilSale.RemainingQuantity);
+        Assert.Equal(100m, aprilSale.AverageBuyPrice);
+        Assert.Equal(360m, aprilSale.ProfitLoss);
+        var februarySale = Assert.Single(stock.Sales, x => x.Date == new DateTime(2025, 2, 1));
+        Assert.Equal(6m, februarySale.RemainingQuantity);
+        Assert.Equal(200m, februarySale.ProfitLoss);
     }
 
     [Fact]

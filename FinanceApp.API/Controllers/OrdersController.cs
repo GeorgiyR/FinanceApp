@@ -186,8 +186,10 @@ public class OrdersController : ControllerBase
             decimal averageBuyPrice = 0m;
             decimal totalBuyQuantity = 0m;
             decimal totalBuyCost = 0m;
+            decimal remainingQuantity = 0m;
             DateTime? lastBuyAt = null;
             var sales = new List<TradingSaleDto>();
+            var purchases = new List<TradingPurchaseDto>();
 
             foreach (var trade in groupTrades)
             {
@@ -206,7 +208,14 @@ public class OrdersController : ControllerBase
                     totalBuyQuantity += adjustedQuantity;
                     totalBuyCost += adjustedQuantity * adjustedBuyPrice;
                     averageBuyPrice = totalBuyQuantity > 0m ? totalBuyCost / totalBuyQuantity : 0m;
+                    remainingQuantity += adjustedQuantity;
                     lastBuyAt = trade.CreatedAt;
+                    purchases.Add(new TradingPurchaseDto
+                    {
+                        Date = trade.CreatedAt,
+                        Quantity = adjustedQuantity,
+                        UnitPrice = adjustedBuyPrice,
+                    });
                     continue;
                 }
 
@@ -253,6 +262,7 @@ public class OrdersController : ControllerBase
 
                 var costBasis = adjustedQuantity > 0m ? costTotal / adjustedQuantity : 0m;
                 var totalPrice = bookedAmount > 0m ? bookedAmount : adjustedUnitPrice * adjustedQuantity;
+                remainingQuantity = Math.Max(0m, remainingQuantity - adjustedQuantity);
 
                 sales.Add(new TradingSaleDto
                 {
@@ -261,6 +271,7 @@ public class OrdersController : ControllerBase
                     UnitPrice = adjustedUnitPrice,
                     TotalPrice = totalPrice,
                     Quantity = adjustedQuantity,
+                    RemainingQuantity = remainingQuantity,
                     AverageBuyPrice = costBasis,
                     DifferencePerUnit = adjustedUnitPrice - costBasis,
                     ProfitLoss = totalPrice - costBasis * adjustedQuantity,
@@ -282,6 +293,7 @@ public class OrdersController : ControllerBase
                 RemainingQuantity = lots.Sum(lot => lot.Quantity),
                 AverageBuyPrice = averageBuyPrice,
                 Sales = sales.OrderByDescending(x => x.Date).ToList(),
+                Purchases = purchases.OrderByDescending(x => x.Date).ToList(),
             });
         }
 
@@ -811,9 +823,17 @@ public sealed class TradingSaleDto
     public decimal UnitPrice { get; init; }
     public decimal? TotalPrice { get; init; }
     public decimal Quantity { get; init; }
+    public decimal RemainingQuantity { get; init; }
     public decimal AverageBuyPrice { get; init; }
     public decimal DifferencePerUnit { get; init; }
     public decimal ProfitLoss { get; init; }
+}
+
+public sealed class TradingPurchaseDto
+{
+    public DateTime? Date { get; init; }
+    public decimal Quantity { get; init; }
+    public decimal UnitPrice { get; init; }
 }
 
 public sealed class TradingStockDto
@@ -827,4 +847,5 @@ public sealed class TradingStockDto
     public decimal RemainingQuantity { get; init; }
     public decimal AverageBuyPrice { get; init; }
     public IReadOnlyList<TradingSaleDto> Sales { get; init; } = [];
+    public IReadOnlyList<TradingPurchaseDto> Purchases { get; init; } = [];
 }

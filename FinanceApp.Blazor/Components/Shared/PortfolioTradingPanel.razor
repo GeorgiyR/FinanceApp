@@ -56,7 +56,7 @@ else
                                 </button>
                             </td>
                             <td class="trading-stock-name">@view.Stock.Name</td>
-                            <td class="numeric">@view.Sales.Count</td>
+                            <td class="numeric">@view.SalesCount</td>
                             <td class="numeric">@view.Stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
                             <td class="numeric @ProfitClass(view.ProfitLoss)">@FormatSignedMoney(view.ProfitLoss)</td>
                         </tr>
@@ -64,7 +64,7 @@ else
                         {
                             <tr class="trading-sales-row">
                                 <td colspan="5">
-                                    @if (view.Sales.Count == 0)
+                                    @if (view.Rows.Count == 0)
                                     {
                                         <div class="trading-sales-empty">@L.T("trading.noSales")</div>
                                     }
@@ -76,6 +76,8 @@ else
                                                     <th>@L.T("trading.buyDate")</th>
                                                     <th>@L.T("trading.saleDate")</th>
                                                     <th class="numeric">@L.T("table.quantity")</th>
+                                                    <th class="numeric">@L.T("trading.remaining")</th>
+                                                    <th class="numeric">@L.T("trading.purchasePrice")</th>
                                                     <th class="numeric">@L.T("trading.avgBuy")</th>
                                                     <th class="numeric">@L.T("trading.salePrice")</th>
                                                     <th class="numeric">@L.T("trading.difference")</th>
@@ -84,17 +86,19 @@ else
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                @foreach (var sale in view.Sales)
+                                                @foreach (var row in view.Rows)
                                                 {
-                                                    <tr>
-                                                        <td>@(sale.LastBuyAt is DateTime boughtAt ? boughtAt.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
-                                                        <td>@(sale.Date is DateTime date ? date.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
-                                                        <td class="numeric">@sale.Quantity.ToString("N2", RussianCulture)</td>
-                                                        <td class="numeric">@FormatMoney(sale.AverageBuyPrice)</td>
-                                                        <td class="numeric">@FormatMoney(sale.UnitPrice)</td>
-                                                        <td class="numeric @ProfitClass(sale.DifferencePerUnit)">@FormatSignedMoney(sale.DifferencePerUnit)</td>
-                                                        <td class="numeric">@(sale.TotalPrice is decimal totalPrice ? FormatMoney(totalPrice) : "—")</td>
-                                                        <td class="numeric @ProfitClass(sale.ProfitLoss)">@FormatSignedMoney(sale.ProfitLoss)</td>
+                                                    <tr class="@(row.IsPurchase ? "trading-buy-row" : "trading-sale-row-data")">
+                                                        <td>@(row.IsPurchase && row.Date is DateTime buyDate ? buyDate.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
+                                                        <td>@(!row.IsPurchase && row.Date is DateTime saleDate ? saleDate.ToLocalTime().ToString("dd.MM.yyyy", RussianCulture) : "—")</td>
+                                                        <td class="numeric">@row.Quantity.ToString("N2", RussianCulture)</td>
+                                                        <td class="numeric">@(row.RemainingQuantity is decimal remaining ? remaining.ToString("N2", RussianCulture) : "—")</td>
+                                                        <td class="numeric">@(row.PurchasePrice is decimal purchasePrice ? FormatMoney(purchasePrice) : "—")</td>
+                                                        <td class="numeric">@(row.AverageBuyPrice is decimal averageBuy ? FormatMoney(averageBuy) : "—")</td>
+                                                        <td class="numeric">@(row.SalePrice is decimal salePrice ? FormatMoney(salePrice) : "—")</td>
+                                                        <td class="numeric @(row.DifferencePerUnit is decimal difference ? ProfitClass(difference) : string.Empty)">@(row.DifferencePerUnit is decimal differenceValue ? FormatSignedMoney(differenceValue) : "—")</td>
+                                                        <td class="numeric">@(row.TotalPrice is decimal totalPrice ? FormatMoney(totalPrice) : "—")</td>
+                                                        <td class="numeric @(row.ProfitLoss is decimal profitLoss ? ProfitClass(profitLoss) : string.Empty)">@(row.ProfitLoss is decimal profitLossValue ? FormatSignedMoney(profitLossValue) : "—")</td>
                                                     </tr>
                                                 }
                                             </tbody>
@@ -200,7 +204,7 @@ else
                     .Select(stock => new StockView(
                         stock,
                         null,
-                        SortSales(stock.Sales),
+                        BuildRows(stock),
                         stock.StockId.ToString(CultureInfo.InvariantCulture)))
                     .ToList())
             ];
@@ -209,16 +213,16 @@ else
         var views = new List<StockView>();
         foreach (var stock in stocks)
         {
-            var salesByYear = stock.Sales
-                .GroupBy(sale => sale.Date?.ToLocalTime().Year)
+            var rowsByYear = BuildRows(stock)
+                .GroupBy(row => row.Date?.ToLocalTime().Year)
                 .OrderByDescending(group => group.Key ?? int.MinValue);
-            foreach (var yearSales in salesByYear)
+            foreach (var yearRows in rowsByYear)
             {
-                var year = yearSales.Key;
+                var year = yearRows.Key;
                 var key = year is int yearValue
                     ? $"{stock.StockId.ToString(CultureInfo.InvariantCulture)}:{yearValue.ToString(CultureInfo.InvariantCulture)}"
                     : stock.StockId.ToString(CultureInfo.InvariantCulture);
-                views.Add(new StockView(stock, year, SortSales(yearSales), key));
+                views.Add(new StockView(stock, year, yearRows.ToList(), key));
             }
         }
 
@@ -234,8 +238,32 @@ else
             .ToList();
     }
 
-    private static List<TradingSale> SortSales(IEnumerable<TradingSale> sales) =>
-        sales.OrderByDescending(sale => sale.Date ?? DateTime.MinValue).ToList();
+    private static IReadOnlyList<TradingRow> BuildRows(TradingStock stock)
+    {
+        var rows = new List<TradingRow>(stock.Sales.Count + stock.Purchases.Count);
+        rows.AddRange(stock.Sales.Select(sale => new TradingRow
+        {
+            IsPurchase = false,
+            Date = sale.Date,
+            Quantity = sale.Quantity,
+            RemainingQuantity = sale.RemainingQuantity,
+            AverageBuyPrice = sale.AverageBuyPrice,
+            SalePrice = sale.UnitPrice,
+            DifferencePerUnit = sale.DifferencePerUnit,
+            TotalPrice = sale.TotalPrice,
+            ProfitLoss = sale.ProfitLoss,
+        }));
+        rows.AddRange(stock.Purchases.Select(purchase => new TradingRow
+        {
+            IsPurchase = true,
+            Date = purchase.Date,
+            Quantity = purchase.Quantity,
+            PurchasePrice = purchase.UnitPrice,
+        }));
+        return rows
+            .OrderByDescending(row => row.Date ?? DateTime.MinValue)
+            .ToList();
+    }
 
     private static string ProfitClass(decimal value) => value > 0m ? "positive" : value < 0m ? "negative" : string.Empty;
     private static string FormatMoney(decimal value) => $"{value.ToString("N2", RussianCulture)} €";
@@ -251,6 +279,7 @@ else
         public decimal RemainingQuantity { get; set; }
         public decimal AverageBuyPrice { get; set; }
         public List<TradingSale> Sales { get; set; } = [];
+        public List<TradingPurchase> Purchases { get; set; } = [];
     }
 
     private sealed record StockGroup(int? Year, IReadOnlyList<StockView> Stocks)
@@ -258,9 +287,24 @@ else
         public decimal ProfitLoss => Stocks.Sum(view => view.ProfitLoss);
     }
 
-    private sealed record StockView(TradingStock Stock, int? Year, IReadOnlyList<TradingSale> Sales, string Key)
+    private sealed record StockView(TradingStock Stock, int? Year, IReadOnlyList<TradingRow> Rows, string Key)
     {
-        public decimal ProfitLoss => Sales.Sum(sale => sale.ProfitLoss);
+        public int SalesCount => Rows.Count(row => !row.IsPurchase);
+        public decimal ProfitLoss => Rows.Where(row => !row.IsPurchase).Sum(row => row.ProfitLoss ?? 0m);
+    }
+
+    private sealed class TradingRow
+    {
+        public bool IsPurchase { get; set; }
+        public DateTime? Date { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal? RemainingQuantity { get; set; }
+        public decimal? PurchasePrice { get; set; }
+        public decimal? AverageBuyPrice { get; set; }
+        public decimal? SalePrice { get; set; }
+        public decimal? DifferencePerUnit { get; set; }
+        public decimal? TotalPrice { get; set; }
+        public decimal? ProfitLoss { get; set; }
     }
 
     private sealed class TradingSale
@@ -270,8 +314,16 @@ else
         public decimal UnitPrice { get; set; }
         public decimal? TotalPrice { get; set; }
         public decimal Quantity { get; set; }
+        public decimal RemainingQuantity { get; set; }
         public decimal AverageBuyPrice { get; set; }
         public decimal DifferencePerUnit { get; set; }
         public decimal ProfitLoss { get; set; }
+    }
+
+    private sealed class TradingPurchase
+    {
+        public DateTime? Date { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal UnitPrice { get; set; }
     }
 }
