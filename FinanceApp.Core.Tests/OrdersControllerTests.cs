@@ -728,21 +728,17 @@ public class OrdersControllerTests
     }
 
     [Fact]
-    public async Task GetTrading_ComputesAverageBuyPriceAndSales()
+    public async Task GetTrading_ComputesAverageBuyPriceAndSalesFromTransactions()
     {
         await using var context = CreateContext();
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 1, Ticker = "AAPL", Isin = "US0378331005", Name = "Apple", CommonName = "Apple", Exchange = StockExchanges.Nasdaq, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 120m, Price = 120m, ExecutedAt = new DateTime(2025, 2, 1) },
-            new Order { Id = 3, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 3, 1) },
-            new Order { Id = 4, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 15m, FilledQuantity = 15m, AverageFillPrice = 140m, Price = 140m, ExecutedAt = new DateTime(2025, 4, 1) },
-            new Order { Id = 5, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 2m, FilledQuantity = 2m, AverageFillPrice = null, Price = 0m, ExecutedAt = new DateTime(2025, 2, 15) });
         context.Transactions.AddRange(
-            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Sell, Amount = 750m, SignedAmount = 750m, StockId = 1, OrderId = 3, Quantity = 5m, UnitPrice = 150m, CreatedAt = new DateTime(2025, 3, 2) },
-            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 2100m, SignedAmount = 2100m, InstrumentCodeType = InstrumentCodeType.ISIN, InstrumentCode = "US0378331005", Quantity = 15m, UnitPrice = 140m, CreatedAt = new DateTime(2025, 4, 2) });
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1000m, SignedAmount = -1000m, StockId = 1, Quantity = 10m, UnitPrice = 100m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1200m, SignedAmount = -1200m, StockId = 1, Quantity = 10m, UnitPrice = 120m, CreatedAt = new DateTime(2025, 2, 1) },
+            new Transaction { Id = 3, PortfolioId = 1, Type = TransactionType.Sell, Amount = 750m, SignedAmount = 750m, StockId = 1, Quantity = 5m, UnitPrice = 150m, CreatedAt = new DateTime(2025, 3, 2) },
+            new Transaction { Id = 4, PortfolioId = 1, Type = TransactionType.Sell, Amount = 2100m, SignedAmount = 2100m, InstrumentCodeType = InstrumentCodeType.ISIN, InstrumentCode = "US0378331005", Quantity = 15m, UnitPrice = 140m, CreatedAt = new DateTime(2025, 4, 2) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -756,7 +752,7 @@ public class OrdersControllerTests
         Assert.Equal(110m, item.AverageBuyPrice);
         Assert.Equal(650m, item.TotalProfitLoss);
         Assert.Equal(0m, item.RemainingQuantity);
-        var firstSale = Assert.Single(item.Sales.Where(x => x.Date == new DateTime(2025, 3, 1)));
+        var firstSale = Assert.Single(item.Sales, x => x.Date == new DateTime(2025, 3, 2));
         // FIFO: the first five shares come from the lot bought at 100.
         Assert.Equal(100m, firstSale.AverageBuyPrice);
         Assert.Equal(50m, firstSale.DifferencePerUnit);
@@ -764,8 +760,7 @@ public class OrdersControllerTests
         // The sale consumed the lot bought on 2025-01-01, so its purchase date is the earliest one.
         Assert.Equal(new DateTime(2025, 1, 1), firstSale.LastBuyAt);
         Assert.Equal(750m, firstSale.TotalPrice);
-        Assert.DoesNotContain(item.Sales, x => x.Date == new DateTime(2025, 2, 15));
-        var secondSale = Assert.Single(item.Sales, x => x.Date == new DateTime(2025, 4, 1));
+        var secondSale = Assert.Single(item.Sales, x => x.Date == new DateTime(2025, 4, 2));
         Assert.Equal(1700m / 15m, secondSale.AverageBuyPrice);
         Assert.Equal(400m, secondSale.ProfitLoss);
         Assert.Equal(new DateTime(2025, 1, 1), secondSale.LastBuyAt);
@@ -779,13 +774,10 @@ public class OrdersControllerTests
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 1, Ticker = "AAPL", Isin = "US0378331005", Name = "Apple", CommonName = "Apple", Exchange = StockExchanges.Nasdaq, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 1, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 1, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 120m, Price = 120m, ExecutedAt = new DateTime(2025, 2, 1) });
         context.Transactions.AddRange(
             // 10 shares at 100 plus a 7.90 expense: the effective cost is 100.79 per share.
-            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1007.90m, SignedAmount = -1007.90m, StockId = 1, OrderId = 1, Quantity = 10m, UnitPrice = 100m, Commission = -7.90m, CreatedAt = new DateTime(2025, 1, 1) },
-            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 1200m, SignedAmount = 1200m, StockId = 1, OrderId = 2, Quantity = 10m, UnitPrice = 120m, CreatedAt = new DateTime(2025, 2, 1) });
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1007.90m, SignedAmount = -1007.90m, StockId = 1, Quantity = 10m, UnitPrice = 100m, Commission = -7.90m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 1200m, SignedAmount = 1200m, StockId = 1, Quantity = 10m, UnitPrice = 120m, CreatedAt = new DateTime(2025, 2, 1) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -809,11 +801,11 @@ public class OrdersControllerTests
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 2, Ticker = "FIFO", Isin = "US0000000002", Name = "Fifo Corp", CommonName = "Fifo Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 300m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 2, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 4m, FilledQuantity = 4m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 2, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 4m, FilledQuantity = 4m, AverageFillPrice = 200m, Price = 200m, ExecutedAt = new DateTime(2026, 2, 1) },
-            new Order { Id = 3, PortfolioId = 1, StockId = 2, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 6m, FilledQuantity = 6m, AverageFillPrice = 300m, Price = 300m, ExecutedAt = new DateTime(2026, 3, 1) },
-            new Order { Id = 4, PortfolioId = 1, StockId = 2, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 2m, FilledQuantity = 2m, AverageFillPrice = 300m, Price = 300m, ExecutedAt = new DateTime(2026, 4, 1) });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 400m, SignedAmount = -400m, StockId = 2, Quantity = 4m, UnitPrice = 100m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Buy, Amount = 800m, SignedAmount = -800m, StockId = 2, Quantity = 4m, UnitPrice = 200m, CreatedAt = new DateTime(2026, 2, 1) },
+            new Transaction { Id = 3, PortfolioId = 1, Type = TransactionType.Sell, Amount = 1800m, SignedAmount = 1800m, StockId = 2, Quantity = 6m, UnitPrice = 300m, CreatedAt = new DateTime(2026, 3, 1) },
+            new Transaction { Id = 4, PortfolioId = 1, Type = TransactionType.Sell, Amount = 600m, SignedAmount = 600m, StockId = 2, Quantity = 2m, UnitPrice = 300m, CreatedAt = new DateTime(2026, 4, 1) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -835,10 +827,11 @@ public class OrdersControllerTests
         Assert.Equal(200m, secondSale.ProfitLoss);
         Assert.Equal(new DateTime(2026, 2, 1), secondSale.LastBuyAt);
         Assert.Equal(1200m, stock.TotalProfitLoss);
+        Assert.Equal(0m, stock.RemainingQuantity);
     }
 
     [Fact]
-    public async Task GetTrading_MergesOrdersByIsinAndUsesPositionQuantity()
+    public async Task GetTrading_MergesTransactionsByIsin()
     {
         await using var context = CreateContext();
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
@@ -848,20 +841,15 @@ public class OrdersControllerTests
             new Stock { Id = 21, Ticker = "NVD", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Frankfurt, CurrentPrice = 140m, UpdatedAt = DateTime.UtcNow },
             new Stock { Id = 22, Ticker = "MSF", Isin = "US5949181045", Name = "Microsoft", CommonName = "Microsoft", Exchange = StockExchanges.Frankfurt, CurrentPrice = 200m, UpdatedAt = DateTime.UtcNow },
             new Stock { Id = 23, Ticker = "MSFT", Isin = "US5949181045", Name = "Microsoft", CommonName = "Microsoft", Exchange = StockExchanges.Nasdaq, CurrentPrice = 200m, UpdatedAt = DateTime.UtcNow },
-            // No ISIN: the position must still be matched by StockId.
+            // No ISIN: transactions must still be grouped by StockId.
             new Stock { Id = 24, Ticker = "XYZ", Isin = "", Name = "Xyz Corp", CommonName = "Xyz Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 60m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 20, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 21, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) },
-            // No buy order at all: the whole position was transferred from another depot.
-            new Order { Id = 3, PortfolioId = 1, StockId = 23, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 3m, FilledQuantity = 3m, AverageFillPrice = 200m, Price = 200m, ExecutedAt = new DateTime(2025, 3, 1) },
-            new Order { Id = 4, PortfolioId = 1, StockId = 24, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 4m, FilledQuantity = 4m, AverageFillPrice = 50m, Price = 50m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 5, PortfolioId = 1, StockId = 24, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 2m, FilledQuantity = 2m, AverageFillPrice = 60m, Price = 60m, ExecutedAt = new DateTime(2025, 2, 1) });
-        // Shares transferred from another depot have no buy order, but the position exists.
-        context.PortfolioItems.AddRange(
-            new PortfolioItem { Id = 1, PortfolioId = 1, StockId = 21, Quantity = 30m, BuyPrice = 120m, BoughtAt = new DateTime(2024, 12, 1) },
-            new PortfolioItem { Id = 2, PortfolioId = 1, StockId = 22, Quantity = 5m, BuyPrice = 180m, BoughtAt = new DateTime(2024, 12, 1) },
-            new PortfolioItem { Id = 3, PortfolioId = 1, StockId = 24, Quantity = 7m, BuyPrice = 40m, BoughtAt = new DateTime(2024, 12, 1) });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 1000m, SignedAmount = -1000m, StockId = 20, Quantity = 10m, UnitPrice = 100m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 750m, SignedAmount = 750m, StockId = 21, Quantity = 5m, UnitPrice = 150m, CreatedAt = new DateTime(2025, 2, 1) },
+            new Transaction { Id = 3, PortfolioId = 1, Type = TransactionType.Buy, Amount = 900m, SignedAmount = -900m, StockId = 22, Quantity = 5m, UnitPrice = 180m, CreatedAt = new DateTime(2024, 12, 1) },
+            new Transaction { Id = 4, PortfolioId = 1, Type = TransactionType.Sell, Amount = 600m, SignedAmount = 600m, StockId = 23, Quantity = 3m, UnitPrice = 200m, CreatedAt = new DateTime(2025, 3, 1) },
+            new Transaction { Id = 5, PortfolioId = 1, Type = TransactionType.Buy, Amount = 200m, SignedAmount = -200m, StockId = 24, Quantity = 4m, UnitPrice = 50m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 6, PortfolioId = 1, Type = TransactionType.Sell, Amount = 120m, SignedAmount = 120m, StockId = 24, Quantity = 2m, UnitPrice = 60m, CreatedAt = new DateTime(2025, 2, 1) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -874,24 +862,23 @@ public class OrdersControllerTests
         var nvidia = Assert.Single(items, x => x.Isin == "US67066G1040");
         Assert.Equal("NVD", nvidia.Ticker);
         Assert.Equal(1, nvidia.SalesCount);
-        Assert.Equal(30m, nvidia.RemainingQuantity);
-        // Transferred shares are valued at the position's average purchase price.
-        Assert.Equal(120m, nvidia.AverageBuyPrice);
-        Assert.Equal(150m, nvidia.TotalProfitLoss);
-        Assert.Equal(120m, Assert.Single(nvidia.Sales).AverageBuyPrice);
+        Assert.Equal(5m, nvidia.RemainingQuantity);
+        Assert.Equal(100m, nvidia.AverageBuyPrice);
+        Assert.Equal(250m, nvidia.TotalProfitLoss);
+        Assert.Equal(100m, Assert.Single(nvidia.Sales).AverageBuyPrice);
 
         var microsoft = Assert.Single(items, x => x.Isin == "US5949181045");
         Assert.Equal(1, microsoft.SalesCount);
-        Assert.Equal(5m, microsoft.RemainingQuantity);
+        Assert.Equal(2m, microsoft.RemainingQuantity);
         Assert.Equal(180m, microsoft.AverageBuyPrice);
         Assert.Equal(60m, microsoft.TotalProfitLoss);
-        Assert.Null(Assert.Single(microsoft.Sales).LastBuyAt);
+        Assert.Equal(new DateTime(2024, 12, 1), Assert.Single(microsoft.Sales).LastBuyAt);
 
         var xyz = Assert.Single(items, x => x.StockId == 24);
         Assert.Equal(1, xyz.SalesCount);
-        Assert.Equal(7m, xyz.RemainingQuantity);
-        Assert.Equal(40m, xyz.AverageBuyPrice);
-        Assert.Equal(40m, xyz.TotalProfitLoss);
+        Assert.Equal(2m, xyz.RemainingQuantity);
+        Assert.Equal(50m, xyz.AverageBuyPrice);
+        Assert.Equal(20m, xyz.TotalProfitLoss);
     }
 
     [Fact]
@@ -903,19 +890,11 @@ public class OrdersControllerTests
         context.Stocks.AddRange(
             new Stock { Id = 30, Ticker = "SPL", Isin = "US0000000030", Name = "Split Corp", CommonName = "Split Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 150m, UpdatedAt = DateTime.UtcNow },
             new Stock { Id = 31, Ticker = "TRF", Isin = "US0000000031", Name = "Transfer Corp", CommonName = "Transfer Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 150m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 30, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 400m, Price = 400m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 30, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 4, 1) },
-            new Order { Id = 3, PortfolioId = 1, StockId = 31, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 4, 1) });
-        context.PortfolioItems.Add(new PortfolioItem
-        {
-            Id = 1,
-            PortfolioId = 1,
-            StockId = 31,
-            Quantity = 20m,
-            BuyPrice = 120m,
-            BoughtAt = new DateTime(2024, 12, 1),
-        });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 4000m, SignedAmount = -4000m, StockId = 30, Quantity = 10m, UnitPrice = 400m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 1500m, SignedAmount = 1500m, StockId = 30, Quantity = 10m, UnitPrice = 150m, CreatedAt = new DateTime(2025, 4, 1) },
+            new Transaction { Id = 3, PortfolioId = 1, Type = TransactionType.Buy, Amount = 2400m, SignedAmount = -2400m, StockId = 31, Quantity = 20m, UnitPrice = 120m, CreatedAt = new DateTime(2024, 12, 1) },
+            new Transaction { Id = 4, PortfolioId = 1, Type = TransactionType.Sell, Amount = 750m, SignedAmount = 750m, StockId = 31, Quantity = 5m, UnitPrice = 150m, CreatedAt = new DateTime(2025, 4, 1) });
         context.StockSplits.AddRange(
             new StockSplit { Id = 1, StockId = 30, SplitDate = new DateTime(2025, 3, 1), Factor = 4m },
             // Split after the sale: the sale itself is converted into current units.
@@ -936,9 +915,10 @@ public class OrdersControllerTests
         var transferSale = Assert.Single(Assert.Single(items, x => x.StockId == 31).Sales);
         Assert.Equal(75m, transferSale.UnitPrice);
         Assert.Equal(10m, transferSale.Quantity);
-        Assert.Equal(120m, transferSale.AverageBuyPrice);
-        Assert.Equal(-45m, transferSale.DifferencePerUnit);
-        Assert.Equal(-450m, transferSale.ProfitLoss);
+        // The pre-split buy at 120 becomes 60 per share after the 2:1 split.
+        Assert.Equal(60m, transferSale.AverageBuyPrice);
+        Assert.Equal(15m, transferSale.DifferencePerUnit);
+        Assert.Equal(150m, transferSale.ProfitLoss);
     }
 
     [Fact]
@@ -948,9 +928,9 @@ public class OrdersControllerTests
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 40, Ticker = "MULTI", Isin = "US0000000040", Name = "Multi Split", CommonName = "Multi Split", Exchange = StockExchanges.Nyse, CurrentPrice = 75m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 40, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 400m, Price = 400m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 40, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 75m, Price = 75m, ExecutedAt = new DateTime(2025, 6, 1) });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 4000m, SignedAmount = -4000m, StockId = 40, Quantity = 10m, UnitPrice = 400m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 750m, SignedAmount = 750m, StockId = 40, Quantity = 10m, UnitPrice = 75m, CreatedAt = new DateTime(2025, 6, 1) });
         context.StockSplits.AddRange(
             new StockSplit { Id = 1, StockId = 40, SplitDate = new DateTime(2025, 3, 1), Factor = 4m },
             new StockSplit { Id = 2, StockId = 40, SplitDate = new DateTime(2025, 5, 1), Factor = 2m });
@@ -973,9 +953,9 @@ public class OrdersControllerTests
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 50, Ticker = "OLD", Isin = "US0000000050", Name = "Old Split", CommonName = "Old Split", Exchange = StockExchanges.Nyse, CurrentPrice = 37.5m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 50, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 400m, Price = 400m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 50, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 4000m, SignedAmount = -4000m, StockId = 50, Quantity = 10m, UnitPrice = 400m, CreatedAt = new DateTime(2025, 1, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 1500m, SignedAmount = 1500m, StockId = 50, Quantity = 10m, UnitPrice = 150m, CreatedAt = new DateTime(2025, 2, 1) });
         context.StockSplits.Add(new StockSplit { Id = 1, StockId = 50, SplitDate = new DateTime(2025, 3, 1), Factor = 4m });
         await context.SaveChangesAsync();
 
@@ -994,55 +974,37 @@ public class OrdersControllerTests
     }
 
     [Fact]
-    public async Task GetTrading_CollapsesIdenticalDuplicateOrders()
-    {
-        await using var context = CreateContext();
-        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
-        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
-        context.Stocks.AddRange(
-            new Stock { Id = 60, Ticker = "NVDA", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Nyse, CurrentPrice = 70m, UpdatedAt = DateTime.UtcNow },
-            new Stock { Id = 61, Ticker = "NVD", Isin = "US67066G1040", Name = "NVIDIA", CommonName = "NVIDIA", Exchange = StockExchanges.Frankfurt, CurrentPrice = 70m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 60, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 50m, Price = 50m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 60, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 60m, Price = 60m, ExecutedAt = new DateTime(2025, 2, 1) },
-            new Order { Id = 3, PortfolioId = 1, StockId = 61, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 60m, Price = 60m, ExecutedAt = new DateTime(2025, 2, 1) },
-            new Order { Id = 4, PortfolioId = 1, StockId = 61, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 60m, Price = 60m, ExecutedAt = new DateTime(2025, 2, 1) },
-            new Order { Id = 5, PortfolioId = 1, StockId = 61, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 2m, FilledQuantity = 2m, AverageFillPrice = 70m, Price = 70m, ExecutedAt = new DateTime(2025, 2, 1) });
-        await context.SaveChangesAsync();
-
-        var controller = CreateController(context, 1);
-        var result = await controller.GetTrading(1);
-
-        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
-        Assert.Equal(2, stock.SalesCount);
-        Assert.Equal(90m, stock.TotalProfitLoss);
-        Assert.Equal(1, stock.Sales.Count(x => x.UnitPrice == 60m && x.Quantity == 5m));
-        Assert.Equal(40m, Assert.Single(stock.Sales, x => x.UnitPrice == 70m).ProfitLoss);
-    }
-
-    [Fact]
     public async Task GetTrading_UsesTransactionTotalForProfitLoss()
     {
         await using var context = CreateContext();
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 70, Ticker = "TOTAL", Isin = "US0000000070", Name = "Total Corp", CommonName = "Total Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 150m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.AddRange(
-            new Order { Id = 1, PortfolioId = 1, StockId = 70, Side = OrderSide.Buy, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 10m, FilledQuantity = 10m, AverageFillPrice = 100m, Price = 100m, ExecutedAt = new DateTime(2025, 1, 1) },
-            new Order { Id = 2, PortfolioId = 1, StockId = 70, Side = OrderSide.Sell, Kind = OrderKind.Market, Status = OrderStatus.Executed, Quantity = 5m, FilledQuantity = 5m, AverageFillPrice = 150m, Price = 150m, ExecutedAt = new DateTime(2025, 2, 1) });
-        context.Transactions.Add(new Transaction
-        {
-            Id = 1,
-            PortfolioId = 1,
-            Type = TransactionType.Sell,
-            Amount = 900m,
-            SignedAmount = 900m,
-            StockId = 70,
-            OrderId = 2,
-            Quantity = 5m,
-            UnitPrice = 150m,
-            CreatedAt = new DateTime(2025, 2, 2),
-        });
+        context.Transactions.AddRange(
+            new Transaction
+            {
+                Id = 1,
+                PortfolioId = 1,
+                Type = TransactionType.Buy,
+                Amount = 1000m,
+                SignedAmount = -1000m,
+                StockId = 70,
+                Quantity = 10m,
+                UnitPrice = 100m,
+                CreatedAt = new DateTime(2025, 1, 1),
+            },
+            new Transaction
+            {
+                Id = 2,
+                PortfolioId = 1,
+                Type = TransactionType.Sell,
+                Amount = 900m,
+                SignedAmount = 900m,
+                StockId = 70,
+                Quantity = 5m,
+                UnitPrice = 150m,
+                CreatedAt = new DateTime(2025, 2, 2),
+            });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -1056,7 +1018,7 @@ public class OrdersControllerTests
     }
 
     [Fact]
-    public async Task GetTrading_HidesAutomaticExecutionWithoutLinkedTransaction()
+    public async Task GetTrading_IgnoresOrdersAndNonTradeTransactions()
     {
         await using var context = CreateContext();
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
@@ -1078,52 +1040,29 @@ public class OrdersControllerTests
             ExecutedAt = new DateTime(2026, 12, 5),
             ExecutionSource = OrderExecutionSource.Automatic,
         });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Deposit, Amount = 1000m, SignedAmount = 1000m, CreatedAt = new DateTime(2026, 12, 1) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Dividend, Amount = 10m, SignedAmount = 10m, StockId = 80, CreatedAt = new DateTime(2026, 12, 4) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
         var result = await controller.GetTrading(1);
 
-        // Transactions are the source of truth: an automatic execution left without a
-        // booking must not appear in trading on its own.
+        // Only buy/sell transactions form trading. An executed order without a booking,
+        // a deposit and a dividend must all be ignored.
         Assert.Empty(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
     }
 
     [Fact]
-    public async Task GetTrading_ShowsAutomaticExecutionWithLinkedTransaction()
+    public async Task GetTrading_ShowsBuySellTransactionsWithoutOrders()
     {
         await using var context = CreateContext();
         context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
         context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
         context.Stocks.Add(new Stock { Id = 81, Ticker = "MSFT2", Isin = "US0000000081", Name = "Microsoft Linked", CommonName = "Microsoft Linked", Exchange = StockExchanges.Nasdaq, CurrentPrice = 500m, UpdatedAt = DateTime.UtcNow });
-        context.Orders.Add(new Order
-        {
-            Id = 2,
-            PortfolioId = 1,
-            StockId = 81,
-            Side = OrderSide.Buy,
-            Kind = OrderKind.Limit,
-            Status = OrderStatus.Executed,
-            Quantity = 5m,
-            FilledQuantity = 5m,
-            Price = 400m,
-            AverageFillPrice = 400m,
-            CreatedAt = new DateTime(2026, 12, 5),
-            ExecutedAt = new DateTime(2026, 12, 5),
-            ExecutionSource = OrderExecutionSource.Automatic,
-        });
-        context.Transactions.Add(new Transaction
-        {
-            Id = 1,
-            PortfolioId = 1,
-            Type = TransactionType.Buy,
-            Amount = 2000m,
-            SignedAmount = -2000m,
-            StockId = 81,
-            OrderId = 2,
-            Quantity = 5m,
-            UnitPrice = 400m,
-            CreatedAt = new DateTime(2026, 12, 5),
-        });
+        context.Transactions.AddRange(
+            new Transaction { Id = 1, PortfolioId = 1, Type = TransactionType.Buy, Amount = 2000m, SignedAmount = -2000m, StockId = 81, Quantity = 5m, UnitPrice = 400m, CreatedAt = new DateTime(2026, 12, 5) },
+            new Transaction { Id = 2, PortfolioId = 1, Type = TransactionType.Sell, Amount = 1000m, SignedAmount = 1000m, StockId = 81, Quantity = 2m, UnitPrice = 500m, CreatedAt = new DateTime(2026, 12, 6) });
         await context.SaveChangesAsync();
 
         var controller = CreateController(context, 1);
@@ -1132,6 +1071,11 @@ public class OrdersControllerTests
         var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
         Assert.Equal("MSFT2", stock.Ticker);
         Assert.Equal(400m, stock.AverageBuyPrice);
+        Assert.Equal(3m, stock.RemainingQuantity);
+        var sale = Assert.Single(stock.Sales);
+        Assert.Equal(2m, sale.Quantity);
+        Assert.Equal(400m, sale.AverageBuyPrice);
+        Assert.Equal(200m, sale.ProfitLoss);
     }
 
     private static AppDbContext CreateContext()

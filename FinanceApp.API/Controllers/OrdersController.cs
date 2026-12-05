@@ -41,30 +41,31 @@ public class OrdersController : ControllerBase
 
     /// <summary>
     /// One trading row per ISIN: the same instrument can exist several times in the
-    /// catalog (different exchanges) and orders must not be split between those copies.
+    /// catalog (different exchanges), so its transactions must not be split between copies.
+    /// Transactions without an ISIN fall back to the linked stock id.
     /// </summary>
-    private static string GetTradingKey(Order order) =>
-        !string.IsNullOrWhiteSpace(order.Stock?.Isin)
-            ? order.Stock!.Isin
-            : $"stock:{order.StockId}";
-
-    private static string GetTransactionTradingKey(Transaction transaction, IReadOnlyDictionary<int, string> stockKeyById)
+    private static string GetTransactionTradingKey(Transaction transaction)
     {
-        if (transaction.StockId is int stockId && stockKeyById.TryGetValue(stockId, out var key))
+        if (transaction.Stock is not null && !string.IsNullOrWhiteSpace(transaction.Stock.Isin))
         {
-            return key;
+            return NormalizeIsin(transaction.Stock.Isin);
         }
-        if (transaction.InstrumentCodeType == InstrumentCodeType.ISIN
-            && !string.IsNullOrWhiteSpace(transaction.InstrumentCode))
+
+        if (transaction.InstrumentCodeType == InstrumentCodeType.ISIN &&
+            !string.IsNullOrWhiteSpace(transaction.InstrumentCode))
         {
-            return transaction.InstrumentCode.Trim();
+            return NormalizeIsin(transaction.InstrumentCode);
         }
-        if (transaction.Stock is not null)
-        {
-            return GetTradingKey(new Order { StockId = transaction.StockId ?? 0, Stock = transaction.Stock });
-        }
-        return string.Empty;
+
+        return transaction.StockId is int stockId ? $"stock:{stockId}" : $"tx:{transaction.Id}";
     }
+
+    private static string NormalizeIsin(string? isin)
+        => isin?.Trim().ToUpperInvariant() ?? string.Empty;
+
+    private static bool IsIsinKey(string key)
+        => !key.StartsWith("stock:", StringComparison.Ordinal)
+            && !key.StartsWith("tx:", StringComparison.Ordinal);
 
     /// <summary>
     /// Cumulative factor of all splits that happened after the given date. Used to
@@ -105,120 +106,43 @@ public class OrdersController : ControllerBase
     {
         if (!await PortfolioBelongsToUser(portfolioId)) return NotFound();
 
-        var orders = await _context.Orders
-            .AsNoTracking()
-            .Where(o => o.PortfolioId == portfolioId && o.Status == OrderStatus.Executed)
-            .Include(o => o.Stock)
-            .OrderBy(o => o.ExecutedAt ?? o.CreatedAt)
-            .ThenBy(o => o.Id)
-            .ToListAsync();
-
-        // Legacy imports can contain the very same execution several times, sometimes
-        // attached to different catalog copies of the same ISIN. Collapse those exact
-        // duplicates so one real sale produces one trading row.
-        orders = orders
-            .GroupBy(o => (
-                Key: GetTradingKey(o),
-                o.Side,
-                Date: (o.ExecutedAt ?? o.CreatedAt).Date,
-                Price: o.AverageFillPrice ?? o.Price,
-                o.Quantity))
-            .Select(g => g.OrderBy(o => o.Id).First())
-            .OrderBy(o => o.ExecutedAt ?? o.CreatedAt)
-            .ThenBy(o => o.Id)
-            .ToList();
-
-        // Current holdings are authoritative for the remaining quantity: shares can
-        // arrive through a depot transfer, which has no buy order.
-        var positionItems = await _context.PortfolioItems
-            .AsNoTracking()
-            .Where(i => i.PortfolioId == portfolioId)
-            .Include(i => i.Stock)
-            .ToListAsync();
-        var positionQuantityByIsin = positionItems
-            .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin))
-            .GroupBy(i => i.Stock!.Isin!)
-            .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
-        var positionQuantityByStockId = positionItems
-            .GroupBy(i => i.StockId)
-            .ToDictionary(g => g.Key, g => g.Sum(i => i.Quantity));
-        var positionAverageBuyByIsin = positionItems
-            .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin) && i.BuyPrice > 0m)
-            .GroupBy(i => i.Stock!.Isin!)
-            .ToDictionary(g => g.Key, g =>
-            {
-                var totalQuantity = g.Sum(i => i.Quantity);
-                return totalQuantity > 0m
-                    ? g.Sum(i => i.Quantity * i.BuyPrice) / totalQuantity
-                    : 0m;
-            });
-        var positionAverageBuyByStockId = positionItems
-            .Where(i => i.BuyPrice > 0m)
-            .GroupBy(i => i.StockId)
-            .ToDictionary(g => g.Key, g =>
-            {
-                var totalQuantity = g.Sum(i => i.Quantity);
-                return totalQuantity > 0m
-                    ? g.Sum(i => i.Quantity * i.BuyPrice) / totalQuantity
-                    : 0m;
-            });
-        var positionStockByIsin = positionItems
-            .Where(i => !string.IsNullOrWhiteSpace(i.Stock?.Isin))
-            .GroupBy(i => i.Stock!.Isin!)
-            .ToDictionary(g => g.Key, g => g.OrderByDescending(i => i.Quantity).First().Stock!);
-        var positionStockByStockId = positionItems
-            .GroupBy(i => i.StockId)
-            .ToDictionary(g => g.Key, g => g.First().Stock!);
-
-        // The booking amount of a trade lives in Transactions, not in Orders. Buys
-        // carry the signed adjustment that belongs to the cost basis; sells carry
-        // the booked proceeds. Prefer the explicit order link; legacy imports
-        // without it are matched by ISIN, quantity and unit price.
-        var tradeTransactions = await _context.Transactions
+        // Trading is derived exclusively from booked buy/sell transactions. Orders and
+        // position items are deliberately not used: transactions are the source of truth.
+        var trades = await _context.Transactions
             .AsNoTracking()
             .Where(t => t.PortfolioId == portfolioId
-                && (t.Type == TransactionType.Buy || t.Type == TransactionType.Sell))
+                && (t.Type == TransactionType.Buy || t.Type == TransactionType.Sell)
+                && t.Quantity != null
+                && t.Quantity > 0m)
             .Include(t => t.Stock)
             .OrderBy(t => t.CreatedAt)
             .ThenBy(t => t.Id)
             .ToListAsync();
-        var sellTransactions = tradeTransactions
-            .Where(t => t.Type == TransactionType.Sell)
-            .ToList();
-        var transactionsByOrderId = tradeTransactions
-            .Where(t => t.OrderId.HasValue)
-            .GroupBy(t => t.OrderId!.Value)
-            .ToDictionary(g => g.Key, g => g.First());
 
-        // Transactions are the single source of truth for trades. An automatically
-        // triggered order without a linked booking is a leftover from the old two-way
-        // synchronization and must not appear in trading on its own.
-        orders = orders
-            .Where(o => o.ExecutionSource != OrderExecutionSource.Automatic
-                || transactionsByOrderId.ContainsKey(o.Id))
+        if (trades.Count == 0)
+        {
+            return Ok(Array.Empty<TradingStockDto>());
+        }
+
+        var groups = trades
+            .GroupBy(GetTransactionTradingKey)
             .ToList();
 
-        var stockKeyById = new Dictionary<int, string>();
-        foreach (var order in orders.Where(o => o.Stock is not null))
-        {
-            stockKeyById.TryAdd(order.StockId, GetTradingKey(order));
-        }
-        foreach (var item in positionItems.Where(i => i.Stock is not null))
-        {
-            stockKeyById.TryAdd(item.StockId, GetTradingKey(new Order { StockId = item.StockId, Stock = item.Stock }));
-        }
-        var usedTransactionIds = new HashSet<int>();
-
-        var tradingStockIds = orders.Select(o => o.StockId)
-            .Concat(positionItems.Select(i => i.StockId))
+        var tradingStockIds = trades
+            .Where(t => t.StockId.HasValue)
+            .Select(t => t.StockId!.Value)
             .Distinct()
             .ToList();
-        var tradingIsins = orders.Select(o => o.Stock?.Isin)
-            .Concat(positionItems.Select(i => i.Stock?.Isin))
-            .Where(isin => !string.IsNullOrWhiteSpace(isin))
-            .Select(isin => isin!)
+        var tradingIsins = groups
+            .Where(g => IsIsinKey(g.Key))
+            .Select(g => g.Key)
+            .Concat(trades
+                .Where(t => !string.IsNullOrWhiteSpace(t.Stock?.Isin))
+                .Select(t => NormalizeIsin(t.Stock!.Isin)))
+            .Where(isin => isin.Length > 0)
             .Distinct()
             .ToList();
+
         List<StockSplit> splits;
         try
         {
@@ -226,7 +150,8 @@ public class OrdersController : ControllerBase
                 .AsNoTracking()
                 .Include(x => x.Stock)
                 .Where(x => tradingStockIds.Contains(x.StockId)
-                    || (x.Stock!.Isin != null && tradingIsins.Contains(x.Stock.Isin)))
+                    || (x.Stock!.Isin != null
+                        && tradingIsins.Contains(x.Stock.Isin.Trim().ToUpper())))
                 .ToListAsync();
         }
         catch (Exception ex)
@@ -238,7 +163,7 @@ public class OrdersController : ControllerBase
         }
         var splitsByTradingKey = splits
             .GroupBy(x => !string.IsNullOrWhiteSpace(x.Stock?.Isin)
-                ? x.Stock!.Isin!
+                ? NormalizeIsin(x.Stock!.Isin)
                 : $"stock:{x.StockId}")
             .ToDictionary(
                 g => g.Key,
@@ -248,113 +173,57 @@ public class OrdersController : ControllerBase
                     .ToList());
 
         var result = new List<TradingStockDto>();
-        foreach (var group in orders.GroupBy(GetTradingKey))
+        foreach (var group in groups)
         {
-            var groupOrders = group.ToList();
+            var groupTrades = group.ToList();
+            var groupKey = group.Key;
+            var displayStock = groupTrades.LastOrDefault(t => t.Stock is not null)?.Stock;
+            var groupSplits = splitsByTradingKey.GetValueOrDefault(groupKey, []);
 
-            var positionStockIds = groupOrders
-                .Select(o => o.StockId)
-                .Distinct()
-                .Where(positionQuantityByStockId.ContainsKey)
-                .ToList();
-
-            var positionQuantity = positionQuantityByIsin.TryGetValue(group.Key, out var knownPosition)
-                ? knownPosition
-                : positionStockIds.Count > 0
-                    ? positionStockIds.Sum(stockId => positionQuantityByStockId[stockId])
-                    : (decimal?)null;
-
-            var positionAverageBuy = positionAverageBuyByIsin.TryGetValue(group.Key, out var knownAverage)
-                ? knownAverage
-                : 0m;
-            if (positionAverageBuy <= 0m && positionStockIds.Count > 0)
-            {
-                var totalQuantity = positionStockIds.Sum(stockId => positionQuantityByStockId[stockId]);
-                if (totalQuantity > 0m)
-                {
-                    positionAverageBuy = positionStockIds
-                        .Sum(stockId => positionQuantityByStockId[stockId] * positionAverageBuyByStockId.GetValueOrDefault(stockId))
-                        / totalQuantity;
-                }
-            }
-
-            var groupSplits = splitsByTradingKey.TryGetValue(group.Key, out var knownSplits)
-                ? knownSplits
-                : [];
-
-            // Shares can arrive through a depot transfer: they have no buy order but
-            // are part of the current position. Their cost comes from the position's
-            // average price; shares with real buy orders still use those orders.
-            var boughtQuantity = groupOrders
-                .Where(o => o.Side == OrderSide.Buy)
-                .Sum(o => o.Quantity * SplitFactorAfter(groupSplits, o.ExecutedAt ?? o.CreatedAt));
-            var soldQuantity = groupOrders
-                .Where(o => o.Side != OrderSide.Buy && (o.AverageFillPrice ?? o.Price) > 0m)
-                .Sum(o => o.Quantity * SplitFactorAfter(groupSplits, o.ExecutedAt ?? o.CreatedAt));
-            var transferredQuantity = positionQuantity is decimal quantityInPosition
-                ? Math.Max(0m, quantityInPosition - (boughtQuantity - soldQuantity))
-                : 0m;
-            var usePositionCost = transferredQuantity > 0m && positionAverageBuy > 0m;
-
-            if (!groupOrders.Any(o => o.Side == OrderSide.Buy) && transferredQuantity <= 0m) continue;
-
-            // FIFO: the earliest purchased shares are sold first. Transferred shares
-            // (no buy order) are treated as the oldest lot at the position's average price.
+            // FIFO: the earliest purchased shares are sold first. Prices and quantities
+            // are restated into today's (post-split) share units.
             var lots = new Queue<TradingLot>();
-            if (usePositionCost)
-            {
-                lots.Enqueue(new TradingLot(transferredQuantity, positionAverageBuy, date: null));
-            }
-
-            decimal averageBuyPrice = usePositionCost ? positionAverageBuy : 0m;
+            decimal averageBuyPrice = 0m;
             decimal totalBuyQuantity = 0m;
             decimal totalBuyCost = 0m;
             DateTime? lastBuyAt = null;
             var sales = new List<TradingSaleDto>();
 
-            foreach (var order in groupOrders)
+            foreach (var trade in groupTrades)
             {
-                var rawPrice = order.AverageFillPrice ?? order.Price;
-                var executedAt = order.ExecutedAt ?? order.CreatedAt;
-                var factorAfter = SplitFactorAfter(groupSplits, executedAt);
+                var quantity = trade.Quantity!.Value;
+                var factorAfter = SplitFactorAfter(groupSplits, trade.CreatedAt);
+                var adjustedQuantity = quantity * factorAfter;
 
-                // Recalculate pre-split orders into current share units. P&L stays the
-                // same because price is divided by the same factor quantity is multiplied by.
-                var price = factorAfter > 0m ? rawPrice / factorAfter : rawPrice;
-                var orderQuantity = factorAfter * order.Quantity;
-
-                if (order.Side == OrderSide.Buy)
+                if (trade.Type == TransactionType.Buy)
                 {
-                    // Include the signed adjustment from the linked booking in the cost
-                    // basis. A buy stores its fee as a negative commission, so the
-                    // effective unit price is higher than the fill price.
-                    var effectiveBuyPrice = price;
-                    if (transactionsByOrderId.TryGetValue(order.Id, out var buyBooking)
-                        && buyBooking.Type == TransactionType.Buy)
-                    {
-                        var bookedUnitPrice = buyBooking.GetEffectiveBuyUnitPrice();
-                        if (bookedUnitPrice > 0m)
-                        {
-                            effectiveBuyPrice = factorAfter > 0m ? bookedUnitPrice / factorAfter : bookedUnitPrice;
-                        }
-                    }
+                    // A buy stores its fee as a negative commission, so the effective
+                    // price already includes the cost adjustment.
+                    var effectiveBuyPrice = trade.GetEffectiveBuyUnitPrice();
+                    var adjustedBuyPrice = factorAfter > 0m ? effectiveBuyPrice / factorAfter : effectiveBuyPrice;
 
-                    lots.Enqueue(new TradingLot(orderQuantity, effectiveBuyPrice, executedAt));
-                    totalBuyQuantity += orderQuantity;
-                    totalBuyCost += orderQuantity * effectiveBuyPrice;
-                    if (!usePositionCost)
-                    {
-                        averageBuyPrice = totalBuyQuantity > 0m ? totalBuyCost / totalBuyQuantity : 0m;
-                    }
-                    lastBuyAt = executedAt;
+                    lots.Enqueue(new TradingLot(adjustedQuantity, adjustedBuyPrice, trade.CreatedAt));
+                    totalBuyQuantity += adjustedQuantity;
+                    totalBuyCost += adjustedQuantity * adjustedBuyPrice;
+                    averageBuyPrice = totalBuyQuantity > 0m ? totalBuyCost / totalBuyQuantity : 0m;
+                    lastBuyAt = trade.CreatedAt;
                     continue;
                 }
 
-                // Sell orders without a known sale price (legacy imports) are ignored
-                // completely: no sale row, no P&L and no quantity change.
-                if (rawPrice <= 0m) continue;
+                var bookedAmount = decimal.Abs(trade.Amount);
+                var transactionUnitPrice = trade.UnitPrice is decimal unitPrice && unitPrice > 0m
+                    ? unitPrice
+                    : bookedAmount > 0m
+                        ? bookedAmount / quantity
+                        : 0m;
+                if (transactionUnitPrice <= 0m)
+                {
+                    continue;
+                }
 
-                var remainingToSell = orderQuantity;
+                var adjustedUnitPrice = factorAfter > 0m ? transactionUnitPrice / factorAfter : transactionUnitPrice;
+
+                var remainingToSell = adjustedQuantity;
                 var costTotal = 0m;
                 DateTime? earliestConsumedBuyAt = null;
                 while (remainingToSell > 0m && lots.Count > 0)
@@ -376,78 +245,51 @@ public class OrdersController : ControllerBase
                 }
 
                 // Inconsistent data can produce a sale larger than all known purchases.
-                // Value the uncovered remainder at the last known average purchase price.
+                // Value the uncovered remainder at the average buy price known so far.
                 if (remainingToSell > 0m)
                 {
-                    costTotal += remainingToSell * (averageBuyPrice > 0m ? averageBuyPrice : positionAverageBuy);
+                    costTotal += remainingToSell * averageBuyPrice;
                 }
 
-                var costBasis = orderQuantity > 0m ? costTotal / orderQuantity : 0m;
-                var difference = price - costBasis;
+                var costBasis = adjustedQuantity > 0m ? costTotal / adjustedQuantity : 0m;
+                var totalPrice = bookedAmount > 0m ? bookedAmount : adjustedUnitPrice * adjustedQuantity;
 
-                Transaction? booking = null;
-                if (transactionsByOrderId.TryGetValue(order.Id, out var linkedBooking)
-                    && !usedTransactionIds.Contains(linkedBooking.Id))
-                {
-                    booking = linkedBooking;
-                }
-                else
-                {
-                    var candidates = sellTransactions
-                        .Where(t => !usedTransactionIds.Contains(t.Id)
-                            && string.Equals(GetTransactionTradingKey(t, stockKeyById), group.Key, StringComparison.OrdinalIgnoreCase)
-                            && (t.Quantity is null || Math.Abs(t.Quantity.Value - order.Quantity) <= 0.0000001m))
-                        .ToList();
-                    booking = candidates
-                        .Where(t => t.UnitPrice is null || Math.Abs(t.UnitPrice.Value - rawPrice) <= 0.02m)
-                        .OrderBy(t => Math.Abs((t.CreatedAt - executedAt).TotalDays))
-                        .FirstOrDefault()
-                        ?? candidates
-                            .OrderBy(t => Math.Abs((t.CreatedAt - executedAt).TotalDays))
-                            .FirstOrDefault();
-                }
-                if (booking is not null)
-                {
-                    usedTransactionIds.Add(booking.Id);
-                }
-
-                var totalPrice = booking?.Amount;
                 sales.Add(new TradingSaleDto
                 {
-                    Date = executedAt,
+                    Date = trade.CreatedAt,
                     LastBuyAt = earliestConsumedBuyAt ?? lastBuyAt,
-                    UnitPrice = price,
+                    UnitPrice = adjustedUnitPrice,
                     TotalPrice = totalPrice,
-                    Quantity = orderQuantity,
+                    Quantity = adjustedQuantity,
                     AverageBuyPrice = costBasis,
-                    DifferencePerUnit = difference,
-                    // Booked total proceeds minus the cost of the sold quantity.
-                    // Without a transaction, fall back to the unit-price calculation.
-                    ProfitLoss = (totalPrice ?? price * orderQuantity) - costBasis * orderQuantity,
+                    DifferencePerUnit = adjustedUnitPrice - costBasis,
+                    ProfitLoss = totalPrice - costBasis * adjustedQuantity,
                 });
-            }
-
-            positionStockByIsin.TryGetValue(group.Key, out var positionStock);
-            if (positionStock is null && positionStockIds.Count > 0)
-            {
-                positionStock = positionStockByStockId[positionStockIds[0]];
             }
 
             result.Add(new TradingStockDto
             {
-                StockId = groupOrders[0].StockId,
-                Isin = groupOrders[0].Stock?.Isin ?? string.Empty,
-                Ticker = positionStock?.Ticker ?? groupOrders[0].Stock?.Ticker ?? string.Empty,
-                Name = positionStock?.Name ?? groupOrders[0].Stock?.Name ?? string.Empty,
+                StockId = displayStock?.Id ?? groupTrades.First().StockId ?? 0,
+                Isin = IsIsinKey(groupKey)
+                    ? groupKey
+                    : !string.IsNullOrWhiteSpace(displayStock?.Isin)
+                        ? NormalizeIsin(displayStock!.Isin)
+                        : string.Empty,
+                Ticker = displayStock?.Ticker ?? groupTrades.First().Stock?.Ticker ?? groupKey,
+                Name = displayStock?.Name ?? groupTrades.First().Stock?.Name ?? string.Empty,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
-                RemainingQuantity = positionQuantity ?? 0m,
+                RemainingQuantity = lots.Sum(lot => lot.Quantity),
                 AverageBuyPrice = averageBuyPrice,
                 Sales = sales.OrderByDescending(x => x.Date).ToList(),
             });
         }
 
-        return Ok(result.OrderBy(x => x.Ticker).ToList());
+        // Trading only lists instruments that actually have a sale.
+        return Ok(result
+            .Where(x => x.SalesCount > 0)
+            .OrderBy(x => x.Ticker)
+            .ToList());
     }
 
     [HttpPost]
