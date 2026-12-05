@@ -187,6 +187,10 @@
                             <select id="@($"watcher-param-{parameter.Name}")"
                                     value="@GetParameter(parameter.Name)"
                                     @onchange="e => SetParameter(parameter.Name, e.Value?.ToString())">
+                                @if (!parameter.Required)
+                                {
+                                    <option value="">По умолчанию</option>
+                                }
                                 @foreach (var option in SelectOptions(parameter.ValueType))
                                 {
                                     <option value="@option">@SelectOptionLabel(option)</option>
@@ -464,8 +468,10 @@
 
     private static string SelectOptionLabel(string option) => option switch
     {
-        "Buy" => "Покупка (цена не выше целевой)",
-        "Sell" => "Продажа (цена не ниже целевой)",
+        "Buy" => "Покупка",
+        "Sell" => "Продажа",
+        "Above" => "Цена не ниже (≥)",
+        "Below" => "Цена не выше (≤)",
         "AverageBuyPrice" => "Средняя цена покупки",
         "FixedPrice" => "Фиксированная цена",
         "MaxSinceCreated" => "Максимум с момента создания",
@@ -741,15 +747,25 @@
 
         return watcher.Type switch
         {
-            "PriceTarget" => GetString(parameters, "side") == "Sell"
-                ? $"Продажа при цене ≥ {FormatMoney(GetDecimal(parameters, "targetPrice"))}"
-                : $"Покупка при цене ≤ {FormatMoney(GetDecimal(parameters, "targetPrice"))}",
+            "PriceTarget" => BuildPriceTargetSummary(parameters),
             "DrawdownPercent" => BuildDrawdownSummary(parameters),
             "DailyChangePercent" => GetString(parameters, "direction") == "Rise"
                 ? $"Рост за день ≥ {FormatNumber(GetDecimal(parameters, "thresholdPercent"))}%"
                 : $"Падение за день ≥ {FormatNumber(GetDecimal(parameters, "thresholdPercent"))}%",
             _ => "—",
         };
+    }
+
+    private static string BuildPriceTargetSummary(JsonElement parameters)
+    {
+        var side = GetString(parameters, "side");
+        var direction = GetString(parameters, "direction");
+        var isAbove = string.Equals(direction, "Above", StringComparison.OrdinalIgnoreCase)
+            || (string.IsNullOrWhiteSpace(direction)
+                && string.Equals(side, "Sell", StringComparison.OrdinalIgnoreCase));
+        var sideLabel = side == "Sell" ? "Продажа" : "Покупка";
+        var comparison = isAbove ? "≥" : "≤";
+        return $"{sideLabel} при цене {comparison} {FormatMoney(GetDecimal(parameters, "targetPrice"))}";
     }
 
     private static string BuildDrawdownSummary(JsonElement parameters)

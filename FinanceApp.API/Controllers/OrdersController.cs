@@ -7,6 +7,7 @@ using FinanceApp.Core.Models;
 using FinanceApp.API.Extensions;
 using FinanceApp.API.Services;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace FinanceApp.API.Controllers;
@@ -502,6 +503,10 @@ public class OrdersController : ControllerBase
                 return BadRequest(result.Error);
             }
         }
+        else
+        {
+            await TryCreateWatcherForOrderAsync(order, now);
+        }
 
         return Ok(OrderDto.FromEntity(order));
     }
@@ -697,6 +702,75 @@ public class OrdersController : ControllerBase
         await _context.SaveChangesAsync();
         return NoContent();
     }
+
+    /// <summary>
+    /// Creates a matching price observation for a pending order so the user is notified
+    /// when the configured trigger level is reached. Market orders execute immediately and
+    /// trailing stops have no fixed level, so neither gets an observation.
+    /// </summary>
+    private async Task TryCreateWatcherForOrderAsync(Order order, DateTime now)
+    {
+        var (targetPrice, direction) = ResolveWatcherCondition(order);
+        if (targetPrice is not > 0m || string.IsNullOrEmpty(direction))
+        {
+            return;
+        }
+
+        try
+        {
+            var parametersJson = JsonSerializer.Serialize(new
+            {
+                side = order.Side.ToString(),
+                targetPrice = targetPrice.Value,
+                direction,
+            });
+
+            _context.PriceWatchers.Add(new PriceWatcher
+            {
+                PortfolioId = order.PortfolioId,
+                StockId = order.StockId,
+                Type = PriceTargetWatcherEvaluator.TypeName,
+                ParametersJson = parametersJson,
+                Status = WatcherStatus.Active,
+                ReferenceValue = targetPrice.Value,
+                Note = $"Создано автоматически по ордеру #{order.Id}.",
+                CreatedAt = now,
+                UpdatedAt = now,
+            });
+
+            await _context.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to create a watcher for order {OrderId}.", order.Id);
+        }
+    }
+
+    private static (decimal? TargetPrice, string Direction) ResolveWatcherCondition(Order order) =>
+        order.Kind switch
+        {
+            OrderKind.Limit => (
+                order.Price,
+                order.Side == OrderSide.Buy
+                    ? PriceTargetWatcherEvaluator.DirectionBelow
+                    : PriceTargetWatcherEvaluator.DirectionAbove),
+            OrderKind.StopMarket => (
+                order.StopPrice ?? order.StopMarket,
+                order.Side == OrderSide.Buy
+                    ? PriceTargetWatcherEvaluator.DirectionAbove
+                    : PriceTargetWatcherEvaluator.DirectionBelow),
+            OrderKind.StopLimit => (
+                order.StopPrice,
+                order.Side == OrderSide.Buy
+                    ? PriceTargetWatcherEvaluator.DirectionAbove
+                    : PriceTargetWatcherEvaluator.DirectionBelow),
+            OrderKind.TakeProfit => (
+                order.TakeProfitPrice ?? order.Price,
+                order.Side == OrderSide.Sell
+                    ? PriceTargetWatcherEvaluator.DirectionAbove
+                    : PriceTargetWatcherEvaluator.DirectionBelow),
+            _ => (null, string.Empty),
+        };
 
     private static DateTime? NormalizeClientDateTime(DateTime? value)
     {

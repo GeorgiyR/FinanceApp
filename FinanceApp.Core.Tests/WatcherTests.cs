@@ -59,6 +59,56 @@ public class WatcherTests
     }
 
     [Fact]
+    public void PriceTarget_BuyAbove_TriggersWhenPriceIsAtOrAboveTarget()
+    {
+        var evaluator = new PriceTargetWatcherEvaluator();
+        var watcher = new PriceWatcher
+        {
+            Type = PriceTargetWatcherEvaluator.TypeName,
+            ParametersJson = """{"side":"Buy","targetPrice":150,"direction":"Above"}""",
+        };
+        var stock = new Stock { Ticker = "AAPL", CurrentPrice = 150m };
+
+        var result = evaluator.Evaluate(
+            new WatcherEvaluationContext(watcher, stock, null, DateTime.UtcNow));
+
+        Assert.True(result.Triggered);
+        Assert.Contains("≥", result.Message);
+    }
+
+    [Fact]
+    public void PriceTarget_BuyAbove_DoesNotTriggerBelowTarget()
+    {
+        var evaluator = new PriceTargetWatcherEvaluator();
+        var watcher = new PriceWatcher
+        {
+            Type = PriceTargetWatcherEvaluator.TypeName,
+            ParametersJson = """{"side":"Buy","targetPrice":150,"direction":"Above"}""",
+        };
+        var stock = new Stock { Ticker = "AAPL", CurrentPrice = 149.99m };
+
+        var result = evaluator.Evaluate(
+            new WatcherEvaluationContext(watcher, stock, null, DateTime.UtcNow));
+
+        Assert.False(result.Triggered);
+    }
+
+    [Fact]
+    public void PriceTarget_RejectsUnknownDirection()
+    {
+        var evaluator = new PriceTargetWatcherEvaluator();
+        var watcher = new PriceWatcher
+        {
+            Type = PriceTargetWatcherEvaluator.TypeName,
+            ParametersJson = """{"side":"Buy","targetPrice":150,"direction":"Sideways"}""",
+        };
+
+        var validation = evaluator.Validate(watcher, null);
+
+        Assert.False(validation.IsValid);
+    }
+
+    [Fact]
     public void DrawdownPercent_TriggersAtTenPercentBelowAverageBuyPrice()
     {
         var evaluator = new DrawdownPercentWatcherEvaluator();

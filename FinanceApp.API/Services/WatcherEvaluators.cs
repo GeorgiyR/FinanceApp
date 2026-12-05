@@ -126,18 +126,22 @@ internal static class WatcherParameters
 public sealed class PriceTargetWatcherEvaluator : IWatcherEvaluator
 {
     public const string TypeName = "PriceTarget";
+    public const string DirectionAbove = "Above";
+    public const string DirectionBelow = "Below";
 
     public WatcherTypeDescriptor Descriptor { get; } = new(
         TypeName,
         "Целевая цена",
-        "Уведомить, когда цена опустится до целевой (покупка) или поднимется до неё (продажа).",
+        "Уведомить при достижении целевой цены. Направление задаётся отдельно и по умолчанию зависит от стороны.",
         RequiresPosition: false,
         new[]
         {
-            new WatcherParameterDescriptor("side", "Направление", "select:Buy,Sell", true, "Buy",
-                "Buy — цена не выше целевой; Sell — цена не ниже целевой."),
+            new WatcherParameterDescriptor("side", "Сторона", "select:Buy,Sell", true, "Buy",
+                "Сторона наблюдения: покупка или продажа."),
             new WatcherParameterDescriptor("targetPrice", "Целевая цена", "number", true, null,
                 "Цена, при достижении которой нужно уведомить."),
+            new WatcherParameterDescriptor("direction", "Направление срабатывания", "select:Above,Below", false, null,
+                "Above — цена не ниже целевой; Below — цена не выше целевой. По умолчанию покупка срабатывает не выше, продажа — не ниже."),
         });
 
     public WatcherValidationResult Validate(PriceWatcher watcher, PortfolioItem? position)
@@ -151,13 +155,21 @@ public sealed class PriceTargetWatcherEvaluator : IWatcherEvaluator
         if (!string.Equals(side, nameof(OrderSide.Buy), StringComparison.OrdinalIgnoreCase)
             && !string.Equals(side, nameof(OrderSide.Sell), StringComparison.OrdinalIgnoreCase))
         {
-            return WatcherValidationResult.Fail("Направление должно быть Buy или Sell.");
+            return WatcherValidationResult.Fail("Сторона должна быть Buy или Sell.");
         }
 
         var targetPrice = WatcherParameters.GetDecimal(root, "targetPrice");
         if (targetPrice is not > 0m)
         {
             return WatcherValidationResult.Fail("Целевая цена должна быть больше нуля.");
+        }
+
+        var direction = WatcherParameters.Normalize(WatcherParameters.GetString(root, "direction"));
+        if (!string.IsNullOrEmpty(direction)
+            && !string.Equals(direction, DirectionAbove, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(direction, DirectionBelow, StringComparison.OrdinalIgnoreCase))
+        {
+            return WatcherValidationResult.Fail("Направление срабатывания должно быть Above или Below.");
         }
 
         if (string.Equals(side, nameof(OrderSide.Sell), StringComparison.OrdinalIgnoreCase)
@@ -193,7 +205,8 @@ public sealed class PriceTargetWatcherEvaluator : IWatcherEvaluator
                 "Акция больше не находится в позиции портфеля, наблюдение за продажей приостановлено.");
         }
 
-        var triggered = string.Equals(side, nameof(OrderSide.Sell), StringComparison.OrdinalIgnoreCase)
+        var isAbove = ResolveIsAbove(side, WatcherParameters.GetString(root, "direction"));
+        var triggered = isAbove
             ? currentPrice >= targetPrice.Value
             : currentPrice <= targetPrice.Value;
 
@@ -203,9 +216,7 @@ public sealed class PriceTargetWatcherEvaluator : IWatcherEvaluator
         }
 
         var ticker = context.Stock.Ticker;
-        var comparison = string.Equals(side, nameof(OrderSide.Sell), StringComparison.OrdinalIgnoreCase)
-            ? "≥"
-            : "≤";
+        var comparison = isAbove ? "≥" : "≤";
         var message = $"Цена {ticker} {currentPrice:F2} {comparison} целевой {targetPrice.Value:F2}.";
 
         return new WatcherEvaluationResult(
@@ -215,6 +226,22 @@ public sealed class PriceTargetWatcherEvaluator : IWatcherEvaluator
             ReferenceValue: targetPrice,
             TriggeredValue: currentPrice,
             UpdateReference: false);
+    }
+
+    public static bool ResolveIsAbove(string? side, string? direction)
+    {
+        var normalizedDirection = WatcherParameters.Normalize(direction);
+        if (string.Equals(normalizedDirection, DirectionAbove, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(normalizedDirection, DirectionBelow, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return string.Equals(side, nameof(OrderSide.Sell), StringComparison.OrdinalIgnoreCase);
     }
 }
 

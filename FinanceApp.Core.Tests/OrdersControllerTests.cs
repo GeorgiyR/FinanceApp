@@ -1,4 +1,5 @@
 ﻿using System.Security.Claims;
+using System.Text.Json;
 using FinanceApp.API.Controllers;
 using FinanceApp.API.Services;
 using FinanceApp.Core.Models;
@@ -370,6 +371,151 @@ public class OrdersControllerTests
         Assert.IsType<OkObjectResult>(cleared.Result);
         order = await context.Orders.SingleAsync();
         Assert.Null(order.ExpiresAt);
+    }
+
+    [Fact]
+    public async Task Create_LimitBuyOrder_CreatesMatchingPriceWatcher()
+    {
+        await using var context = CreateContext();
+        SeedWatcherScenario(context, portfolioId: 21, stockId: 31);
+
+        var controller = CreateController(context, 1);
+        var result = await controller.Create(21, new CreateOrderDto
+        {
+            StockId = 31,
+            Side = OrderSide.Buy,
+            Kind = OrderKind.Limit,
+            Quantity = 2m,
+            Price = 90m,
+        });
+
+        var order = Assert.IsType<OrderDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        var watcher = await context.PriceWatchers.SingleAsync();
+        Assert.Equal(PriceTargetWatcherEvaluator.TypeName, watcher.Type);
+        Assert.Equal(WatcherStatus.Active, watcher.Status);
+        Assert.Equal(90m, watcher.ReferenceValue);
+        Assert.Contains($"#{order.Id}", watcher.Note);
+
+        using var parameters = JsonDocument.Parse(watcher.ParametersJson);
+        var root = parameters.RootElement;
+        Assert.Equal("Buy", root.GetProperty("side").GetString());
+        Assert.Equal(90m, root.GetProperty("targetPrice").GetDecimal());
+        Assert.Equal(PriceTargetWatcherEvaluator.DirectionBelow, root.GetProperty("direction").GetString());
+    }
+
+    [Fact]
+    public async Task Create_StopMarketBuyOrder_CreatesWatcherAboveStop()
+    {
+        await using var context = CreateContext();
+        SeedWatcherScenario(context, portfolioId: 22, stockId: 32);
+
+        var controller = CreateController(context, 1);
+        var result = await controller.Create(22, new CreateOrderDto
+        {
+            StockId = 32,
+            Side = OrderSide.Buy,
+            Kind = OrderKind.StopMarket,
+            Quantity = 1m,
+            StopPrice = 110m,
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        var watcher = await context.PriceWatchers.SingleAsync();
+        Assert.Equal(110m, watcher.ReferenceValue);
+
+        using var parameters = JsonDocument.Parse(watcher.ParametersJson);
+        Assert.Equal(
+            PriceTargetWatcherEvaluator.DirectionAbove,
+            parameters.RootElement.GetProperty("direction").GetString());
+    }
+
+    [Fact]
+    public async Task Create_TakeProfitSellOrder_CreatesWatcherAboveTarget()
+    {
+        await using var context = CreateContext();
+        SeedWatcherScenario(context, portfolioId: 23, stockId: 33);
+
+        var controller = CreateController(context, 1);
+        var result = await controller.Create(23, new CreateOrderDto
+        {
+            StockId = 33,
+            Side = OrderSide.Sell,
+            Kind = OrderKind.TakeProfit,
+            Quantity = 1m,
+            TakeProfitPrice = 120m,
+            Price = 120m,
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        var watcher = await context.PriceWatchers.SingleAsync();
+        Assert.Equal(120m, watcher.ReferenceValue);
+
+        using var parameters = JsonDocument.Parse(watcher.ParametersJson);
+        Assert.Equal(
+            PriceTargetWatcherEvaluator.DirectionAbove,
+            parameters.RootElement.GetProperty("direction").GetString());
+    }
+
+    [Fact]
+    public async Task Create_MarketOrder_DoesNotCreateWatcher()
+    {
+        await using var context = CreateContext();
+        SeedWatcherScenario(context, portfolioId: 24, stockId: 34);
+
+        var controller = CreateController(context, 1);
+        var result = await controller.Create(24, new CreateOrderDto
+        {
+            StockId = 34,
+            Side = OrderSide.Buy,
+            Kind = OrderKind.Market,
+            Quantity = 1m,
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Empty(await context.PriceWatchers.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Create_TrailingStopOrder_DoesNotCreateWatcher()
+    {
+        await using var context = CreateContext();
+        SeedWatcherScenario(context, portfolioId: 25, stockId: 35);
+
+        var controller = CreateController(context, 1);
+        var result = await controller.Create(25, new CreateOrderDto
+        {
+            StockId = 35,
+            Side = OrderSide.Sell,
+            Kind = OrderKind.TrailingStop,
+            Quantity = 1m,
+            TrailPercent = 5m,
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Empty(await context.PriceWatchers.ToListAsync());
+    }
+
+    private static void SeedWatcherScenario(AppDbContext context, int portfolioId, int stockId)
+    {
+        context.Portfolios.Add(new Portfolio
+        {
+            Id = portfolioId,
+            Name = "Main",
+            UserId = 1,
+            CreatedAt = DateTime.UtcNow,
+        });
+        context.Stocks.Add(new Stock
+        {
+            Id = stockId,
+            Ticker = $"W{stockId}",
+            Isin = $"US{stockId:D10}",
+            Name = $"Watcher {stockId}",
+            CommonName = $"Watcher {stockId}",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 100m,
+            UpdatedAt = DateTime.UtcNow,
+        });
+        context.SaveChanges();
     }
 
     [Fact]
