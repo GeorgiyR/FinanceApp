@@ -60,7 +60,7 @@ else
                             <td class="numeric">@FormatMoney(view.Stock.CurrentPrice)</td>
                             <td class="numeric">@view.SalesCount</td>
                             <td class="numeric">@view.Stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
-                            <td class="numeric @ProfitClass(view.ProfitLoss)">@FormatSignedMoney(view.ProfitLoss)</td>
+                            <td class="numeric @ProfitClass(view.ProfitLoss)">@(view.SalesCount > 0 ? FormatSignedMoney(view.ProfitLoss) : "—")</td>
                         </tr>
                         @if (_expandedKey == view.Key)
                         {
@@ -110,7 +110,7 @@ else
                             </tr>
                         }
                     }
-                    @if (group.Year is int totalYear)
+                    @if (group.Year is int totalYear && group.Stocks.Any(view => view.SalesCount > 0))
                     {
                         <tr class="trading-year-total-row">
                             <td colspan="5">@L.T("trading.yearTotal") @totalYear</td>
@@ -169,7 +169,7 @@ else
 
             var loaded = await response.Content.ReadFromJsonAsync<List<TradingStock>>(JsonOptions) ?? [];
             _stocks.Clear();
-            _stocks.AddRange(loaded.Where(stock => stock.Sales.Count > 0));
+            _stocks.AddRange(loaded);
         }
         catch (Exception)
         {
@@ -193,7 +193,6 @@ else
     private IReadOnlyList<StockGroup> StockGroups()
     {
         var stocks = _stocks
-            .Where(stock => stock.Sales.Count > 0)
             .OrderBy(stock => stock.Ticker, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(stock => stock.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();

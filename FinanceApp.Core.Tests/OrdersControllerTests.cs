@@ -1130,6 +1130,117 @@ public class OrdersControllerTests
         Assert.Equal(200m, sale.ProfitLoss);
     }
 
+    [Fact]
+    public async Task GetTrading_IncludesBuyWithoutSale()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 90, Ticker = "HOLD", Isin = "US0000000090", Name = "Hold Corp", CommonName = "Hold Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 120m, UpdatedAt = DateTime.UtcNow });
+        context.Transactions.Add(new Transaction
+        {
+            Id = 1,
+            PortfolioId = 1,
+            Type = TransactionType.Buy,
+            Amount = 1000m,
+            SignedAmount = -1000m,
+            StockId = 90,
+            Quantity = 10m,
+            UnitPrice = 100m,
+            CreatedAt = new DateTime(2025, 1, 1),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal("HOLD", stock.Ticker);
+        Assert.Equal(0, stock.SalesCount);
+        Assert.Equal(10m, stock.RemainingQuantity);
+        Assert.Equal(100m, stock.AverageBuyPrice);
+        Assert.Equal(0m, stock.TotalProfitLoss);
+        Assert.Empty(stock.Sales);
+
+        var purchase = Assert.Single(stock.Purchases);
+        Assert.Equal(new DateTime(2025, 1, 1), purchase.Date);
+        Assert.Equal(10m, purchase.Quantity);
+        Assert.Equal(100m, purchase.UnitPrice);
+    }
+
+    [Fact]
+    public async Task GetTrading_IncludesPortfolioPositionWithoutTransactions()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 91, Ticker = "MANUAL", Isin = "US0000000091", Name = "Manual Corp", CommonName = "Manual Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 75m, UpdatedAt = DateTime.UtcNow });
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            PortfolioId = 1,
+            StockId = 91,
+            Quantity = 7m,
+            BuyPrice = 50m,
+            BoughtAt = new DateTime(2024, 5, 1),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal("MANUAL", stock.Ticker);
+        Assert.Equal(75m, stock.CurrentPrice);
+        Assert.Equal(0, stock.SalesCount);
+        Assert.Equal(7m, stock.RemainingQuantity);
+        Assert.Equal(50m, stock.AverageBuyPrice);
+        Assert.Equal(0m, stock.TotalProfitLoss);
+        Assert.Empty(stock.Sales);
+
+        var purchase = Assert.Single(stock.Purchases);
+        Assert.Equal(new DateTime(2024, 5, 1), purchase.Date);
+        Assert.Equal(7m, purchase.Quantity);
+        Assert.Equal(50m, purchase.UnitPrice);
+    }
+
+    [Fact]
+    public async Task GetTrading_DoesNotDuplicatePositionWithTransactions()
+    {
+        await using var context = CreateContext();
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = DateTime.UtcNow });
+        context.Stocks.Add(new Stock { Id = 92, Ticker = "DUP", Isin = "US0000000092", Name = "Dup Corp", CommonName = "Dup Corp", Exchange = StockExchanges.Nyse, CurrentPrice = 120m, UpdatedAt = DateTime.UtcNow });
+        context.Transactions.Add(new Transaction
+        {
+            Id = 1,
+            PortfolioId = 1,
+            Type = TransactionType.Buy,
+            Amount = 1000m,
+            SignedAmount = -1000m,
+            StockId = 92,
+            Quantity = 10m,
+            UnitPrice = 100m,
+            CreatedAt = new DateTime(2025, 1, 1),
+        });
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            PortfolioId = 1,
+            StockId = 92,
+            Quantity = 10m,
+            BuyPrice = 100m,
+            BoughtAt = new DateTime(2025, 1, 1),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal(10m, stock.RemainingQuantity);
+        Assert.Equal(100m, stock.AverageBuyPrice);
+        Assert.Single(stock.Purchases);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

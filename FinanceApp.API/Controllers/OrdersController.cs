@@ -60,6 +60,20 @@ public class OrdersController : ControllerBase
         return transaction.StockId is int stockId ? $"stock:{stockId}" : $"tx:{transaction.Id}";
     }
 
+    /// <summary>
+    /// Trading key for a portfolio position. Positions use the same ISIN-first key as
+    /// transactions, so a holding is not listed twice when both sources describe it.
+    /// </summary>
+    private static string GetPositionTradingKey(PortfolioItem item)
+    {
+        if (item.Stock is not null && !string.IsNullOrWhiteSpace(item.Stock.Isin))
+        {
+            return NormalizeIsin(item.Stock.Isin);
+        }
+
+        return $"stock:{item.StockId}";
+    }
+
     private static string NormalizeIsin(string? isin)
         => isin?.Trim().ToUpperInvariant() ?? string.Empty;
 
@@ -106,8 +120,9 @@ public class OrdersController : ControllerBase
     {
         if (!await PortfolioBelongsToUser(portfolioId)) return NotFound();
 
-        // Trading is derived exclusively from booked buy/sell transactions. Orders and
-        // position items are deliberately not used: transactions are the source of truth.
+        // Trading rows are built from booked buy/sell transactions. Current portfolio
+        // positions are included as well, so holdings that were added manually or
+        // transferred (without a transaction) stay visible. Orders are still ignored.
         var trades = await _context.Transactions
             .AsNoTracking()
             .Where(t => t.PortfolioId == portfolioId
@@ -119,7 +134,13 @@ public class OrdersController : ControllerBase
             .ThenBy(t => t.Id)
             .ToListAsync();
 
-        if (trades.Count == 0)
+        var positions = await _context.PortfolioItems
+            .AsNoTracking()
+            .Where(p => p.PortfolioId == portfolioId && p.Quantity > 0m)
+            .Include(p => p.Stock)
+            .ToListAsync();
+
+        if (trades.Count == 0 && positions.Count == 0)
         {
             return Ok(Array.Empty<TradingStockDto>());
         }
@@ -305,9 +326,62 @@ public class OrdersController : ControllerBase
             });
         }
 
-        // Trading only lists instruments that actually have a sale.
+        // Add positions that have no matching buy/sell transaction at all. Positions that
+        // already appear in the transaction history are skipped to avoid duplicates.
+        var transactionKeys = groups
+            .Select(group => group.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        var transactionStockIds = trades
+            .Where(t => t.StockId.HasValue)
+            .Select(t => t.StockId!.Value)
+            .ToHashSet();
+        var positionGroups = positions
+            .GroupBy(GetPositionTradingKey)
+            .Where(group => !transactionKeys.Contains(group.Key)
+                && !group.Any(item => transactionStockIds.Contains(item.StockId)));
+
+        foreach (var group in positionGroups)
+        {
+            var items = group.ToList();
+            var displayStock = items.LastOrDefault(item => item.Stock is not null)?.Stock;
+            var currentPriceStock = items
+                .Where(item => item.Stock is not null && item.Stock.CurrentPrice > 0m)
+                .Select(item => item.Stock!)
+                .OrderByDescending(stock => stock.UpdatedAt)
+                .FirstOrDefault();
+            var quantity = items.Sum(item => item.Quantity);
+            var cost = items.Sum(item => item.Quantity * item.BuyPrice);
+
+            result.Add(new TradingStockDto
+            {
+                StockId = displayStock?.Id ?? items.First().StockId,
+                Isin = IsIsinKey(group.Key)
+                    ? group.Key
+                    : !string.IsNullOrWhiteSpace(displayStock?.Isin)
+                        ? NormalizeIsin(displayStock!.Isin)
+                        : string.Empty,
+                Ticker = displayStock?.Ticker ?? group.Key,
+                Name = displayStock?.Name ?? string.Empty,
+                CurrentPrice = currentPriceStock?.CurrentPrice ?? displayStock?.CurrentPrice ?? 0m,
+                SalesCount = 0,
+                TotalProfitLoss = 0m,
+                RemainingQuantity = quantity,
+                AverageBuyPrice = quantity > 0m ? cost / quantity : 0m,
+                Sales = [],
+                Purchases = items
+                    .OrderByDescending(item => item.BoughtAt)
+                    .Select(item => new TradingPurchaseDto
+                    {
+                        Date = item.BoughtAt,
+                        Quantity = item.Quantity,
+                        UnitPrice = item.BuyPrice,
+                    })
+                    .ToList(),
+            });
+        }
+
+        // Every current holding is listed, even when it has no sale yet.
         return Ok(result
-            .Where(x => x.SalesCount > 0)
             .OrderBy(x => x.Ticker)
             .ToList());
     }
