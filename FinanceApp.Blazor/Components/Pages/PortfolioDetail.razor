@@ -17,30 +17,30 @@
 <div class="portfolio-detail-page">
     <div class="portfolio-detail-heading">
         <div>
-            <p class="portfolio-detail-name">@(_portfolio?.Name ?? "Портфель")</p>
+            <p class="portfolio-detail-name">@(_portfolio?.Name ?? L.T("positions.fallbackName"))</p>
             <h1>@PageHeading</h1>
         </div>
         @if (SelectedSection == "positions" && _positionTab == "positions" && !_loading)
         {
             <div class="portfolio-detail-actions">
-                <button class="portfolio-refresh-button" @onclick="RefreshPositionPricesAsync" disabled="@_refreshingPrices">@(_refreshingPrices ? "Обновление цен…" : "Обновить цены")</button>
-                <button class="portfolio-primary-button" @onclick="OpenAddPositionAsync">Добавить позицию</button>
+                <button class="portfolio-refresh-button" @onclick="RefreshPositionPricesAsync" disabled="@_refreshingPrices">@(_refreshingPrices ? L.T("positions.refreshingPrices") : L.T("positions.refreshPrices"))</button>
+                <button class="portfolio-primary-button" @onclick="OpenAddPositionAsync">@L.T("positions.add")</button>
             </div>
         }
         else if (SelectedSection == "transactions" && !_transactionsLoading)
         {
             <div class="portfolio-detail-actions">
-                <button class="portfolio-refresh-button" @onclick="LoadTransactionsAsync">Обновить</button>
+                <button class="portfolio-refresh-button" @onclick="LoadTransactionsAsync">@L.T("common.refresh")</button>
             </div>
         }
     </div>
 
     @if (SelectedSection == "positions")
     {
-        <div class="index-tabs positions-tabs" role="tablist" aria-label="Позиции, ордера и наблюдения">
+        <div class="index-tabs positions-tabs" role="tablist" aria-label="@L.T("positions.tabsAria")">
             <button type="button" role="tab" class="@(_positionTab == "positions" ? "active" : "")" aria-selected="@(_positionTab == "positions")" @onclick="() => SelectPositionTab(PositionTabPositions)">@L.T("detail.positions")</button>
             <button type="button" role="tab" class="@(_positionTab == "orders" ? "active" : "")" aria-selected="@(_positionTab == "orders")" @onclick="() => SelectPositionTab(PositionTabOrders)">@L.T("detail.orders")</button>
-            <button type="button" role="tab" class="@(_positionTab == "watchers" ? "active" : "")" aria-selected="@(_positionTab == "watchers")" @onclick="() => SelectPositionTab(PositionTabWatchers)">Наблюдение</button>
+            <button type="button" role="tab" class="@(_positionTab == "watchers" ? "active" : "")" aria-selected="@(_positionTab == "watchers")" @onclick="() => SelectPositionTab(PositionTabWatchers)">@L.T("detail.watchers")</button>
         </div>
     }
 
@@ -53,7 +53,7 @@
 
         @if (_loading)
         {
-            <div class="portfolio-state">Загрузка позиций…</div>
+            <div class="portfolio-state">@L.T("positions.loading")</div>
         }
         else if (!string.IsNullOrWhiteSpace(_error))
         {
@@ -61,40 +61,40 @@
                 <p>@_error</p>
                 @if (_requiresLogin)
                 {
-                    <a class="portfolio-login-link" href="/stockpilot/login">Войти</a>
+                    <a class="portfolio-login-link" href="/stockpilot/login">@L.T("positions.login")</a>
                 }
-                <button class="portfolio-refresh-button" @onclick="LoadPortfolioAsync">Повторить</button>
+                <button class="portfolio-refresh-button" @onclick="LoadPortfolioAsync">@L.T("common.retry")</button>
             </div>
         }
         else if (_portfolio?.Items.Count is null or 0)
         {
-            <div class="portfolio-state">В этом портфеле пока нет позиций.</div>
+            <div class="portfolio-state">@L.T("positions.empty")</div>
         }
         else
         {
             <div class="positions-summary">
                 <div class="positions-summary-card">
-                    <span>Общая стоимость</span>
+                    <span>@L.T("positions.totalValue")</span>
                     <strong>@FormatMoney(TotalCurrentValue)</strong>
                 </div>
                 <div class="positions-summary-card">
-                    <span>Общий P&amp;L (€)</span>
+                    <span>@L.T("positions.totalPnlEur")</span>
                     <strong class="@ProfitClass(TotalProfitLoss)">@FormatSignedMoney(TotalProfitLoss)</strong>
                 </div>
                 <div class="positions-summary-card">
-                    <span>Общий P&amp;L (%)</span>
+                    <span>@L.T("positions.totalPnlPercent")</span>
                     <strong class="@ProfitClass(TotalProfitPercent)">@FormatSignedPercent(TotalProfitPercent)</strong>
                 </div>
                 <div class="positions-summary-card">
-                    <span>Позиций</span>
+                    <span>@L.T("positions.count")</span>
                     <strong>@_portfolio.Items.Count</strong>
                 </div>
                 <div class="positions-summary-card positions-summary-daily-eur">
-                    <span>Изменение за день (€)</span>
+                    <span>@L.T("positions.dailyChangeEur")</span>
                     <strong class="@ProfitClass(DailyChangeEur ?? 0m)">@(DailyChangeEur is decimal dailyEur ? FormatSignedMoney(dailyEur) : "—")</strong>
                 </div>
                 <div class="positions-summary-card">
-                    <span>Изменение за день (%)</span>
+                    <span>@L.T("positions.dailyChangePercent")</span>
                     <strong class="@ProfitClass(DailyChangePercent ?? 0m)">@(DailyChangePercent is decimal dailyPercent ? FormatSignedPercent(dailyPercent) : "—")</strong>
                 </div>
             </div>
@@ -125,7 +125,7 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseAddPosition">
         <section class="action-dialog" role="dialog" aria-modal="true" aria-labelledby="add-position-title" @onclick:stopPropagation>
-            <h2 id="add-position-title">Добавить позицию</h2>
+            <h2 id="add-position-title">@L.T("positions.add")</h2>
             @if (!string.IsNullOrWhiteSpace(_addError))
             {
                 <div class="login-error" role="alert">@_addError</div>
@@ -138,11 +138,11 @@
                 <DataAnnotationsValidator />
                 <ValidationSummary />
                 <div class="login-field stock-autocomplete-field">
-                    <label for="add-stock-search">Акция</label>
+                    <label for="add-stock-search">@L.T("positions.stock")</label>
                     <div class="search-field">
                         <input id="add-stock-search" class="stock-search-input" type="search" role="combobox"
                                aria-autocomplete="list" aria-controls="stock-search-results" aria-expanded="@_stockSearchOpen"
-                               autocomplete="off" placeholder="Введите тикер или название"
+                               autocomplete="off" placeholder="@L.T("positions.stockPlaceholder")"
                                value="@_stockSearch" @oninput="OnStockSearchChanged" />
                         @if (!string.IsNullOrEmpty(_stockSearch)) { <SearchClearButton OnClick="ClearStockSearch" /> }
                     </div>
@@ -151,7 +151,7 @@
                         <div id="stock-search-results" class="stock-autocomplete-results" role="listbox">
                             @if (_loadingStockOptions)
                             {
-                                <div class="stock-search-message">Поиск акций…</div>
+                                <div class="stock-search-message">@L.T("positions.searchingStocks")</div>
                             }
                             else if (!string.IsNullOrWhiteSpace(_stockOptionsError))
                             {
@@ -159,7 +159,7 @@
                             }
                             else if (_stockOptions.Count == 0)
                             {
-                                <div class="stock-search-message">@(_stockSearchMessage ?? "Совпадений не найдено.")</div>
+                                <div class="stock-search-message">@(_stockSearchMessage ?? L.T("positions.noMatches"))</div>
                             }
                             else
                             {
@@ -176,19 +176,19 @@
                     <ValidationMessage For="@(() => _addModel.StockId)" />
                 </div>
                 <div class="login-field">
-                    <label for="add-quantity">Количество</label>
+                    <label for="add-quantity">@L.T("positions.quantity")</label>
                     <InputNumber id="add-quantity" @bind-Value="_addModel.Quantity" step="0.01" min="0.01" />
                     <ValidationMessage For="@(() => _addModel.Quantity)" />
                 </div>
                 <div class="login-field">
-                    <label for="add-buy-price">Цена покупки (€)</label>
+                    <label for="add-buy-price">@L.T("positions.buyPrice")</label>
                     <InputNumber id="add-buy-price" @bind-Value="_addModel.BuyPrice" step="0.01" min="0" />
                     <ValidationMessage For="@(() => _addModel.BuyPrice)" />
                 </div>
                 <div class="dialog-actions">
-                    <button type="button" class="dialog-secondary-button" @onclick="CloseAddPosition">Отмена</button>
+                    <button type="button" class="dialog-secondary-button" @onclick="CloseAddPosition">@L.T("common.cancel")</button>
                     <button type="submit" class="login-submit" disabled="@(_savingPosition || _loadingStockOptions || _addModel.StockId is null)">
-                        @(_savingPosition ? "Добавление…" : "Добавить")
+                        @(_savingPosition ? L.T("positions.adding") : L.T("positions.addAction"))
                     </button>
                 </div>
             </EditForm>
@@ -199,7 +199,7 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseEdit">
         <section class="action-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-position-title" @onclick:stopPropagation>
-            <h2 id="edit-position-title">Редактировать позицию</h2>
+            <h2 id="edit-position-title">@L.T("positions.edit")</h2>
             <p class="action-dialog-subtitle">@_editingPosition.Stock?.Ticker — @_editingPosition.Stock?.Name</p>
             @if (!string.IsNullOrWhiteSpace(_editError))
             {
@@ -209,18 +209,18 @@
                 <DataAnnotationsValidator />
                 <ValidationSummary />
                 <div class="login-field">
-                    <label for="edit-quantity">Количество</label>
+                    <label for="edit-quantity">@L.T("positions.quantity")</label>
                     <InputNumber id="edit-quantity" @bind-Value="_editModel.Quantity" step="0.01" min="0.01" />
                     <ValidationMessage For="@(() => _editModel.Quantity)" />
                 </div>
                 <div class="login-field">
-                    <label for="edit-buy-price">Цена покупки (€)</label>
+                    <label for="edit-buy-price">@L.T("positions.buyPrice")</label>
                     <InputNumber id="edit-buy-price" @bind-Value="_editModel.BuyPrice" step="0.01" min="0" />
                     <ValidationMessage For="@(() => _editModel.BuyPrice)" />
                 </div>
                 <div class="dialog-actions">
-                    <button type="button" class="dialog-secondary-button" @onclick="CloseEdit">Отмена</button>
-                    <button type="submit" class="login-submit" disabled="@_savingPosition">@(_savingPosition ? "Сохранение…" : "Сохранить")</button>
+                    <button type="button" class="dialog-secondary-button" @onclick="CloseEdit">@L.T("common.cancel")</button>
+                    <button type="submit" class="login-submit" disabled="@_savingPosition">@(_savingPosition ? L.T("common.saving") : L.T("common.save"))</button>
                 </div>
             </EditForm>
         </section>
@@ -231,16 +231,16 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CancelDelete">
         <section class="action-dialog action-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-position-title" @onclick:stopPropagation>
-            <h2 id="delete-position-title">Удалить позицию?</h2>
-            <p>Позиция @_deletingPosition.Stock?.Ticker будет удалена из портфеля.</p>
+            <h2 id="delete-position-title">@L.T("positions.deleteTitle")</h2>
+            <p>@string.Format(L.T("positions.deleteConfirm"), _deletingPosition.Stock?.Ticker)</p>
             @if (!string.IsNullOrWhiteSpace(_deleteError))
             {
                 <div class="login-error" role="alert">@_deleteError</div>
             }
             <div class="dialog-actions">
-                <button type="button" class="dialog-secondary-button" @onclick="CancelDelete">Отмена</button>
+                <button type="button" class="dialog-secondary-button" @onclick="CancelDelete">@L.T("common.cancel")</button>
                 <button type="button" class="dialog-danger-button" @onclick="DeletePositionAsync" disabled="@_deleting">
-                    @(_deleting ? "Удаление…" : "Удалить")
+                    @(_deleting ? L.T("positions.deleting") : L.T("positions.delete"))
                 </button>
             </div>
         </section>
@@ -402,13 +402,13 @@
     };
     private string PageHeading => SelectedSection switch
     {
-        "transactions" => "Транзакции",
+        "transactions" => L.T("portfolios.transactions"),
         "trading" => L.T("detail.trading"),
         _ => _positionTab switch
         {
-            PositionTabOrders => "Ордера",
-            PositionTabWatchers => "Наблюдение",
-            _ => "Позиции",
+            PositionTabOrders => L.T("portfolios.orders"),
+            PositionTabWatchers => L.T("detail.watchers"),
+            _ => L.T("portfolios.positions"),
         },
     };
     private decimal TotalCurrentValue => _portfolio?.Items.Sum(item => (item.Stock?.CurrentPrice ?? 0m) * item.Quantity) ?? 0m;

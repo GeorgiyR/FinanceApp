@@ -45,13 +45,13 @@
                     <td class="numeric @ProfitClass(profitLoss)">@FormatSignedMoney(profitLoss)</td>
                     <td class="numeric @ProfitClass(profitPercent)">@FormatSignedPercent(profitPercent)</td>
                     <td class="actions-cell"><div class="action-buttons">
-                        <button type="button" class="action-icon-button" title="Фундаментальные данные" aria-label="Фундаментальные данные для @item.Stock?.Ticker" @onclick="() => OnFundamentals.InvokeAsync(item.Stock)" disabled="@(item.Stock is null)">
+                        <button type="button" class="action-icon-button" title="@L.T("positions.fundamentals")" aria-label="@L.T("positions.fundamentals") @item.Stock?.Ticker" @onclick="() => OnFundamentals.InvokeAsync(item.Stock)" disabled="@(item.Stock is null)">
                             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 0 0 0-15.6Zm0 3.1v.1m0 2.4v5.1" /></svg>
                         </button>
-                        <button type="button" class="action-icon-button" title="Изменить позицию" aria-label="Изменить позицию @item.Stock?.Ticker" @onclick="() => OnEdit.InvokeAsync(item)">
+                        <button type="button" class="action-icon-button" title="@L.T("positions.edit")" aria-label="@L.T("positions.edit") @item.Stock?.Ticker" @onclick="() => OnEdit.InvokeAsync(item)">
                             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg>
                         </button>
-                        <button type="button" class="action-icon-button action-delete-button" title="Удалить позицию" aria-label="Удалить позицию @item.Stock?.Ticker" @onclick="() => OnDelete.InvokeAsync(item)">
+                        <button type="button" class="action-icon-button action-delete-button" title="@L.T("positions.deleteAction")" aria-label="@L.T("positions.deleteAction") @item.Stock?.Ticker" @onclick="() => OnDelete.InvokeAsync(item)">
                             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg>
                         </button>
                     </div></td>
