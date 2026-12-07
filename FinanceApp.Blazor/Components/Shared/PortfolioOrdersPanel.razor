@@ -14,7 +14,7 @@
     <div class="orders-toolbar">
         <div class="orders-toolbar-info">
             <label class="orders-page-size">
-                На странице:
+                @L.T("orders.pageSize")
                 <select value="@_pageSize" @onchange="OnPageSizeChanged">
                     @foreach (var size in PageSizeOptions)
                     {
@@ -24,21 +24,21 @@
             </label>
         </div>
         <div class="orders-toolbar-actions">
-            <button type="button" class="portfolio-refresh-button" @onclick="LoadOrdersAsync" disabled="@_loading">Обновить</button>
-            <button type="button" class="portfolio-primary-button" @onclick="OpenDialog">Новый ордер</button>
+            <button type="button" class="portfolio-refresh-button" @onclick="LoadOrdersAsync" disabled="@_loading">@L.T("common.refresh")</button>
+            <button type="button" class="portfolio-primary-button" @onclick="OpenDialog">@L.T("orders.new")</button>
         </div>
     </div>
 
     <div class="transactions-toolbar orders-filters">
-        <select aria-label="Фильтр по стороне ордера" @bind="_sideFilter" @bind:after="OnFiltersChanged">
-            <option value="all">Все стороны</option>
-            <option value="Buy">Покупка</option>
-            <option value="Sell">Продажа</option>
+        <select aria-label="@L.T("orders.sideFilterAria")" @bind="_sideFilter" @bind:after="OnFiltersChanged">
+            <option value="all">@L.T("orders.allSides")</option>
+            <option value="Buy">@L.T("orders.buy")</option>
+            <option value="Sell">@L.T("orders.sell")</option>
         </select>
-        <input type="date" aria-label="Дата от" value="@_dateFrom" @onchange="OnDateFromChanged" />
-        <input type="date" aria-label="Дата до" value="@_dateTo" @onchange="OnDateToChanged" />
+        <input type="date" aria-label="@L.T("orders.dateFromAria")" value="@_dateFrom" @onchange="OnDateFromChanged" />
+        <input type="date" aria-label="@L.T("orders.dateToAria")" value="@_dateTo" @onchange="OnDateToChanged" />
         <div class="search-field">
-            <input type="search" placeholder="Поиск по тикеру, названию, статусу…" aria-label="Поиск по ордерам" value="@_search" @oninput="OnSearchChanged" />
+            <input type="search" placeholder="@L.T("orders.searchPlaceholder")" aria-label="@L.T("orders.searchAria")" value="@_search" @oninput="OnSearchChanged" />
             @if (!string.IsNullOrEmpty(_search)) { <SearchClearButton OnClick="ClearSearch" /> }
         </div>
     </div>
@@ -49,7 +49,7 @@
     }
     else if (_loading && _orders.Count == 0)
     {
-        <div class="portfolio-state">Загрузка ордеров…</div>
+        <div class="portfolio-state">@L.T("orders.loading")</div>
     }
     else
     {
@@ -58,12 +58,12 @@
             <div class="portfolio-refresh-notice" role="status">@_actionMessage</div>
         }
 
-        <div class="index-tabs orders-tabs" role="tablist" aria-label="Ордера">
+        <div class="index-tabs orders-tabs" role="tablist" aria-label="@L.T("orders.tabsAria")">
             <button type="button" role="tab" class="@(_activeTab == "open" ? "active" : "")" aria-selected="@(_activeTab == "open")" @onclick='() => SelectTab("open")'>
-                Открытые <span class="orders-tab-count">@OpenOrders.Count</span>
+                @L.T("orders.tabOpen") <span class="orders-tab-count">@OpenOrders.Count</span>
             </button>
             <button type="button" role="tab" class="@(_activeTab == "history" ? "active" : "")" aria-selected="@(_activeTab == "history")" @onclick='() => SelectTab("history")'>
-                История <span class="orders-tab-count">@HistoryOrders.Count</span>
+                @L.T("orders.tabHistory") <span class="orders-tab-count">@HistoryOrders.Count</span>
             </button>
         </div>
 
@@ -71,7 +71,7 @@
         {
             @if (OpenOrders.Count == 0)
             {
-                <div class="portfolio-state">@(HasActiveFilters ? "Ордера не найдены." : "Нет открытых ордеров.")</div>
+                <div class="portfolio-state">@(HasActiveFilters ? L.T("orders.noResults") : L.T("orders.emptyOpen"))</div>
             }
             else
             {
@@ -95,7 +95,7 @@
                             {
                                 <tr @key="order.Id">
                                     <td>
-                                        <button type="button" class="orders-ticker-button" @onclick="() => ToggleHistoryAsync(order)" aria-expanded="@(_expandedOrderId == order.Id)" title="Показать историю цены">
+                                        <button type="button" class="orders-ticker-button" @onclick="() => ToggleHistoryAsync(order)" aria-expanded="@(_expandedOrderId == order.Id)" title="@L.T("orders.showHistory")">
                                             <span class="orders-ticker">@order.StockTicker</span>
                                             <span class="orders-name">@order.StockName</span>
                                             <span class="orders-expand-icon">@(_expandedOrderId == order.Id ? "▾" : "▸")</span>
@@ -109,9 +109,9 @@
                                     <td>@FormatDate(order.CreatedAt)</td>
                                     <td>@(order.ExpiresAt is DateTime expiresAt ? FormatDate(expiresAt) : "—")</td>
                                     <td class="transaction-row-actions">
-                                        <button type="button" class="action-icon-button" title="Редактировать ордер" aria-label="Редактировать ордер" @onclick="() => OpenEditDialog(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
-                                        <button type="button" class="action-icon-button" title="Отменить ордер" aria-label="Отменить ордер" @onclick="() => CancelOrderAsync(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg></button>
-                                        <button type="button" class="action-icon-button action-delete-button" title="Удалить ордер" aria-label="Удалить ордер" @onclick="() => DeleteOrderAsync(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg></button>
+                                        <button type="button" class="action-icon-button" title="@L.T("orders.edit")" aria-label="@L.T("orders.edit")" @onclick="() => OpenEditDialog(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
+                                        <button type="button" class="action-icon-button" title="@L.T("orders.cancelAction")" aria-label="@L.T("orders.cancelAction")" @onclick="() => CancelOrderAsync(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg></button>
+                                        <button type="button" class="action-icon-button action-delete-button" title="@L.T("orders.deleteAction")" aria-label="@L.T("orders.deleteAction")" @onclick="() => DeleteOrderAsync(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg></button>
                                     </td>
                                 </tr>
                                 @if (_expandedOrderId == order.Id)
@@ -120,7 +120,7 @@
                                         <td colspan="9">
                                             @if (_stockDetailsLoading)
                                             {
-                                                <div class="position-history-state">Загрузка данных инструмента…</div>
+                                                <div class="position-history-state">@L.T("orders.loadingInstrument")</div>
                                             }
                                             else if (!string.IsNullOrWhiteSpace(_stockDetailsError))
                                             {
@@ -153,7 +153,7 @@
         {
             @if (HistoryOrders.Count == 0)
             {
-                <div class="portfolio-state">@(HasActiveFilters ? "Ордера не найдены." : "История пуста.")</div>
+                <div class="portfolio-state">@(HasActiveFilters ? L.T("orders.noResults") : L.T("orders.historyEmpty"))</div>
             }
             else
             {
@@ -177,7 +177,7 @@
                             {
                                 <tr @key="order.Id">
                                     <td>
-                                        <button type="button" class="orders-ticker-button" @onclick="() => ToggleHistoryAsync(order)" aria-expanded="@(_expandedOrderId == order.Id)" title="Показать историю цены">
+                                        <button type="button" class="orders-ticker-button" @onclick="() => ToggleHistoryAsync(order)" aria-expanded="@(_expandedOrderId == order.Id)" title="@L.T("orders.showHistory")">
                                             <span class="orders-ticker">@order.StockTicker</span>
                                             <span class="orders-name">@order.StockName</span>
                                             <span class="orders-expand-icon">@(_expandedOrderId == order.Id ? "▾" : "▸")</span>
@@ -198,11 +198,11 @@
                                     <td>
                                         @if (order.ExecutionSource == "Automatic")
                                         {
-                                            <span class="orders-auto-badge">Авто</span>
+                                            <span class="orders-auto-badge">@L.T("orders.auto")</span>
                                         }
                                         else if (order.ExecutionSource == "Manual")
                                         {
-                                            <span>Вручную</span>
+                                            <span>@L.T("orders.manual")</span>
                                         }
                                         else
                                         {
@@ -210,8 +210,8 @@
                                         }
                                     </td>
                                     <td class="transaction-row-actions">
-                                        <button type="button" class="action-icon-button" title="Редактировать ордер" aria-label="Редактировать ордер" @onclick="() => OpenEditDialog(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
-                                        <button type="button" class="action-icon-button action-delete-button" title="Удалить ордер" aria-label="Удалить ордер" @onclick="() => DeleteOrderAsync(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg></button>
+                                        <button type="button" class="action-icon-button" title="@L.T("orders.edit")" aria-label="@L.T("orders.edit")" @onclick="() => OpenEditDialog(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
+                                        <button type="button" class="action-icon-button action-delete-button" title="@L.T("orders.deleteAction")" aria-label="@L.T("orders.deleteAction")" @onclick="() => DeleteOrderAsync(order)" disabled="@_busy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg></button>
                                     </td>
                                 </tr>
                                 @if (_expandedOrderId == order.Id)
@@ -220,7 +220,7 @@
                                         <td colspan="9">
                                             @if (_stockDetailsLoading)
                                             {
-                                                <div class="position-history-state">Загрузка данных инструмента…</div>
+                                                <div class="position-history-state">@L.T("orders.loadingInstrument")</div>
                                             }
                                             else if (!string.IsNullOrWhiteSpace(_stockDetailsError))
                                             {
@@ -256,7 +256,7 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseDialog">
         <section class="action-dialog orders-dialog" role="dialog" aria-modal="true" aria-labelledby="order-dialog-title" @onclick:stopPropagation>
-            <h2 id="order-dialog-title">@(_editingOrderId is null ? "Новый ордер" : "Редактировать ордер")</h2>
+            <h2 id="order-dialog-title">@(_editingOrderId is null ? L.T("orders.new") : L.T("orders.edit"))</h2>
             @if (!string.IsNullOrWhiteSpace(_formError))
             {
                 <div class="login-error" role="alert">@_formError</div>
@@ -265,31 +265,31 @@
                 <DataAnnotationsValidator />
                 <ValidationSummary />
                 <div class="login-field">
-                    <label for="order-side">Сторона</label>
+                    <label for="order-side">@L.T("orders.side")</label>
                     <select id="order-side" @bind="_form.Side" disabled="@_editingExecutedOrder">
-                        <option value="Buy">Покупка</option>
-                        <option value="Sell">Продажа</option>
+                        <option value="Buy">@L.T("orders.buy")</option>
+                        <option value="Sell">@L.T("orders.sell")</option>
                     </select>
                 </div>
                 <div class="login-field">
-                    <label for="order-kind">Тип ордера</label>
+                    <label for="order-kind">@L.T("orders.kind")</label>
                     <select id="order-kind" @bind="_form.Kind" disabled="@_editingExecutedOrder">
-                        <option value="Market">Рыночный (Market)</option>
-                        <option value="Limit">Лимитный (Limit)</option>
-                        <option value="StopMarket">Стоп-маркет (Stop Market)</option>
-                        <option value="StopLimit">Стоп-лимит (Stop Limit)</option>
-                        <option value="TakeProfit">Тейк-профит (Take Profit)</option>
-                        <option value="TrailingStop">Трейлинг-стоп (Trailing Stop)</option>
+                        <option value="Market">@L.T("orders.kind.market")</option>
+                        <option value="Limit">@L.T("orders.kind.limit")</option>
+                        <option value="StopMarket">@L.T("orders.kind.stopMarket")</option>
+                        <option value="StopLimit">@L.T("orders.kind.stopLimit")</option>
+                        <option value="TakeProfit">@L.T("orders.kind.takeProfit")</option>
+                        <option value="TrailingStop">@L.T("orders.kind.trailingStop")</option>
                     </select>
                 </div>
                 @if (_editingOrderId is null)
                 {
                     <div class="login-field stock-autocomplete-field">
-                        <label for="order-stock-search">Акция</label>
+                        <label for="order-stock-search">@L.T("orders.stock")</label>
                         <div class="search-field">
                             <input id="order-stock-search" class="stock-search-input" type="search" role="combobox"
                                    aria-autocomplete="list" aria-controls="order-stock-results" aria-expanded="@_stockSearchOpen"
-                                   autocomplete="off" placeholder="Введите тикер или название"
+                                   autocomplete="off" placeholder="@L.T("orders.stockPlaceholder")"
                                    value="@_stockSearch" @oninput="OnStockSearchChanged" />
                             @if (!string.IsNullOrEmpty(_stockSearch)) { <SearchClearButton OnClick="ClearStockSearch" /> }
                         </div>
@@ -298,11 +298,11 @@
                             <div id="order-stock-results" class="stock-autocomplete-results" role="listbox">
                                 @if (_stockSearchLoading)
                                 {
-                                    <div class="stock-search-message">Поиск акций…</div>
+                                    <div class="stock-search-message">@L.T("orders.searchingStocks")</div>
                                 }
                                 else if (_stockOptions.Count == 0)
                                 {
-                                    <div class="stock-search-message">Совпадений не найдено.</div>
+                                    <div class="stock-search-message">@L.T("orders.noMatches")</div>
                                 }
                                 else
                                 {
@@ -323,16 +323,16 @@
                 else
                 {
                     <div class="login-field">
-                        <label for="order-stock-readonly">Акция</label>
+                        <label for="order-stock-readonly">@L.T("orders.stock")</label>
                         <input id="order-stock-readonly" type="text" value="@_stockSearch" readonly disabled />
                     </div>
                 }
                 @if (_editingOrderId is not null && _canEditStatus)
                 {
                     <div class="login-field">
-                        <label for="order-status">Статус</label>
+                        <label for="order-status">@L.T("orders.status")</label>
                         <select id="order-status" @bind="_form.Status">
-                            <option value="">Без изменения</option>
+                            <option value="">@L.T("orders.statusNone")</option>
                             @foreach (var status in EditableStatuses)
                             {
                                 <option value="@status.Value">@status.Label</option>
@@ -341,19 +341,19 @@
                     </div>
                 }
                 <div class="login-field">
-                    <label for="order-quantity">Количество</label>
+                    <label for="order-quantity">@L.T("orders.quantity")</label>
                     <input id="order-quantity" type="number" step="0.01" min="0.01" @bind="_form.Quantity" />
                 </div>
 
                 <div class="login-field">
-                    <label for="order-expires-at">Действителен до</label>
+                    <label for="order-expires-at">@L.T("orders.validUntil")</label>
                     <InputDate id="order-expires-at" Type="InputDateType.DateTimeLocal" @bind-Value="_form.ExpiresAt" />
                 </div>
 
                 @if (_form.Kind is "Limit" or "StopLimit")
                 {
                     <div class="login-field">
-                        <label for="order-limit-price">@(_editingExecutedOrder ? "Цена исполнения" : "Лимитная цена")</label>
+                        <label for="order-limit-price">@(_editingExecutedOrder ? L.T("orders.fillPrice") : L.T("orders.limitPrice"))</label>
                         <input id="order-limit-price" type="number" step="0.01" min="0" @bind="_form.Price" />
                     </div>
                 }
@@ -361,7 +361,7 @@
                 @if (_form.Kind is "StopMarket" or "StopLimit")
                 {
                     <div class="login-field">
-                        <label for="order-stop-price">Стоп-цена</label>
+                        <label for="order-stop-price">@L.T("orders.stopPrice")</label>
                         <input id="order-stop-price" type="number" step="0.01" min="0" @bind="_form.StopPrice" />
                     </div>
                 }
@@ -369,7 +369,7 @@
                 @if (_form.Kind == "TakeProfit")
                 {
                     <div class="login-field">
-                        <label for="order-take-profit">Целевая цена</label>
+                        <label for="order-take-profit">@L.T("orders.targetPrice")</label>
                         <input id="order-take-profit" type="number" step="0.01" min="0" @bind="_form.TakeProfitPrice" />
                     </div>
                 }
@@ -377,31 +377,31 @@
                 @if (_form.Kind == "TrailingStop")
                 {
                     <div class="login-field">
-                        <label for="order-trailing-mode">Режим трейлинга</label>
+                        <label for="order-trailing-mode">@L.T("orders.trailingMode")</label>
                         <select id="order-trailing-mode" @bind="_form.TrailingMode">
-                            <option value="Percent">Процент от цены</option>
-                            <option value="Absolute">Абсолютный размер</option>
+                            <option value="Percent">@L.T("orders.trailingPercentMode")</option>
+                            <option value="Absolute">@L.T("orders.trailingAbsoluteMode")</option>
                         </select>
                     </div>
                     @if (_form.TrailingMode == "Percent")
                     {
                         <div class="login-field">
-                            <label for="order-trail-percent">Процент (%)</label>
+                            <label for="order-trail-percent">@L.T("orders.trailPercent")</label>
                             <input id="order-trail-percent" type="number" step="0.01" min="0.01" @bind="_form.TrailPercentInput" />
                         </div>
                     }
                     else
                     {
                         <div class="login-field">
-                            <label for="order-trail-amount">Абсолютный размер</label>
+                            <label for="order-trail-amount">@L.T("orders.trailAmount")</label>
                             <input id="order-trail-amount" type="number" step="0.01" min="0.01" @bind="_form.TrailAmountInput" />
                         </div>
                     }
                 }
 
                 <div class="dialog-actions">
-                    <button type="button" class="portfolio-refresh-button" @onclick="CloseDialog">Отмена</button>
-                    <button type="submit" class="login-submit" disabled="@_busy">@(_busy ? "Сохранение…" : _editingOrderId is null ? "Создать ордер" : "Сохранить")</button>
+                    <button type="button" class="portfolio-refresh-button" @onclick="CloseDialog">@L.T("common.cancel")</button>
+                    <button type="submit" class="login-submit" disabled="@_busy">@(_busy ? L.T("common.saving") : _editingOrderId is null ? L.T("orders.createAction") : L.T("common.save"))</button>
                 </div>
             </EditForm>
         </section>
@@ -432,16 +432,18 @@
     private bool _editingExecutedOrder;
     private bool _canEditStatus;
     private string? _editingStatus;
-    private static readonly (string Value, string Label)[] EditableStatuses =
+    private static readonly string[] EditableStatusValues =
     [
-        ("Pending", "Ожидает"),
-        ("Triggered", "Активирован"),
-        ("Executed", "Исполнен"),
-        ("Cancelled", "Отменён"),
-        ("Rejected", "Отклонён"),
-        ("Expired", "Истёк"),
-        ("PartiallyFilled", "Частично исполнен"),
+        "Pending",
+        "Triggered",
+        "Executed",
+        "Cancelled",
+        "Rejected",
+        "Expired",
+        "PartiallyFilled",
     ];
+    private IEnumerable<(string Value, string Label)> EditableStatuses =>
+        EditableStatusValues.Select(status => (status, StatusLabel(status)));
     private string? _formError;
     private readonly OrderFormModel _form = new();
     private string _stockSearch = string.Empty;
@@ -565,7 +567,7 @@
             using var client = await CreateAuthenticatedClientAsync();
             if (client is null)
             {
-                _error = "Войдите в приложение, чтобы увидеть ордера.";
+                _error = L.T("orders.loginRequired");
                 return;
             }
 
@@ -576,13 +578,13 @@
                 {
                     if (response.StatusCode == HttpStatusCode.Unauthorized)
                     {
-                        _error = "Войдите в приложение, чтобы увидеть ордера.";
+                        _error = L.T("orders.loginRequired");
                     }
                     else
                     {
                         var details = await ReadErrorAsync(response);
                         if (details.Length > 500) details = details[..500] + "…";
-                        _error = $"Не удалось загрузить ордера (HTTP {(int)response.StatusCode}): {details}";
+                        _error = $"{L.T("orders.loadFailed")} (HTTP {(int)response.StatusCode}): {details}";
                     }
                 }
                 return;
@@ -595,7 +597,7 @@
         }
         catch (Exception)
         {
-            if (!silent) _error = "Не удалось загрузить ордера.";
+            if (!silent) _error = L.T("orders.loadFailed");
         }
         finally
         {
@@ -699,7 +701,7 @@
             using var client = await CreateAuthenticatedClientAsync();
             if (client is null)
             {
-                _stockDetailsError = "Войдите в приложение, чтобы увидеть историю цены.";
+                _stockDetailsError = L.T("orders.historyLogin");
                 return;
             }
 
@@ -713,7 +715,7 @@
             var stock = await response.Content.ReadFromJsonAsync<StockDetailsResponse>(JsonOptions);
             if (stock is null)
             {
-                _stockDetailsError = "Не удалось загрузить данные инструмента.";
+                _stockDetailsError = L.T("orders.detailsFailed");
                 return;
             }
 
@@ -737,7 +739,7 @@
         }
         catch (Exception)
         {
-            if (_expandedOrderId == requestOrderId) _stockDetailsError = "Не удалось загрузить данные инструмента.";
+            if (_expandedOrderId == requestOrderId) _stockDetailsError = L.T("orders.detailsFailed");
         }
         finally
         {
@@ -826,9 +828,15 @@
 
     private async Task SubmitOrderAsync()
     {
+        if (_form.Quantity <= 0m)
+        {
+            _formError = L.T("orders.quantityError");
+            return;
+        }
+
         if (_form.StockId is null)
         {
-            _formError = "Выберите акцию.";
+            _formError = L.T("orders.selectStock");
             return;
         }
 
@@ -841,8 +849,8 @@
             if (client is null)
             {
                 _formError = editingOrderId is null
-                    ? "Войдите в приложение, чтобы создать ордер."
-                    : "Войдите в приложение, чтобы сохранить ордер.";
+                    ? L.T("orders.loginCreate")
+                    : L.T("orders.loginSave");
                 return;
             }
 
@@ -910,7 +918,7 @@
             }
 
             _dialogOpen = false;
-            _actionMessage = editingOrderId is null ? "Ордер создан." : "Ордер сохранён.";
+            _actionMessage = editingOrderId is null ? L.T("orders.created") : L.T("orders.saved");
             _editingOrderId = null;
             if (editingOrderId is null)
             {
@@ -921,7 +929,7 @@
         }
         catch (Exception)
         {
-            _formError = editingOrderId is null ? "Не удалось создать ордер." : "Не удалось сохранить ордер.";
+            _formError = editingOrderId is null ? L.T("orders.createFailed") : L.T("orders.saveFailed");
         }
         finally
         {
@@ -938,7 +946,7 @@
             using var client = await CreateAuthenticatedClientAsync();
             if (client is null)
             {
-                _actionMessage = "Войдите в приложение, чтобы отменить ордер.";
+                _actionMessage = L.T("orders.loginCancel");
                 return;
             }
 
@@ -949,13 +957,13 @@
                 return;
             }
 
-            _actionMessage = "Ордер отменён.";
+            _actionMessage = L.T("orders.cancelled");
             await LoadOrdersAsync(silent: true);
             if (OnOrdersChanged.HasDelegate) await OnOrdersChanged.InvokeAsync();
         }
         catch (Exception)
         {
-            _actionMessage = "Не удалось отменить ордер.";
+            _actionMessage = L.T("orders.cancelFailed");
         }
         finally
         {
@@ -965,7 +973,7 @@
 
     private async Task DeleteOrderAsync(OrderListItem order)
     {
-        if (!await JS.InvokeAsync<bool>("confirm", $"Удалить ордер {order.StockTicker}?")) return;
+        if (!await JS.InvokeAsync<bool>("confirm", string.Format(L.T("orders.deleteConfirm"), order.StockTicker))) return;
 
         _busy = true;
         _actionMessage = null;
@@ -974,7 +982,7 @@
             using var client = await CreateAuthenticatedClientAsync();
             if (client is null)
             {
-                _actionMessage = "Войдите в приложение, чтобы удалить ордер.";
+                _actionMessage = L.T("orders.loginDelete");
                 return;
             }
 
@@ -985,14 +993,14 @@
                 return;
             }
 
-            _actionMessage = "Ордер удалён.";
+            _actionMessage = L.T("orders.deleted");
             if (_expandedOrderId == order.Id) CollapseHistory();
             await LoadOrdersAsync(silent: true);
             if (OnOrdersChanged.HasDelegate) await OnOrdersChanged.InvokeAsync();
         }
         catch (Exception)
         {
-            _actionMessage = "Не удалось удалить ордер.";
+            _actionMessage = L.T("orders.deleteFailed");
         }
         finally
         {
@@ -1029,7 +1037,7 @@
             }
         }
         catch (OperationCanceledException) { }
-        catch { _formError = "Не удалось выполнить поиск акции."; }
+        catch { _formError = L.T("orders.searchFailed"); }
         finally
         {
             if (!cancellation.IsCancellationRequested)
@@ -1070,7 +1078,7 @@
         return client;
     }
 
-    private static async Task<string> ReadErrorAsync(HttpResponseMessage response)
+    private async Task<string> ReadErrorAsync(HttpResponseMessage response)
     {
         try
         {
@@ -1088,44 +1096,44 @@
         catch
         {
         }
-        return $"Запрос завершился с ошибкой (HTTP {(int)response.StatusCode}).";
+        return string.Format(L.T("orders.requestFailed"), (int)response.StatusCode);
     }
 
-    private static string SideLabel(string side) => side == "Buy" ? "Покупка" : "Продажа";
+    private string SideLabel(string side) => side == "Buy" ? L.T("orders.buy") : L.T("orders.sell");
 
-    private static string KindLabel(string kind) => kind switch
+    private string KindLabel(string kind) => kind switch
     {
-        "Market" => "Рыночный",
-        "Limit" => "Лимитный",
-        "StopMarket" => "Стоп-маркет",
-        "StopLimit" => "Стоп-лимит",
-        "TakeProfit" => "Тейк-профит",
-        "TrailingStop" => "Трейлинг-стоп",
+        "Market" => L.T("orders.kindShort.market"),
+        "Limit" => L.T("orders.kindShort.limit"),
+        "StopMarket" => L.T("orders.kindShort.stopMarket"),
+        "StopLimit" => L.T("orders.kindShort.stopLimit"),
+        "TakeProfit" => L.T("orders.kindShort.takeProfit"),
+        "TrailingStop" => L.T("orders.kindShort.trailingStop"),
         _ => kind,
     };
 
-    private static string StatusLabel(string status) => status switch
+    private string StatusLabel(string status) => status switch
     {
-        "Pending" => "Ожидает",
-        "Triggered" => "Активирован",
-        "Executed" => "Исполнен",
-        "Cancelled" => "Отменён",
-        "Rejected" => "Отклонён",
-        "Expired" => "Истёк",
-        "PartiallyFilled" => "Частично исполнен",
+        "Pending" => L.T("orders.status.pending"),
+        "Triggered" => L.T("orders.status.triggered"),
+        "Executed" => L.T("orders.status.executed"),
+        "Cancelled" => L.T("orders.status.cancelled"),
+        "Rejected" => L.T("orders.status.rejected"),
+        "Expired" => L.T("orders.status.expired"),
+        "PartiallyFilled" => L.T("orders.status.partiallyFilled"),
         _ => status,
     };
 
-    private static string PriceCondition(OrderListItem order) => order.Kind switch
+    private string PriceCondition(OrderListItem order) => order.Kind switch
     {
-        "Market" => "По рынку",
-        "Limit" => $"Лимит {FormatMoney(order.Price)}",
-        "StopMarket" => $"Стоп {FormatMoney(order.StopPrice ?? 0m)}",
-        "StopLimit" => $"Стоп {FormatMoney(order.StopPrice ?? 0m)} / лимит {FormatMoney(order.Price)}",
-        "TakeProfit" => $"Цель {FormatMoney(order.TakeProfitPrice ?? 0m)}",
-        "TrailingStop" => order.TrailPercent is decimal percent
-            ? $"Трейлинг {percent.ToString("N2", RussianCulture)}%"
-            : $"Трейлинг {FormatMoney(order.TrailAmount ?? 0m)}",
+        "Market" => L.T("orders.condition.market"),
+        "Limit" => string.Format(L.T("orders.condition.limit"), FormatMoney(order.Price)),
+        "StopMarket" => string.Format(L.T("orders.condition.stop"), FormatMoney(order.StopPrice ?? 0m)),
+        "StopLimit" => string.Format(L.T("orders.condition.stopLimit"), FormatMoney(order.StopPrice ?? 0m), FormatMoney(order.Price)),
+        "TakeProfit" => string.Format(L.T("orders.condition.target"), FormatMoney(order.TakeProfitPrice ?? 0m)),
+        "TrailingStop" => string.Format(L.T("orders.condition.trailing"), order.TrailPercent is decimal percent
+            ? $"{percent.ToString("N2", RussianCulture)}%"
+            : FormatMoney(order.TrailAmount ?? 0m)),
         _ => "—",
     };
 
@@ -1186,7 +1194,6 @@
         public string Kind { get; set; } = "Market";
         public string? Status { get; set; }
 
-        [Range(typeof(decimal), "0.01", "1000000000", ParseLimitsInInvariantCulture = true, ErrorMessage = "Количество должно быть больше нуля.")]
         public decimal Quantity { get; set; } = 1m;
 
         public decimal Price { get; set; }
