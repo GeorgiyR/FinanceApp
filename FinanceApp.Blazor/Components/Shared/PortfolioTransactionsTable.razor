@@ -8,52 +8,52 @@
     {
         <div class="transaction-finance-summary">
             <div class="transaction-finance-primary">
-                <article><span>Итого портфель</span><strong>@FormatMoney(StockValue + CashRemainder)</strong></article>
-                <article><span>Стоимость акций</span><strong>@FormatMoney(StockValue)</strong></article>
-                <article><span>Остаток</span><strong>@FormatMoney(CashRemainder)</strong></article>
+                <article><span>@L.T("transactions.totalPortfolio")</span><strong>@FormatMoney(StockValue + CashRemainder)</strong></article>
+                <article><span>@L.T("transactions.stockValue")</span><strong>@FormatMoney(StockValue)</strong></article>
+                <article><span>@L.T("transactions.cashRemainder")</span><strong>@FormatMoney(CashRemainder)</strong></article>
             </div>
             <div class="transaction-finance-types">
-                <article><span>Пополнения</span><strong>@FormatMoney(TypeTotal("Deposit"))</strong></article>
-                <article><span>Вывод</span><strong>@FormatMoney(TypeTotal("Withdrawal"))</strong></article>
-                <article><span>Покупка</span><strong>@FormatMoney(TypeTotal("Buy"))</strong></article>
-                <article><span>Продажа</span><strong>@FormatMoney(TypeTotal("Sell"))</strong></article>
-                <article><span>Дивиденды</span><strong>@FormatMoney(TypeTotal("Dividend"))</strong></article>
+                <article><span>@L.T("transactions.deposits")</span><strong>@FormatMoney(TypeTotal("Deposit"))</strong></article>
+                <article><span>@L.T("transactions.withdrawals")</span><strong>@FormatMoney(TypeTotal("Withdrawal"))</strong></article>
+                <article><span>@L.T("transactions.buys")</span><strong>@FormatMoney(TypeTotal("Buy"))</strong></article>
+                <article><span>@L.T("transactions.sells")</span><strong>@FormatMoney(TypeTotal("Sell"))</strong></article>
+                <article><span>@L.T("transactions.dividends")</span><strong>@FormatMoney(TypeTotal("Dividend"))</strong></article>
             </div>
         </div>
     }
     <div class="transactions-toolbar">
         <label class="transactions-page-size">
-            На странице:
-            <select value="@_pageSize" aria-label="Записей на странице" @onchange="OnPageSizeChanged">
+            @L.T("transactions.pageSize")
+            <select value="@_pageSize" aria-label="@L.T("transactions.pageSizeAria")" @onchange="OnPageSizeChanged">
                 @foreach (var size in PageSizeOptions)
                 {
                     <option value="@size">@size</option>
                 }
             </select>
         </label>
-        <select aria-label="Фильтр по типу транзакции" @bind="_typeFilter" @bind:after="OnFiltersChanged">
-            <option value="all">Все типы</option><option value="Deposit">Пополнение</option><option value="Withdrawal">Вывод</option>
-            <option value="Buy">Покупка</option><option value="Sell">Продажа</option><option value="Dividend">Дивиденды</option>
+        <select aria-label="@L.T("transactions.typeFilterAria")" @bind="_typeFilter" @bind:after="OnFiltersChanged">
+            <option value="all">@L.T("transactions.allTypes")</option><option value="Deposit">@L.T("transactions.type.deposit")</option><option value="Withdrawal">@L.T("transactions.type.withdrawal")</option>
+            <option value="Buy">@L.T("transactions.type.buy")</option><option value="Sell">@L.T("transactions.type.sell")</option><option value="Dividend">@L.T("transactions.type.dividend")</option>
         </select>
-        <input type="date" aria-label="Дата от" value="@_dateFrom" @onchange="OnDateFromChanged" />
-        <input type="date" aria-label="Дата до" value="@_dateTo" @onchange="OnDateToChanged" />
+        <input type="date" aria-label="@L.T("transactions.dateFromAria")" value="@_dateFrom" @onchange="OnDateFromChanged" />
+        <input type="date" aria-label="@L.T("transactions.dateToAria")" value="@_dateTo" @onchange="OnDateToChanged" />
         <div class="search-field">
-            <input type="search" placeholder="Поиск по описанию, тикеру…" aria-label="Поиск по транзакциям" value="@_search" @oninput="OnSearchChanged" />
+            <input type="search" placeholder="@L.T("transactions.searchPlaceholder")" aria-label="@L.T("transactions.searchAria")" value="@_search" @oninput="OnSearchChanged" />
             @if (!string.IsNullOrEmpty(_search)) { <SearchClearButton OnClick="ClearSearch" /> }
         </div>
-        <button class="portfolio-primary-button" @onclick="OnCreate">Новая транзакция</button>
+        <button class="portfolio-primary-button" @onclick="OnCreate">@L.T("transactions.create")</button>
     </div>
     @if (Loading)
     {
-        <div class="portfolio-state">Загрузка транзакций…</div>
+        <div class="portfolio-state">@L.T("transactions.loading")</div>
     }
     else if (!string.IsNullOrWhiteSpace(Error))
     {
-        <div class="portfolio-state portfolio-state-error" role="alert"><p>@Error</p><button class="portfolio-refresh-button" @onclick="OnRefresh">Повторить</button></div>
+        <div class="portfolio-state portfolio-state-error" role="alert"><p>@Error</p><button class="portfolio-refresh-button" @onclick="OnRefresh">@L.T("common.retry")</button></div>
     }
     else if (FilteredTransactions.Count == 0)
     {
-        <div class="portfolio-state">Транзакции не найдены.</div>
+        <div class="portfolio-state">@L.T("transactions.empty")</div>
     }
     else
     {
@@ -73,13 +73,13 @@
                             <td class="numeric">@((transaction.Type is "Buy" or "Sell") && transaction.UnitPrice is decimal unitPrice ? FormatMoney(unitPrice) : "—")</td>
                             <td class="numeric">@((transaction.Type is "Buy" or "Sell") && transaction.Quantity is decimal quantity ? quantity.ToString("N0", RussianCulture) : "—")</td>
                             <td class="transaction-row-actions">
-                                <button type="button" class="action-icon-button" title="Редактировать" aria-label="Редактировать транзакцию" @onclick="() => OnEdit.InvokeAsync(transaction)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
-                                <button type="button" class="action-icon-button action-delete-button" title="Удалить" aria-label="Удалить транзакцию" @onclick="() => OnDelete.InvokeAsync(transaction)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg></button>
+                                <button type="button" class="action-icon-button" title="@L.T("transactions.edit")" aria-label="@L.T("transactions.editAria")" @onclick="() => OnEdit.InvokeAsync(transaction)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
+                                <button type="button" class="action-icon-button action-delete-button" title="@L.T("transactions.delete")" aria-label="@L.T("transactions.deleteAria")" @onclick="() => OnDelete.InvokeAsync(transaction)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg></button>
                             </td>
                         </tr>
                         @if (_expandedId == transaction.Id)
                         {
-                            <tr class="transaction-description-row"><td colspan="9"><strong>Описание</strong><div>@Description(transaction)</div></td></tr>
+                            <tr class="transaction-description-row"><td colspan="9"><strong>@L.T("transactions.description")</strong><div>@Description(transaction)</div></td></tr>
                         }
                     }
                 </tbody>
@@ -195,11 +195,11 @@
     private void OnLanguageChanged() => InvokeAsync(StateHasChanged);
 
     private void ToggleDescription(int id) => _expandedId = _expandedId == id ? null : id;
-    private static string TypeLabel(string type) => type switch { "Deposit" => "Пополнение", "Withdrawal" => "Вывод", "Buy" => "Покупка", "Sell" => "Продажа", "Dividend" => "Дивиденды", _ => type };
+    private string TypeLabel(string type) => type switch { "Deposit" => L.T("transactions.type.deposit"), "Withdrawal" => L.T("transactions.type.withdrawal"), "Buy" => L.T("transactions.type.buy"), "Sell" => L.T("transactions.type.sell"), "Dividend" => L.T("transactions.type.dividend"), _ => type };
     private static decimal EffectiveAmount(PortfolioTransactionViewModel transaction) => transaction.SignedAmount != 0m || transaction.Amount == 0m ? transaction.SignedAmount : transaction.Type is "Deposit" or "Sell" or "Dividend" ? transaction.Amount : -transaction.Amount;
     private static string AmountClass(PortfolioTransactionViewModel transaction) => EffectiveAmount(transaction) >= 0m ? "positive" : "negative";
     private static string StockName(PortfolioTransactionViewModel transaction) => transaction.Stock?.Name ?? transaction.InstrumentCode ?? "—";
-    private static string Description(PortfolioTransactionViewModel transaction)
+    private string Description(PortfolioTransactionViewModel transaction)
     {
         if (!string.IsNullOrWhiteSpace(transaction.Description)) return transaction.Description;
         var label = TypeLabel(transaction.Type);

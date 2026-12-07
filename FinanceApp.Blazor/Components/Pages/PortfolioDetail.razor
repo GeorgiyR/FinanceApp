@@ -256,7 +256,7 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseTransactionModal">
         <section class="action-dialog transaction-dialog" role="dialog" aria-modal="true" aria-labelledby="transaction-dialog-title" @onclick:stopPropagation>
-            <h2 id="transaction-dialog-title">@(_editingTransaction is null ? "Новая транзакция" : "Редактировать транзакцию")</h2>
+            <h2 id="transaction-dialog-title">@(_editingTransaction is null ? L.T("transactions.create") : L.T("transactions.editTitle"))</h2>
             @if (!string.IsNullOrWhiteSpace(_transactionFormError))
             {
                 <div class="login-error" role="alert">@_transactionFormError</div>
@@ -265,31 +265,31 @@
                 <DataAnnotationsValidator />
                 <ValidationSummary />
                 <div class="login-field">
-                    <label for="transaction-type">Тип</label>
+                    <label for="transaction-type">@L.T("transactions.type")</label>
                     <InputSelect id="transaction-type" @bind-Value="_transactionForm.Type">
-                        <option value="Deposit">Пополнение</option><option value="Withdrawal">Вывод</option><option value="Buy">Покупка</option><option value="Sell">Продажа</option><option value="Dividend">Дивиденды</option>
+                        <option value="Deposit">@L.T("transactions.type.deposit")</option><option value="Withdrawal">@L.T("transactions.type.withdrawal")</option><option value="Buy">@L.T("transactions.type.buy")</option><option value="Sell">@L.T("transactions.type.sell")</option><option value="Dividend">@L.T("transactions.type.dividend")</option>
                     </InputSelect>
                 </div>
                 <div class="login-field">
-                    <label for="transaction-amount">Сумма (€)</label>
+                    <label for="transaction-amount">@L.T("transactions.amount")</label>
                     <InputNumber id="transaction-amount" @bind-Value="_transactionForm.Amount" min="0.01" step="0.01" />
                     <ValidationMessage For="@(() => _transactionForm.Amount)" />
                 </div>
                 <div class="login-field">
-                    <label for="transaction-created-at">Дата и время</label>
+                    <label for="transaction-created-at">@L.T("transactions.dateTime")</label>
                     <InputDate id="transaction-created-at" Type="InputDateType.DateTimeLocal" @bind-Value="_transactionForm.CreatedAt" />
                 </div>
                 <div class="login-field stock-autocomplete-field">
-                    <label for="transaction-stock-search">Акция</label>
+                    <label for="transaction-stock-search">@L.T("transactions.stock")</label>
                     <div class="search-field">
-                        <input id="transaction-stock-search" class="stock-search-input" type="search" autocomplete="off" placeholder="Необязательно: введите тикер или название" value="@_transactionStockSearch" @oninput="OnTransactionStockSearchChanged" />
+                        <input id="transaction-stock-search" class="stock-search-input" type="search" autocomplete="off" placeholder="@L.T("transactions.stockPlaceholder")" value="@_transactionStockSearch" @oninput="OnTransactionStockSearchChanged" />
                         @if (!string.IsNullOrEmpty(_transactionStockSearch)) { <SearchClearButton OnClick="ClearTransactionStock" /> }
                     </div>
                     @if (_transactionStockSearchOpen)
                     {
                         <div class="stock-autocomplete-results" role="listbox">
-                            @if (_transactionStockSearchLoading) { <div class="stock-search-message">Поиск акций…</div> }
-                            else if (_transactionStockOptions.Count == 0) { <div class="stock-search-message">Акции не найдены.</div> }
+                            @if (_transactionStockSearchLoading) { <div class="stock-search-message">@L.T("transactions.searchingStocks")</div> }
+                            else if (_transactionStockOptions.Count == 0) { <div class="stock-search-message">@L.T("transactions.noStocks")</div> }
                             else
                             {
                                 @foreach (var stock in _transactionStockOptions)
@@ -301,31 +301,31 @@
                     }
                     @if (_transactionForm.StockId is not null)
                     {
-                        <div class="transaction-selected-stock">Выбрана акция: @_transactionStockSearch <button type="button" @onclick="ClearTransactionStock">Убрать</button></div>
+                        <div class="transaction-selected-stock">@string.Format(L.T("transactions.selectedStock"), _transactionStockSearch) <button type="button" @onclick="ClearTransactionStock">@L.T("transactions.clearStock")</button></div>
                     }
                 </div>
                 @if (_transactionForm.Type is "Buy" or "Sell" or "Dividend")
                 {
                     <div class="transaction-form-grid">
-                        <div class="login-field"><label for="transaction-quantity">Количество</label><InputNumber id="transaction-quantity" @bind-Value="_transactionForm.Quantity" min="0" step="0.00000001" /></div>
-                        <div class="login-field"><label for="transaction-unit-price">Цена за единицу (€)</label><InputNumber id="transaction-unit-price" @bind-Value="_transactionForm.UnitPrice" min="0" step="0.01" /></div>
+                        <div class="login-field"><label for="transaction-quantity">@L.T("transactions.quantity")</label><InputNumber id="transaction-quantity" @bind-Value="_transactionForm.Quantity" min="0" step="0.00000001" /></div>
+                        <div class="login-field"><label for="transaction-unit-price">@L.T("transactions.unitPrice")</label><InputNumber id="transaction-unit-price" @bind-Value="_transactionForm.UnitPrice" min="0" step="0.01" /></div>
                     </div>
                     @if (_transactionForm.Type is "Buy" or "Sell")
                     {
                         <div class="login-field">
-                            <label>Корректировка суммы (€)</label>
+                            <label>@L.T("transactions.amountAdjustment")</label>
                             <div class="transaction-commission-preview">@(TransactionCommissionPreview is decimal commission ? FormatSignedMoney(commission) : "—")</div>
                         </div>
                     }
                     <div class="transaction-form-grid">
-                        <div class="login-field"><label for="transaction-code-type">Тип кода</label><InputSelect id="transaction-code-type" @bind-Value="_transactionForm.InstrumentCodeType"><option value="">Не указан</option><option value="ISIN">ISIN</option><option value="Ticker">Ticker</option></InputSelect></div>
-                        <div class="login-field"><label for="transaction-code">Код инструмента</label><InputText id="transaction-code" @bind-Value="_transactionForm.InstrumentCode" maxlength="32" /></div>
+                        <div class="login-field"><label for="transaction-code-type">@L.T("transactions.codeType")</label><InputSelect id="transaction-code-type" @bind-Value="_transactionForm.InstrumentCodeType"><option value="">@L.T("transactions.codeTypeNone")</option><option value="ISIN">ISIN</option><option value="Ticker">Ticker</option></InputSelect></div>
+                        <div class="login-field"><label for="transaction-code">@L.T("transactions.instrumentCode")</label><InputText id="transaction-code" @bind-Value="_transactionForm.InstrumentCode" maxlength="32" /></div>
                     </div>
                 }
-                <div class="login-field"><label for="transaction-description">Описание</label><InputText id="transaction-description" @bind-Value="_transactionForm.Description" /></div>
+                <div class="login-field"><label for="transaction-description">@L.T("transactions.description")</label><InputText id="transaction-description" @bind-Value="_transactionForm.Description" /></div>
                 <div class="dialog-actions">
-                    <button type="button" class="dialog-secondary-button" @onclick="CloseTransactionModal">Отмена</button>
-                    <button type="submit" class="login-submit" disabled="@_transactionSaving">@(_transactionSaving ? "Сохранение…" : "Сохранить")</button>
+                    <button type="button" class="dialog-secondary-button" @onclick="CloseTransactionModal">@L.T("common.cancel")</button>
+                    <button type="submit" class="login-submit" disabled="@_transactionSaving">@(_transactionSaving ? L.T("common.saving") : L.T("common.save"))</button>
                 </div>
             </EditForm>
         </section>
