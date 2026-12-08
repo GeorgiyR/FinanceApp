@@ -1,0 +1,186 @@
+@page "/users"
+@using System.Globalization
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using System.Text.Json
+@inject IHttpClientFactory HttpClientFactory
+@inject IJSRuntime JS
+@inject UiLanguageService L
+
+<PageTitle>Stockpilot</PageTitle>
+
+<div class="tracked-stocks-page directories-page">
+    <div class="tracked-stocks-heading">
+        <div>
+            <h1>@L.T("users.title")</h1>
+            <p>@L.T("users.subtitle")</p>
+        </div>
+        <div class="catalog-heading-actions">
+            <button type="button" class="portfolio-refresh-button" @onclick="LoadAsync" disabled="@_loading">@L.T("common.refresh")</button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="portfolio-state portfolio-state-error" role="alert">
+            <p>@_error</p>
+            <button type="button" class="portfolio-refresh-button" @onclick="LoadAsync">@L.T("common.retry")</button>
+        </div>
+    }
+    else if (_loading)
+    {
+        <div class="portfolio-state">@L.T("users.loading")</div>
+    }
+    else if (_forbidden)
+    {
+        <div class="portfolio-state portfolio-state-error" role="alert">@L.T("users.forbidden")</div>
+    }
+    else if (_loginRequired)
+    {
+        <div class="portfolio-state">@L.T("users.login")</div>
+    }
+    else if (_users.Count == 0)
+    {
+        <div class="portfolio-state">@L.T("users.empty")</div>
+    }
+    else
+    {
+        <div class="positions-table-wrap">
+            <table class="positions-table directories-table users-table">
+                <thead>
+                    <tr>
+                        <th>@L.T("users.id")</th>
+                        <th>@L.T("users.username")</th>
+                        <th>@L.T("users.email")</th>
+                        <th>@L.T("users.role")</th>
+                        <th>@L.T("users.created")</th>
+                        <th class="numeric">@L.T("users.portfolios")</th>
+                        <th class="numeric">@L.T("users.trackedStocks")</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in _users)
+                    {
+                        <tr>
+                            <td class="numeric">@user.Id</td>
+                            <td><strong>@user.Username</strong></td>
+                            <td>@user.Email</td>
+                            <td>
+                                @if (user.IsAdmin)
+                                {
+                                    <span class="directory-count-badge">@L.T("users.admin")</span>
+                                }
+                                else
+                                {
+                                    <span>@L.T("users.regular")</span>
+                                }
+                            </td>
+                            <td>@user.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", RussianCulture)</td>
+                            <td class="numeric">@user.PortfoliosCount</td>
+                            <td class="numeric">@user.TrackedStocksCount</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly CultureInfo RussianCulture = CultureInfo.GetCultureInfo("ru-RU");
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { PropertyNameCaseInsensitive = true };
+    private readonly List<UserRowViewModel> _users = [];
+    private bool _loading = true;
+    private bool _forbidden;
+    private bool _loginRequired;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _forbidden = false;
+        _loginRequired = false;
+        _error = null;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null)
+            {
+                _loginRequired = true;
+                return;
+            }
+
+            using var meResponse = await client.GetAsync("Users/me");
+            if (meResponse.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _loginRequired = true;
+                return;
+            }
+
+            if (!meResponse.IsSuccessStatusCode)
+            {
+                _error = $"{L.T("users.error")} (HTTP {(int)meResponse.StatusCode}).";
+                return;
+            }
+
+            var me = await meResponse.Content.ReadFromJsonAsync<UserRowViewModel>(JsonOptions);
+            if (me?.IsAdmin != true)
+            {
+                _forbidden = true;
+                return;
+            }
+
+            using var response = await client.GetAsync("Users");
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                _forbidden = true;
+                return;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _error = $"{L.T("users.error")} (HTTP {(int)response.StatusCode}).";
+                return;
+            }
+
+            _users.Clear();
+            _users.AddRange(await response.Content.ReadFromJsonAsync<List<UserRowViewModel>>(JsonOptions) ?? []);
+        }
+        catch (Exception)
+        {
+            _error = L.T("users.error");
+        }
+        finally
+        {
+            _loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task<HttpClient?> CreateAuthenticatedClientAsync()
+    {
+        var module = await JS.InvokeAsync<IJSObjectReference>("import", "./portfolioApi.js");
+        string? token;
+        try { token = await module.InvokeAsync<string?>("getToken"); }
+        finally { await module.DisposeAsync(); }
+        if (string.IsNullOrWhiteSpace(token)) return null;
+
+        var client = HttpClientFactory.CreateClient("FinanceApi");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private sealed class UserRowViewModel
+    {
+        public int Id { get; set; }
+        public string Username { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+        public bool IsAdmin { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public int PortfoliosCount { get; set; }
+        public int TrackedStocksCount { get; set; }
+    }
+}

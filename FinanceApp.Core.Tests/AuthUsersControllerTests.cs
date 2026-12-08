@@ -288,6 +288,73 @@ public class AuthUsersControllerTests
         Assert.DoesNotContain("PasswordHash", json);
     }
 
+    [Fact]
+    public async Task GetAll_AsAdmin_ReturnsAllUsersWithData()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        context.Users.AddRange(admin, regular);
+        context.Portfolios.Add(new Portfolio
+        {
+            Id = 1,
+            Name = "Main",
+            UserId = admin.Id,
+            CreatedAt = DateTime.UtcNow,
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+        var result = await controller.GetAll();
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var users = Assert.IsAssignableFrom<IReadOnlyList<AdminUserListItemDto>>(ok.Value);
+        Assert.Equal(2, users.Count);
+
+        var adminRow = Assert.Single(users, u => u.Username == "GR1");
+        Assert.True(adminRow.IsAdmin);
+        Assert.Equal(1, adminRow.PortfoliosCount);
+        Assert.Equal("gr1@example.com", adminRow.Email);
+
+        var regularRow = Assert.Single(users, u => u.Username == "trader");
+        Assert.False(regularRow.IsAdmin);
+        Assert.Equal(0, regularRow.PortfoliosCount);
+    }
+
+    [Fact]
+    public async Task GetAll_AsRegularUser_IsForbidden()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        context.Users.Add(regular);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, regular.Id);
+        var result = await controller.GetAll();
+
+        Assert.IsType<ForbidResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task GetMe_ExposesAdminFlag()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        context.Users.Add(admin);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+        var result = await controller.GetMe();
+
+        var dto = Assert.IsType<MeUserDto>(result.Value);
+        Assert.True(dto.IsAdmin);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

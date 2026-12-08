@@ -63,7 +63,7 @@ public class AuthController : ControllerBase
         }
 
         var tokenText = BuildToken(user);
-        var me = new MeUserDto(user.Id, user.Username, user.Email, user.CreatedAt);
+        var me = new MeUserDto(user.Id, user.Username, user.Email, user.CreatedAt, user.IsAdmin);
         return Ok(new LoginResponseDto(tokenText, DateTime.UtcNow.AddDays(7), me));
     }
 

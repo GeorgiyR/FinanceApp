@@ -86,6 +86,10 @@
         </summary>
         <div class="nav-children">
             <NavLink class="nav-link" href="/stockpilot/system/processes">Журнал процессов</NavLink>
+            @if (_isAdmin)
+            {
+                <NavLink class="nav-link" href="/stockpilot/users" Match="NavLinkMatch.All">@L.T("nav.users")</NavLink>
+            }
         </div>
     </details>
 
@@ -107,6 +111,7 @@
 
     private bool _loading = true;
     private bool _isAuthenticated;
+    private bool _isAdmin;
     private string? _userName;
     private List<PortfolioNavigationItem> _portfolios = [];
     private List<MarketIndexNavigationItem> _marketIndices = [];
@@ -166,13 +171,16 @@
             }
 
             _marketIndices = await FetchMarketIndicesAsync(client);
-            _userName = await FetchUserNameAsync(client);
+            var currentUser = await FetchCurrentUserAsync(client);
+            _userName = string.IsNullOrWhiteSpace(currentUser?.Username) ? null : currentUser.Username;
+            _isAdmin = currentUser?.IsAdmin ?? false;
         }
         catch
         {
             _portfolios = [];
             _marketIndices = [];
             _userName = null;
+            _isAdmin = false;
         }
         finally
         {
@@ -206,12 +214,11 @@
         return indices.Where(index => index.ShowInNavigation && !index.IsArchived).ToList();
     }
 
-    private static async Task<string?> FetchUserNameAsync(HttpClient client)
+    private static async Task<UserNavigationItem?> FetchCurrentUserAsync(HttpClient client)
     {
         using var response = await client.GetAsync("Users/me");
         if (!response.IsSuccessStatusCode) return null;
-        var user = await response.Content.ReadFromJsonAsync<UserNavigationItem>();
-        return string.IsNullOrWhiteSpace(user?.Username) ? null : user.Username;
+        return await response.Content.ReadFromJsonAsync<UserNavigationItem>();
     }
 
     private HttpClient CreateClient(string token)
@@ -243,6 +250,7 @@
     {
         public UserNavigationItem() { }
         public string Username { get; set; } = string.Empty;
+        public bool IsAdmin { get; set; }
     }
 
     public void Dispose()

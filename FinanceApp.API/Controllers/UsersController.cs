@@ -34,6 +34,36 @@ public class UsersController : ControllerBase
         return ToMeDto(user);
     }
 
+    [HttpGet]
+    public async Task<ActionResult<IReadOnlyList<AdminUserListItemDto>>> GetAll()
+    {
+        var currentUser = await GetCurrentUser();
+        if (currentUser == null)
+        {
+            return NotFound();
+        }
+
+        if (!currentUser.IsAdmin)
+        {
+            return Forbid();
+        }
+
+        var users = await _context.Users
+            .AsNoTracking()
+            .OrderBy(u => u.Id)
+            .Select(u => new AdminUserListItemDto(
+                u.Id,
+                u.Username,
+                u.Email,
+                u.IsAdmin,
+                u.CreatedAt,
+                u.Portfolios.Count,
+                _context.UserTrackedStocks.Count(t => t.UserId == u.Id)))
+            .ToListAsync();
+
+        return Ok(users);
+    }
+
     [AllowAnonymous]
     [HttpPost("register")]
     public async Task<ActionResult<MeUserDto>> Register(RegisterDto dto)
@@ -211,7 +241,7 @@ public class UsersController : ControllerBase
     }
 
     private static MeUserDto ToMeDto(User user) =>
-        new(user.Id, user.Username, user.Email, user.CreatedAt);
+        new(user.Id, user.Username, user.Email, user.CreatedAt, user.IsAdmin);
 }
 
 public class RegisterDto
@@ -234,4 +264,13 @@ public class ChangePasswordDto
     public string ConfirmPassword { get; set; } = string.Empty;
 }
 
-public record MeUserDto(int Id, string Username, string Email, DateTime CreatedAt);
+public record MeUserDto(int Id, string Username, string Email, DateTime CreatedAt, bool IsAdmin);
+
+public record AdminUserListItemDto(
+    int Id,
+    string Username,
+    string Email,
+    bool IsAdmin,
+    DateTime CreatedAt,
+    int PortfoliosCount,
+    int TrackedStocksCount);
