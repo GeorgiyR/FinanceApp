@@ -44,7 +44,7 @@ jobs:
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             deploy@"$DEPLOY_HOST" \
-            'sudo -n bash -s' <<'REMOTE'
+            'bash -s' <<'REMOTE'
           set -euo pipefail
           cd /var/FinanceApp
 
