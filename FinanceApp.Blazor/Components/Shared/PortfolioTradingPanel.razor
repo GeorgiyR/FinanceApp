@@ -35,9 +35,10 @@ else
                 <tr>
                     <th>@L.T("table.ticker")</th>
                     <th>@L.T("table.name")</th>
+                    <th class="numeric">@L.T("trading.remaining")</th>
+                    <th class="numeric">@L.T("trading.avgBuy")</th>
                     <th class="numeric">@L.T("trading.currentPrice")</th>
                     <th class="numeric">@L.T("trading.sales")</th>
-                    <th class="numeric">@L.T("trading.remaining")</th>
                     <th class="numeric">@L.T("trading.result")</th>
                 </tr>
             </thead>
@@ -46,7 +47,7 @@ else
                 {
                     @if (group.Year is int year)
                     {
-                        <tr class="trading-year-row"><td colspan="6">@year</td></tr>
+                        <tr class="trading-year-row"><td colspan="7">@year</td></tr>
                     }
                     @foreach (var view in group.Stocks)
                     {
@@ -57,15 +58,16 @@ else
                                 </button>
                             </td>
                             <td class="trading-stock-name">@view.Stock.Name</td>
+                            <td class="numeric">@view.Stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
+                            <td class="numeric">@(view.Stock.AverageBuyPrice > 0m ? FormatMoney(view.Stock.AverageBuyPrice) : "—")</td>
                             <td class="numeric">@FormatMoney(view.Stock.CurrentPrice)</td>
                             <td class="numeric">@view.SalesCount</td>
-                            <td class="numeric">@view.Stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
                             <td class="numeric @ProfitClass(view.ProfitLoss)">@(view.SalesCount > 0 ? FormatSignedMoney(view.ProfitLoss) : "—")</td>
                         </tr>
                         @if (_expandedKey == view.Key)
                         {
                             <tr class="trading-sales-row">
-                                <td colspan="6">
+                                <td colspan="7">
                                     @if (view.Rows.Count == 0)
                                     {
                                         <div class="trading-sales-empty">@L.T("trading.noSales")</div>
@@ -113,7 +115,7 @@ else
                     @if (group.Year is int totalYear && group.Stocks.Any(view => view.SalesCount > 0))
                     {
                         <tr class="trading-year-total-row">
-                            <td colspan="5">@L.T("trading.yearTotal") @totalYear</td>
+                            <td colspan="6">@L.T("trading.yearTotal") @totalYear</td>
                             <td class="numeric @ProfitClass(group.ProfitLoss)">@FormatSignedMoney(group.ProfitLoss)</td>
                         </tr>
                     }
