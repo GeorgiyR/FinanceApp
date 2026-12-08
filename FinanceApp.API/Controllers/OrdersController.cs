@@ -306,6 +306,9 @@ public class OrdersController : ControllerBase
                 });
             }
 
+            var remainingQuantityHeld = lots.Sum(lot => lot.Quantity);
+            var remainingCostHeld = lots.Sum(lot => lot.Quantity * lot.Price);
+
             result.Add(new TradingStockDto
             {
                 StockId = displayStock?.Id ?? groupTrades.First().StockId ?? 0,
@@ -319,8 +322,12 @@ public class OrdersController : ControllerBase
                 CurrentPrice = currentPriceStock?.CurrentPrice ?? displayStock?.CurrentPrice ?? 0m,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
-                RemainingQuantity = lots.Sum(lot => lot.Quantity),
-                AverageBuyPrice = averageBuyPrice,
+                RemainingQuantity = remainingQuantityHeld,
+                // Average price of the shares still held (the lots left after FIFO sales),
+                // not the average across every historical purchase.
+                AverageBuyPrice = remainingQuantityHeld > 0m
+                    ? remainingCostHeld / remainingQuantityHeld
+                    : 0m,
                 Sales = sales.OrderByDescending(x => x.Date).ToList(),
                 Purchases = purchases.OrderByDescending(x => x.Date).ToList(),
             });

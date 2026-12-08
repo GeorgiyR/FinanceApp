@@ -750,7 +750,8 @@ public class OrdersControllerTests
         Assert.Equal("AAPL", item.Ticker);
         Assert.Equal(140m, item.CurrentPrice);
         Assert.Equal(2, item.SalesCount);
-        Assert.Equal(110m, item.AverageBuyPrice);
+        // All shares were sold, so there is no remaining average buy price.
+        Assert.Equal(0m, item.AverageBuyPrice);
         Assert.Equal(650m, item.TotalProfitLoss);
         Assert.Equal(0m, item.RemainingQuantity);
         var firstSale = Assert.Single(item.Sales, x => x.Date == new DateTime(2025, 3, 2));
@@ -797,7 +798,8 @@ public class OrdersControllerTests
         var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
         Assert.Equal(2, stock.SalesCount);
         Assert.Equal(10m, stock.RemainingQuantity);
-        Assert.Equal(110m, stock.AverageBuyPrice);
+        // FIFO has consumed the 100 lot; only the 120 lot remains.
+        Assert.Equal(120m, stock.AverageBuyPrice);
         Assert.Equal(560m, stock.TotalProfitLoss);
 
         // Purchases are returned newest first with their split-adjusted values.
@@ -837,7 +839,8 @@ public class OrdersControllerTests
 
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var item = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<TradingStockDto>>(ok.Value));
-        Assert.Equal(100.79m, item.AverageBuyPrice);
+        // The whole position was sold, so no remaining average buy price is reported.
+        Assert.Equal(0m, item.AverageBuyPrice);
         var sale = Assert.Single(item.Sales);
         Assert.Equal(100.79m, sale.AverageBuyPrice);
         Assert.Equal(19.21m, sale.DifferencePerUnit);
@@ -1016,7 +1019,8 @@ public class OrdersControllerTests
 
         var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
         var sale = Assert.Single(stock.Sales);
-        Assert.Equal(100m, stock.AverageBuyPrice);
+        // The position is fully sold after the pre-split sale.
+        Assert.Equal(0m, stock.AverageBuyPrice);
         Assert.Equal(100m, sale.AverageBuyPrice);
         Assert.Equal(37.5m, sale.UnitPrice);
         Assert.Equal(40m, sale.Quantity);
