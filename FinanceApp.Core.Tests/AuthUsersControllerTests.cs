@@ -355,6 +355,164 @@ public class AuthUsersControllerTests
         Assert.True(dto.IsAdmin);
     }
 
+    [Fact]
+    public async Task Deactivate_ByAdmin_SetsInactiveAndBlocksLogin()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        context.Users.AddRange(admin, regular);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+        var result = await controller.Deactivate(regular.Id);
+
+        Assert.IsType<NoContentResult>(result);
+        var reloaded = await context.Users.SingleAsync(u => u.Id == regular.Id);
+        Assert.False(reloaded.IsActive);
+
+        var auth = CreateAuthController(context, security);
+        var loginResult = await auth.Login(new LoginDto { Identifier = "trader", Password = "Password123!" });
+        var unauthorized = Assert.IsType<UnauthorizedObjectResult>(loginResult);
+        Assert.Equal("Invalid credentials", unauthorized.Value);
+    }
+
+    [Fact]
+    public async Task Activate_RestoresLogin()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        regular.IsActive = false;
+        context.Users.AddRange(admin, regular);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+        var result = await controller.Activate(regular.Id);
+
+        Assert.IsType<NoContentResult>(result);
+        var reloaded = await context.Users.SingleAsync(u => u.Id == regular.Id);
+        Assert.True(reloaded.IsActive);
+
+        var auth = CreateAuthController(context, security);
+        var loginResult = await auth.Login(new LoginDto { Identifier = "trader", Password = "Password123!" });
+        Assert.IsType<OkObjectResult>(loginResult);
+    }
+
+    [Fact]
+    public async Task Delete_UserWithPortfolios_IsRejected()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        context.Users.AddRange(admin, regular);
+        context.Portfolios.Add(new Portfolio
+        {
+            Id = 1,
+            Name = "Main",
+            UserId = regular.Id,
+            CreatedAt = DateTime.UtcNow,
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+        var result = await controller.Delete(regular.Id);
+
+        var conflict = Assert.IsType<ConflictObjectResult>(result);
+        var error = Assert.IsType<UserActionErrorDto>(conflict.Value);
+        Assert.Equal("hasPortfolios", error.Code);
+        Assert.Equal(1, error.PortfoliosCount);
+        Assert.True(await context.Users.AnyAsync(u => u.Id == regular.Id));
+    }
+
+    [Fact]
+    public async Task Delete_UserWithoutPortfolios_RemovesUser()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        context.Users.AddRange(admin, regular);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+        var result = await controller.Delete(regular.Id);
+
+        Assert.IsType<NoContentResult>(result);
+        Assert.False(await context.Users.AnyAsync(u => u.Id == regular.Id));
+        Assert.True(await context.Users.AnyAsync(u => u.Id == admin.Id));
+    }
+
+    [Fact]
+    public async Task AdminActions_AreForbiddenForRegularUsers()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        var other = CreateAdaptiveUser(security, "other", "other@example.com", "Password123!");
+        context.Users.AddRange(regular, other);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, regular.Id);
+
+        Assert.IsType<ForbidResult>(await controller.Deactivate(other.Id));
+        Assert.IsType<ForbidResult>(await controller.Activate(other.Id));
+        Assert.IsType<ForbidResult>(await controller.Delete(other.Id));
+    }
+
+    [Fact]
+    public async Task AdminActions_CannotTargetSelfOrAdministrators()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var secondAdmin = CreateAdaptiveUser(security, "GR2", "gr2@example.com", "Password123!");
+        secondAdmin.IsAdmin = true;
+        context.Users.AddRange(admin, secondAdmin);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+
+        var selfDeactivate = Assert.IsType<BadRequestObjectResult>(await controller.Deactivate(admin.Id));
+        Assert.Equal("self", Assert.IsType<UserActionErrorDto>(selfDeactivate.Value).Code);
+
+        var adminDeactivate = Assert.IsType<BadRequestObjectResult>(await controller.Deactivate(secondAdmin.Id));
+        Assert.Equal("admin", Assert.IsType<UserActionErrorDto>(adminDeactivate.Value).Code);
+
+        var selfDelete = Assert.IsType<BadRequestObjectResult>(await controller.Delete(admin.Id));
+        Assert.Equal("self", Assert.IsType<UserActionErrorDto>(selfDelete.Value).Code);
+
+        var adminDelete = Assert.IsType<BadRequestObjectResult>(await controller.Delete(secondAdmin.Id));
+        Assert.Equal("admin", Assert.IsType<UserActionErrorDto>(adminDelete.Value).Code);
+    }
+
+    [Fact]
+    public async Task Deactivate_AlreadyInactive_IsRejected()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        regular.IsActive = false;
+        context.Users.AddRange(admin, regular);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+        var result = await controller.Deactivate(regular.Id);
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal("alreadyInactive", Assert.IsType<UserActionErrorDto>(badRequest.Value).Code);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

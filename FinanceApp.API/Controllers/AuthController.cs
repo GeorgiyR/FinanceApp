@@ -56,6 +56,11 @@ public class AuthController : ControllerBase
             return Unauthorized(InvalidCredentialsMessage);
         }
 
+        if (!user.IsActive)
+        {
+            return Unauthorized(InvalidCredentialsMessage);
+        }
+
         if (!string.IsNullOrWhiteSpace(upgradedHash))
         {
             user.PasswordHash = upgradedHash;

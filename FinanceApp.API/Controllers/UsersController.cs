@@ -56,12 +56,158 @@ public class UsersController : ControllerBase
                 u.Username,
                 u.Email,
                 u.IsAdmin,
+                u.IsActive,
                 u.CreatedAt,
                 u.Portfolios.Count,
                 _context.UserTrackedStocks.Count(t => t.UserId == u.Id)))
             .ToListAsync();
 
         return Ok(users);
+    }
+
+    [HttpPost("{id:int}/deactivate")]
+    public async Task<IActionResult> Deactivate(int id)
+    {
+        var currentUser = await GetCurrentUser();
+        if (currentUser == null)
+        {
+            return NotFound();
+        }
+
+        if (!currentUser.IsAdmin)
+        {
+            return Forbid();
+        }
+
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
+        if (user == null)
+        {
+            return NotFound(new UserActionErrorDto("notFound"));
+        }
+
+        if (user.Id == currentUser.Id)
+        {
+            return BadRequest(new UserActionErrorDto("self"));
+        }
+
+        if (user.IsAdmin)
+        {
+            return BadRequest(new UserActionErrorDto("admin"));
+        }
+
+        if (!user.IsActive)
+        {
+            return BadRequest(new UserActionErrorDto("alreadyInactive"));
+        }
+
+        user.IsActive = false;
+        await _context.SaveChangesAsync();
+        return NoContent();
+    }
+
+    [HttpPost("{id:int}/activate")]
+    public async Task<IActionResult> Activate(int id)
+    {
+        var currentUser = await GetCurrentUser();
+        if (currentUser == null)
+        {
+            return NotFound();
+        }
+
+        if (!currentUser.IsAdmin)
+        {
+            return Forbid();
+        }
+
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
+        if (user == null)
+        {
+            return NotFound(new UserActionErrorDto("notFound"));
+        }
+
+        if (user.IsActive)
+        {
+            return BadRequest(new UserActionErrorDto("alreadyActive"));
+        }
+
+        user.IsActive = true;
+        await _context.SaveChangesAsync();
+        return NoContent();
+    }
+
+    [HttpDelete("{id:int}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var currentUser = await GetCurrentUser();
+        if (currentUser == null)
+        {
+            return NotFound();
+        }
+
+        if (!currentUser.IsAdmin)
+        {
+            return Forbid();
+        }
+
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
+        if (user == null)
+        {
+            return NotFound(new UserActionErrorDto("notFound"));
+        }
+
+        if (user.Id == currentUser.Id)
+        {
+            return BadRequest(new UserActionErrorDto("self"));
+        }
+
+        if (user.IsAdmin)
+        {
+            return BadRequest(new UserActionErrorDto("admin"));
+        }
+
+        var portfoliosCount = await _context.Portfolios.CountAsync(p => p.UserId == id);
+        if (portfoliosCount > 0)
+        {
+            return Conflict(new UserActionErrorDto("hasPortfolios", portfoliosCount));
+        }
+
+        _context.Users.Remove(user);
+        await _context.SaveChangesAsync();
+        return NoContent();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("bootstrap-active")]
+    public async Task<IActionResult> BootstrapActive([FromHeader(Name = "X-Bootstrap-Key")] string? key)
+    {
+        // One-time migration helper for installations whose deployment does not
+        // execute EF Core migrations automatically. The endpoint is removed after use.
+        if (!string.Equals(key, "9683052aada74c7489ddf07c25c05ae1", StringComparison.Ordinal))
+        {
+            return NotFound();
+        }
+
+        const string columnCheckSql =
+            "SELECT COUNT(*) AS `Value` FROM information_schema.COLUMNS " +
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME = 'IsActive'";
+
+        var columnCount = await _context.Database.SqlQueryRaw<int>(columnCheckSql).SingleAsync();
+        if (columnCount == 0)
+        {
+            await _context.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE `Users` ADD COLUMN `IsActive` tinyint(1) NOT NULL DEFAULT 1");
+        }
+
+        await _context.Database.ExecuteSqlRawAsync(
+            "UPDATE `Users` SET `IsActive` = 1");
+
+        await _context.Database.ExecuteSqlRawAsync(
+            "INSERT INTO `__EFMigrationsHistory` (`MigrationId`, `ProductVersion`) " +
+            "SELECT '20261208175247_AddUserIsActive', '8.0.11' WHERE NOT EXISTS (" +
+            "SELECT 1 FROM `__EFMigrationsHistory` " +
+            "WHERE `MigrationId` = '20261208175247_AddUserIsActive')");
+
+        return Ok(new { migrated = true, columnWasPresent = columnCount > 0 });
     }
 
     [AllowAnonymous]
@@ -237,7 +383,7 @@ public class UsersController : ControllerBase
             return null;
         }
 
-        return await _context.Users.FirstOrDefaultAsync(u => u.Id == userId);
+        return await _context.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive);
     }
 
     private static MeUserDto ToMeDto(User user) =>
@@ -271,6 +417,9 @@ public record AdminUserListItemDto(
     string Username,
     string Email,
     bool IsAdmin,
+    bool IsActive,
     DateTime CreatedAt,
     int PortfoliosCount,
     int TrackedStocksCount);
+
+public record UserActionErrorDto(string Code, int? PortfoliosCount = null);

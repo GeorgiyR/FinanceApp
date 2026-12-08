@@ -21,6 +21,13 @@
         </div>
     </div>
 
+    @if (!string.IsNullOrWhiteSpace(_actionMessage))
+    {
+        <div class="portfolio-state @(_actionIsError ? "portfolio-state-error" : "portfolio-state-success")" role="@(_actionIsError ? "alert" : "status")">
+            @_actionMessage
+        </div>
+    }
+
     @if (!string.IsNullOrWhiteSpace(_error))
     {
         <div class="portfolio-state portfolio-state-error" role="alert">
@@ -54,9 +61,11 @@
                         <th>@L.T("users.username")</th>
                         <th>@L.T("users.email")</th>
                         <th>@L.T("users.role")</th>
+                        <th>@L.T("users.status")</th>
                         <th>@L.T("users.created")</th>
                         <th class="numeric">@L.T("users.portfolios")</th>
                         <th class="numeric">@L.T("users.trackedStocks")</th>
+                        <th>@L.T("users.actions")</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -76,9 +85,37 @@
                                     <span>@L.T("users.regular")</span>
                                 }
                             </td>
+                            <td>
+                                @if (user.IsActive)
+                                {
+                                    <span class="directory-count-badge">@L.T("users.active")</span>
+                                }
+                                else
+                                {
+                                    <span class="users-status-inactive">@L.T("users.inactive")</span>
+                                }
+                            </td>
                             <td>@user.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", RussianCulture)</td>
                             <td class="numeric">@user.PortfoliosCount</td>
                             <td class="numeric">@user.TrackedStocksCount</td>
+                            <td>
+                                <div class="users-row-actions">
+                                    <button type="button"
+                                            class="portfolio-refresh-button"
+                                            @onclick="() => SetActiveAsync(user)"
+                                            disabled="@(IsRowLocked(user) || _actionUserId != null)"
+                                            title="@RowLockTitle(user)">
+                                        @(user.IsActive ? L.T("users.deactivate") : L.T("users.activate"))
+                                    </button>
+                                    <button type="button"
+                                            class="portfolio-refresh-button stock-splits-delete"
+                                            @onclick="() => DeleteAsync(user)"
+                                            disabled="@(IsRowLocked(user) || user.PortfoliosCount > 0 || _actionUserId != null)"
+                                            title="@DeleteTitle(user)">
+                                        @L.T("users.delete")
+                                    </button>
+                                </div>
+                            </td>
                         </tr>
                     }
                 </tbody>
@@ -95,6 +132,10 @@
     private bool _forbidden;
     private bool _loginRequired;
     private string? _error;
+    private string? _actionMessage;
+    private bool _actionIsError;
+    private int? _currentUserId;
+    private int? _actionUserId;
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
@@ -133,6 +174,8 @@
                 return;
             }
 
+            _currentUserId = me.Id;
+
             using var response = await client.GetAsync("Users");
             if (response.StatusCode == HttpStatusCode.Forbidden)
             {
@@ -160,6 +203,148 @@
         }
     }
 
+    private async Task SetActiveAsync(UserRowViewModel user)
+    {
+        if (_actionUserId != null)
+        {
+            return;
+        }
+
+        var confirmText = L.T(user.IsActive ? "users.confirmDeactivate" : "users.confirmActivate")
+            .Replace("{0}", user.Username);
+        if (!await JS.InvokeAsync<bool>("confirm", confirmText))
+        {
+            return;
+        }
+
+        await RunActionAsync(
+            user,
+            user.IsActive ? "deactivate" : "activate",
+            user.IsActive ? "users.deactivatedSuccess" : "users.activatedSuccess",
+            delete: false);
+    }
+
+    private async Task DeleteAsync(UserRowViewModel user)
+    {
+        if (_actionUserId != null)
+        {
+            return;
+        }
+
+        if (user.PortfoliosCount > 0)
+        {
+            SetActionMessage(L.T("users.deleteBlocked"), true);
+            return;
+        }
+
+        var confirmText = L.T("users.confirmDelete").Replace("{0}", user.Username);
+        if (!await JS.InvokeAsync<bool>("confirm", confirmText))
+        {
+            return;
+        }
+
+        await RunActionAsync(user, "delete", "users.deletedSuccess", delete: true);
+    }
+
+    private async Task RunActionAsync(UserRowViewModel user, string action, string successKey, bool delete)
+    {
+        _actionUserId = user.Id;
+        _actionMessage = null;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null)
+            {
+                _loginRequired = true;
+                return;
+            }
+
+            using var response = delete
+                ? await client.DeleteAsync($"Users/{user.Id}")
+                : await client.PostAsync($"Users/{user.Id}/{action}", null);
+
+            if (response.IsSuccessStatusCode)
+            {
+                SetActionMessage(L.T(successKey), false);
+                await LoadAsync();
+                return;
+            }
+
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                _forbidden = true;
+                return;
+            }
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _loginRequired = true;
+                return;
+            }
+
+            var actionError = await TryReadActionErrorAsync(response);
+            SetActionMessage(TranslateActionError(actionError), true);
+        }
+        catch (Exception)
+        {
+            SetActionMessage(L.T("users.actionFailed"), true);
+        }
+        finally
+        {
+            _actionUserId = null;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void SetActionMessage(string message, bool isError)
+    {
+        _actionMessage = message;
+        _actionIsError = isError;
+    }
+
+    private string TranslateActionError(UserActionError? error)
+    {
+        var key = error?.Code switch
+        {
+            "self" => "users.error.self",
+            "admin" => "users.error.admin",
+            "alreadyInactive" => "users.error.alreadyInactive",
+            "alreadyActive" => "users.error.alreadyActive",
+            "hasPortfolios" => "users.error.hasPortfolios",
+            "notFound" => "users.error.notFound",
+            _ => null,
+        };
+
+        return key is null ? L.T("users.actionFailed") : L.T(key);
+    }
+
+    private static async Task<UserActionError?> TryReadActionErrorAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            return await response.Content.ReadFromJsonAsync<UserActionError>(JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private bool IsRowLocked(UserRowViewModel user) => user.IsAdmin || user.Id == _currentUserId;
+
+    private string? RowLockTitle(UserRowViewModel user)
+    {
+        if (user.IsAdmin)
+        {
+            return L.T("users.error.admin");
+        }
+
+        return user.Id == _currentUserId ? L.T("users.error.self") : null;
+    }
+
+    private string? DeleteTitle(UserRowViewModel user) =>
+        RowLockTitle(user) ?? (user.PortfoliosCount > 0 ? L.T("users.deleteBlocked") : null);
+
     private async Task<HttpClient?> CreateAuthenticatedClientAsync()
     {
         var module = await JS.InvokeAsync<IJSObjectReference>("import", "./portfolioApi.js");
@@ -179,8 +364,15 @@
         public string Username { get; set; } = string.Empty;
         public string Email { get; set; } = string.Empty;
         public bool IsAdmin { get; set; }
+        public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; }
         public int PortfoliosCount { get; set; }
         public int TrackedStocksCount { get; set; }
+    }
+
+    private sealed class UserActionError
+    {
+        public string Code { get; set; } = string.Empty;
+        public int? PortfoliosCount { get; set; }
     }
 }
