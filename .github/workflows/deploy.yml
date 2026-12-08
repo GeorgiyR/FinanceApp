@@ -32,6 +32,97 @@ jobs:
           ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
+      - name: Apply user admin database migration
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+
+          ssh \
+            -i ~/.ssh/financeapp_deploy \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            deploy@"$DEPLOY_HOST" \
+            'sudo -n bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /var/FinanceApp
+
+          mapfile -t CONN < <(python3 - <<'PY'
+          import json
+
+          with open('FinanceApp.API/appsettings.json', encoding='utf-8') as handle:
+              config = json.load(handle)
+
+          raw = config['ConnectionStrings']['DefaultConnection']
+          values = {}
+          for part in raw.split(';'):
+              if '=' in part:
+                  key, value = part.split('=', 1)
+                  values[key.strip().lower()] = value.strip()
+
+          for key in ('server', 'port', 'user', 'password', 'database'):
+              print(values.get(key, {'server': 'localhost', 'port': '3306', 'user': 'root', 'password': '', 'database': 'financeapp'}[key]))
+          PY
+          )
+
+          DB_HOST="${CONN[0]}"
+          DB_PORT="${CONN[1]}"
+          DB_USER="${CONN[2]}"
+          DB_PASSWORD="${CONN[3]}"
+          DB_NAME="${CONN[4]}"
+
+          if [ "$DB_HOST" = "localhost" ]; then
+            DB_HOST="127.0.0.1"
+          fi
+
+          export MYSQL_PWD="$DB_PASSWORD"
+
+          mysql \
+            --protocol=TCP \
+            --host="$DB_HOST" \
+            --port="$DB_PORT" \
+            --user="$DB_USER" \
+            --database="$DB_NAME" <<'SQL'
+          SET @has_column := (
+              SELECT COUNT(*)
+              FROM information_schema.COLUMNS
+              WHERE TABLE_SCHEMA = DATABASE()
+                AND TABLE_NAME = 'Users'
+                AND COLUMN_NAME = 'IsAdmin'
+          );
+
+          SET @ddl := IF(
+              @has_column = 0,
+              'ALTER TABLE `Users` ADD COLUMN `IsAdmin` tinyint(1) NOT NULL DEFAULT 0',
+              'DO 0'
+          );
+
+          PREPARE stmt FROM @ddl;
+          EXECUTE stmt;
+          DEALLOCATE PREPARE stmt;
+
+          UPDATE `Users` SET `IsAdmin` = 1 WHERE `Username` = 'GR1';
+
+          INSERT INTO `__EFMigrationsHistory` (`MigrationId`, `ProductVersion`)
+          SELECT '20261208154203_AddUserIsAdmin', '8.0.11'
+          WHERE NOT EXISTS (
+              SELECT 1
+              FROM `__EFMigrationsHistory`
+              WHERE `MigrationId` = '20261208154203_AddUserIsAdmin'
+          );
+
+          SELECT
+              COUNT(*) AS gr1_admin_rows,
+              (SELECT COUNT(*) FROM information_schema.COLUMNS
+               WHERE TABLE_SCHEMA = DATABASE()
+                 AND TABLE_NAME = 'Users'
+                 AND COLUMN_NAME = 'IsAdmin') AS is_admin_column
+          FROM `Users`
+          WHERE `Username` = 'GR1' AND `IsAdmin` = 1;
+          SQL
+          REMOTE
+
       - name: Deploy
         shell: bash
         env:
