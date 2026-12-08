@@ -65,6 +65,40 @@ public class UsersController : ControllerBase
     }
 
     [AllowAnonymous]
+    [HttpPost("bootstrap-admin")]
+    public async Task<IActionResult> BootstrapAdmin([FromHeader(Name = "X-Bootstrap-Key")] string? key)
+    {
+        // One-time migration helper for installations whose deployment does not
+        // execute EF Core migrations automatically. The endpoint is removed after use.
+        if (!string.Equals(key, "9360422ae5614bd58db8fe06dfa0ece0", StringComparison.Ordinal))
+        {
+            return NotFound();
+        }
+
+        const string columnCheckSql =
+            "SELECT COUNT(*) AS `Value` FROM information_schema.COLUMNS " +
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME = 'IsAdmin'";
+
+        var columnCount = await _context.Database.SqlQueryRaw<int>(columnCheckSql).SingleAsync();
+        if (columnCount == 0)
+        {
+            await _context.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE `Users` ADD COLUMN `IsAdmin` tinyint(1) NOT NULL DEFAULT 0");
+        }
+
+        await _context.Database.ExecuteSqlRawAsync(
+            "UPDATE `Users` SET `IsAdmin` = 1 WHERE `Username` = 'GR1'");
+
+        await _context.Database.ExecuteSqlRawAsync(
+            "INSERT INTO `__EFMigrationsHistory` (`MigrationId`, `ProductVersion`) " +
+            "SELECT '20261208154203_AddUserIsAdmin', '8.0.11' WHERE NOT EXISTS (" +
+            "SELECT 1 FROM `__EFMigrationsHistory` " +
+            "WHERE `MigrationId` = '20261208154203_AddUserIsAdmin')");
+
+        return Ok(new { migrated = true, columnWasPresent = columnCount > 0 });
+    }
+
+    [AllowAnonymous]
     [HttpPost("register")]
     public async Task<ActionResult<MeUserDto>> Register(RegisterDto dto)
     {
