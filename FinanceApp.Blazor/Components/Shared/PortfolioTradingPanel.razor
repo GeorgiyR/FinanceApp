@@ -59,7 +59,7 @@ else
                             </td>
                             <td class="trading-stock-name">@view.Stock.Name</td>
                             <td class="numeric">@view.Stock.RemainingQuantity.ToString("N0", RussianCulture)</td>
-                            <td class="numeric">@(view.Stock.AverageBuyPrice > 0m ? FormatMoney(view.Stock.AverageBuyPrice) : "—")</td>
+                            <td class="numeric">@(view.Stock.RemainingQuantity > 0m && view.Stock.AverageBuyPrice > 0m ? FormatMoney(view.Stock.AverageBuyPrice) : "")</td>
                             <td class="numeric">@FormatMoney(view.Stock.CurrentPrice)</td>
                             <td class="numeric">@view.SalesCount</td>
                             <td class="numeric @ProfitClass(view.ProfitLoss)">@(view.SalesCount > 0 ? FormatSignedMoney(view.ProfitLoss) : "—")</td>
