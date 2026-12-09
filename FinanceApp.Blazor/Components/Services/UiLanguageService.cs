@@ -419,6 +419,16 @@ public sealed class UiLanguageService
         ["users.error.alreadyActive"] = "Пользователь уже активен.",
         ["users.error.hasPortfolios"] = "Удаление невозможно: у пользователя есть портфели.",
         ["users.error.notFound"] = "Пользователь не найден.",
+        ["users.stockEdit"] = "Редактирование акций",
+        ["users.stockEditAllowed"] = "Разрешено",
+        ["users.stockEditDenied"] = "Запрещено",
+        ["users.allowStockEdit"] = "Разрешить",
+        ["users.denyStockEdit"] = "Запретить",
+        ["users.alwaysAllowed"] = "Всегда разрешено",
+        ["users.confirmAllowStockEdit"] = "Разрешить пользователю {0} редактировать акции?",
+        ["users.confirmDenyStockEdit"] = "Запретить пользователю {0} редактировать акции?",
+        ["users.stockEditAllowedSuccess"] = "Право на редактирование акций выдано.",
+        ["users.stockEditDeniedSuccess"] = "Право на редактирование акций отозвано.",
     };
 
     private static readonly IReadOnlyDictionary<string, string> GermanTexts = new Dictionary<string, string>
@@ -832,6 +842,16 @@ public sealed class UiLanguageService
         ["users.error.alreadyActive"] = "Der Benutzer ist bereits aktiv.",
         ["users.error.hasPortfolios"] = "Löschen nicht möglich: Der Benutzer hat Portfolios.",
         ["users.error.notFound"] = "Benutzer nicht gefunden.",
+        ["users.stockEdit"] = "Aktienbearbeitung",
+        ["users.stockEditAllowed"] = "Erlaubt",
+        ["users.stockEditDenied"] = "Nicht erlaubt",
+        ["users.allowStockEdit"] = "Erlauben",
+        ["users.denyStockEdit"] = "Entziehen",
+        ["users.alwaysAllowed"] = "Immer erlaubt",
+        ["users.confirmAllowStockEdit"] = "Dem Benutzer {0} die Aktienbearbeitung erlauben?",
+        ["users.confirmDenyStockEdit"] = "Dem Benutzer {0} die Aktienbearbeitung entziehen?",
+        ["users.stockEditAllowedSuccess"] = "Aktienbearbeitung wurde erlaubt.",
+        ["users.stockEditDeniedSuccess"] = "Aktienbearbeitung wurde entzogen.",
     };
 
     public string Language { get; private set; } = Russian;

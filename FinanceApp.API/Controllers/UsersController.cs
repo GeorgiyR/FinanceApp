@@ -57,12 +57,43 @@ public class UsersController : ControllerBase
                 u.Email,
                 u.IsAdmin,
                 u.IsActive,
+                u.CanEditStocks,
                 u.CreatedAt,
                 u.Portfolios.Count,
                 _context.UserTrackedStocks.Count(t => t.UserId == u.Id)))
             .ToListAsync();
 
         return Ok(users);
+    }
+
+    [HttpPost("{id:int}/stock-edit-permission")]
+    public async Task<IActionResult> SetStockEditPermission(int id, SetStockEditPermissionDto dto)
+    {
+        var currentUser = await GetCurrentUser();
+        if (currentUser == null)
+        {
+            return NotFound();
+        }
+
+        if (!currentUser.IsAdmin)
+        {
+            return Forbid();
+        }
+
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
+        if (user == null)
+        {
+            return NotFound(new UserActionErrorDto("notFound"));
+        }
+
+        if (user.IsAdmin)
+        {
+            return BadRequest(new UserActionErrorDto("admin"));
+        }
+
+        user.CanEditStocks = dto.Allowed;
+        await _context.SaveChangesAsync();
+        return NoContent();
     }
 
     [HttpPost("{id:int}/deactivate")]
@@ -353,7 +384,7 @@ public class UsersController : ControllerBase
     }
 
     private static MeUserDto ToMeDto(User user) =>
-        new(user.Id, user.Username, user.Email, user.CreatedAt, user.IsAdmin);
+        new(user.Id, user.Username, user.Email, user.CreatedAt, user.IsAdmin, user.IsAdmin || user.CanEditStocks);
 }
 
 public class RegisterDto
@@ -376,7 +407,18 @@ public class ChangePasswordDto
     public string ConfirmPassword { get; set; } = string.Empty;
 }
 
-public record MeUserDto(int Id, string Username, string Email, DateTime CreatedAt, bool IsAdmin);
+public class SetStockEditPermissionDto
+{
+    public bool Allowed { get; set; }
+}
+
+public record MeUserDto(
+    int Id,
+    string Username,
+    string Email,
+    DateTime CreatedAt,
+    bool IsAdmin,
+    bool CanEditStocks);
 
 public record AdminUserListItemDto(
     int Id,
@@ -384,6 +426,7 @@ public record AdminUserListItemDto(
     string Email,
     bool IsAdmin,
     bool IsActive,
+    bool CanEditStocks,
     DateTime CreatedAt,
     int PortfoliosCount,
     int TrackedStocksCount);

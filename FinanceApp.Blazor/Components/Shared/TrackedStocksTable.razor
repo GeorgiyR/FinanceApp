@@ -57,7 +57,10 @@
                                     <div class="tracked-stock-action-buttons">
                                         <button type="button" class="action-icon-button" title="Обновить цену" aria-label="Обновить цену @stock.Ticker" disabled="@(string.IsNullOrWhiteSpace(stock.Ticker) || _refreshingStockId == stock.Id)" @onclick="() => RefreshPriceAsync(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 7.5A6.8 6.8 0 0 0 4.7 5.2L3 7m0 0V3.5M3 7h3.5M3.5 12.5a6.8 6.8 0 0 0 11.8 2.3l1.7-1.8m0 0v3.5m0-3.5h-3.5" /></svg></button>
                                         <button type="button" class="action-icon-button" title="Фундаментальные данные" aria-label="Фундаментальные данные для @stock.Ticker" @onclick="() => OnFundamentals.InvokeAsync(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 0 0 0-15.6Zm0 3.1v.1m0 2.4v5.1" /></svg></button>
-                                        <button type="button" class="action-icon-button" title="Редактировать акцию" aria-label="Редактировать акцию @stock.Ticker" @onclick="() => OnEdit.InvokeAsync(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
+                                        @if (CanEditStocks)
+                                        {
+                                            <button type="button" class="action-icon-button" title="Редактировать акцию" aria-label="Редактировать акцию @stock.Ticker" @onclick="() => OnEdit.InvokeAsync(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
+                                        }
                                     @if (!isProtected)
                                     {
                                         var priority = stock.PurchaseCandidatePriority;
@@ -108,6 +111,7 @@
     [Parameter] public bool PerformanceLoading { get; set; }
     [Parameter] public EventCallback<TrackedStockViewModel> OnRefreshPrice { get; set; }
     [Parameter] public EventCallback<TrackedStockViewModel> OnEdit { get; set; }
+    [Parameter] public bool CanEditStocks { get; set; }
     [Parameter] public EventCallback<TrackedStockViewModel> OnFundamentals { get; set; }
     [Parameter] public EventCallback<TrackedStockViewModel> OnUntrack { get; set; }
     [Parameter] public EventCallback<TrackedStockViewModel> OnCyclePriority { get; set; }

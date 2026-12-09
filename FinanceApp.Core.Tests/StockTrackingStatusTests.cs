@@ -968,8 +968,17 @@ public class StockTrackingStatusTests
     {
         if (!context.Users.Any(x => x.Id == 1))
         {
-            context.Users.Add(new User { Id = 1, Username = "test", NormalizedUsername = "TEST", Email = "test@example.com", NormalizedEmail = "TEST@EXAMPLE.COM", CreatedAt = DateTime.UtcNow });
+            context.Users.Add(new User { Id = 1, Username = "test", NormalizedUsername = "TEST", Email = "test@example.com", NormalizedEmail = "TEST@EXAMPLE.COM", CanEditStocks = true, CreatedAt = DateTime.UtcNow });
             context.SaveChanges();
+        }
+        else
+        {
+            var testUser = context.Users.First(x => x.Id == 1);
+            if (!testUser.CanEditStocks)
+            {
+                testUser.CanEditStocks = true;
+                context.SaveChanges();
+            }
         }
 
         foreach (var stock in context.Stocks.Where(x => x.TrackingStatus == StockTrackingStatus.Tracked).ToList())

@@ -23,7 +23,10 @@
         </div>
         <div class="tracked-stocks-heading-actions">
             <div class="tracked-stocks-header-buttons">
-                <button type="button" class="portfolio-primary-button stocks-add-button" @onclick="OpenStockCreate">＋ @L.T("stocks.add")</button>
+                @if (_canEditStocks)
+                {
+                    <button type="button" class="portfolio-primary-button stocks-add-button" @onclick="OpenStockCreate">＋ @L.T("stocks.add")</button>
+                }
                 <button type="button" class="portfolio-refresh-button" @onclick="RefreshAllPricesAsync" disabled="@(_refreshingAll || _loading || _stocks.Count == 0)">
                     @(_refreshingAll ? $"Обновление {_refreshProgress}/{_stocks.Count}…" : L.T("stocks.refreshPrices"))
                 </button>
@@ -81,7 +84,7 @@
         <TrackedStocksTable Items="@_stocks" Search="@_search" PortfolioStockIds="@_portfolioStockIds" AdvancedFilters="@_advancedFilters"
                             IndustrySectorMap="@_industryToSector" MarketIndexNameById="@_marketIndexNameById" SortMode="@_sortMode" SortDirection="@_sortDirection"
                             PerformanceByStockId="@_performanceByStockId" PerformanceLoading="@_performanceLoading"
-                            OnRefreshPrice="RefreshStockPriceAsync" OnFundamentals="OpenStockFundamentals" OnEdit="OpenStockEdit" OnUntrack="UntrackStockAsync" OnCyclePriority="CyclePriorityAsync" />
+                            OnRefreshPrice="RefreshStockPriceAsync" OnFundamentals="OpenStockFundamentals" OnEdit="OpenStockEdit" OnUntrack="UntrackStockAsync" OnCyclePriority="CyclePriorityAsync" CanEditStocks="@_canEditStocks" />
         @if (!_stocks.Any(MatchesCurrentFilters))
         {
             <div class="portfolio-state">Нет акций по выбранным фильтрам.</div>
@@ -234,6 +237,7 @@
     private bool _permanentDeleteConfirmationOpen;
     private bool _permanentDeleteSaving;
     private string? _permanentDeleteError;
+    private bool _canEditStocks;
 
     private bool IsFrankfurtFilterSelected => _filterDraft.Exchanges.Contains("fra");
     private string AutoRefreshCaption => _autoRefreshSecondsRemaining <= 0
@@ -284,6 +288,10 @@
                 _error = "Войдите в приложение, чтобы увидеть отслеживаемые акции.";
                 return;
             }
+
+            using var meResponse = await client.GetAsync("Users/me");
+            _canEditStocks = meResponse.IsSuccessStatusCode
+                && (await meResponse.Content.ReadFromJsonAsync<MeUserViewModel>(JsonOptions))?.CanEditStocks == true;
 
             using var stocksResponse = await client.GetAsync("Stocks/tracked");
             if (stocksResponse.StatusCode == HttpStatusCode.Unauthorized)
@@ -914,6 +922,7 @@
     }
 
     private enum QuoteRefreshResult { Success, Delayed, MarketClosed, NoEuroPrice, Failed }
+    private sealed class MeUserViewModel { public bool CanEditStocks { get; set; } }
     private sealed class StockEditFormModel
     {
         [Required(ErrorMessage = "Укажите тикер.")]

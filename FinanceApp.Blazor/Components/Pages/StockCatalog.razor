@@ -19,7 +19,10 @@
     <div class="tracked-stocks-heading">
         <div><h1>@L.T("catalog.title")</h1><p>@L.T("catalog.subtitle")</p></div>
         <div class="catalog-heading-actions">
-            <button type="button" class="portfolio-primary-button" @onclick="OpenStockCreate">＋ @L.T("stocks.add")</button>
+            @if (_canEditStocks)
+            {
+                <button type="button" class="portfolio-primary-button" @onclick="OpenStockCreate">＋ @L.T("stocks.add")</button>
+            }
             <button type="button" class="portfolio-refresh-button" @onclick="LoadCatalogAsync" disabled="@_loading">@(_loading ? L.T("nav.loading") : L.T("catalog.refresh"))</button>
         </div>
     </div>
@@ -117,7 +120,10 @@
                                 @if (stock.LiveQuote?.ConversionWarning is not null) { <span class="catalog-no-eur" title="@stock.LiveQuote.ConversionWarning">Нет EUR</span> }
                                 <button type="button" class="action-icon-button" title="Обновить цену" aria-label="Обновить цену @stock.Ticker" disabled="@(_refreshingStockId == stock.Id)" @onclick="() => RefreshStockPriceAsync(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 7.5A6.8 6.8 0 0 0 4.7 5.2L3 7m0 0V3.5M3 7h3.5M3.5 12.5a6.8 6.8 0 0 0 11.8 2.3l1.7-1.8m0 0v3.5m0-3.5h-3.5" /></svg></button>
                                 <button type="button" class="action-icon-button" title="Фундаментальные данные" aria-label="Фундаментальные данные для @stock.Ticker" @onclick="() => OpenFundamentals(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 0 0 0-15.6Zm0 3.1v.1m0 2.4v5.1" /></svg></button>
-                                <button type="button" class="action-icon-button" title="Редактировать акцию" aria-label="Редактировать акцию @stock.Ticker" @onclick="() => OpenStockEdit(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
+                                @if (_canEditStocks)
+                                {
+                                    <button type="button" class="action-icon-button" title="Редактировать акцию" aria-label="Редактировать акцию @stock.Ticker" @onclick="() => OpenStockEdit(stock)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg></button>
+                                }
                                 @if (!isTracked)
                                 {
                                     <button type="button" class="action-icon-button catalog-track-icon" title="Добавить в отслеживаемые" aria-label="Добавить @stock.Ticker в отслеживаемые" disabled="@(_trackingStockId == stock.Id)" @onclick="() => TrackStockAsync(stock)">
@@ -252,6 +258,7 @@
     private bool _createModalOpen;
     private bool _editSaving;
     private string? _editError;
+    private bool _canEditStocks;
     private const int PageSize = 50;
     private bool IsFrankfurtFilterSelected => _filterDraft.Exchanges.Contains("fra");
     private bool IsUsFilterSelected => _filterDraft.Exchanges.Contains("us");
@@ -308,6 +315,11 @@
         {
             using var client = await CreateAuthenticatedClientAsync();
             if (client is null) { _error = "Войдите в приложение, чтобы увидеть список акций."; return; }
+
+            using var meResponse = await client.GetAsync("Users/me");
+            _canEditStocks = meResponse.IsSuccessStatusCode
+                && (await meResponse.Content.ReadFromJsonAsync<MeUserViewModel>(JsonOptions))?.CanEditStocks == true;
+
             using var response = await client.GetAsync("Stocks/catalog");
             if (response.StatusCode == HttpStatusCode.Unauthorized) { _error = "Войдите в приложение, чтобы увидеть список акций."; return; }
             if (!response.IsSuccessStatusCode) { _error = $"Не удалось загрузить список акций (HTTP {(int)response.StatusCode})."; return; }
@@ -757,6 +769,7 @@
             ? $"Нормализовано: {quote.NormalizedCurrentPrice.ToString("N3", RussianCulture)} {quote.NormalizedQuoteCurrency}"
             : null;
     private static PortfolioStockViewModel ToHistoryStock(TrackedStockViewModel stock) => new() { Id = stock.Id, Ticker = stock.Ticker, Name = stock.Name, CommonName = stock.CommonName, Exchange = stock.Exchange, Isin = stock.Isin, FinanzenNetSlug = stock.FinanzenNetSlug, CurrentPrice = stock.CurrentPrice, CurrentPriceChange = stock.CurrentPriceChange, CurrentPriceChangePercent = stock.CurrentPriceChangePercent, CurrentPriceAt = stock.CurrentPriceAt };
+    private sealed class MeUserViewModel { public bool CanEditStocks { get; set; } }
     private sealed class CatalogStockEditModel
     {
         [Required(ErrorMessage = "Укажите тикер.")]

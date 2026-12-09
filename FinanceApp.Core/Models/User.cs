@@ -10,6 +10,7 @@ public class User
     public string PasswordHash { get; set; } = string.Empty;
     public bool IsAdmin { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool CanEditStocks { get; set; }
     public DateTime CreatedAt { get; set; }
     public List<Portfolio> Portfolios { get; set; } = new();
 }

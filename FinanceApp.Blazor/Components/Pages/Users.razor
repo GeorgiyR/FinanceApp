@@ -62,6 +62,7 @@
                         <th>@L.T("users.email")</th>
                         <th>@L.T("users.role")</th>
                         <th>@L.T("users.status")</th>
+                        <th>@L.T("users.stockEdit")</th>
                         <th>@L.T("users.created")</th>
                         <th class="numeric">@L.T("users.portfolios")</th>
                         <th class="numeric">@L.T("users.trackedStocks")</th>
@@ -95,11 +96,35 @@
                                     <span class="users-status-inactive">@L.T("users.inactive")</span>
                                 }
                             </td>
+                            <td>
+                                @if (user.IsAdmin || user.CanEditStocks)
+                                {
+                                    <span class="directory-count-badge">@L.T("users.stockEditAllowed")</span>
+                                }
+                                else
+                                {
+                                    <span class="users-permission-denied">@L.T("users.stockEditDenied")</span>
+                                }
+                            </td>
                             <td>@user.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", RussianCulture)</td>
                             <td class="numeric">@user.PortfoliosCount</td>
                             <td class="numeric">@user.TrackedStocksCount</td>
                             <td>
                                 <div class="users-row-actions">
+                                    @if (user.IsAdmin)
+                                    {
+                                        <span class="users-permission-note">@L.T("users.alwaysAllowed")</span>
+                                    }
+                                    else
+                                    {
+                                        <button type="button"
+                                                class="portfolio-refresh-button"
+                                                @onclick="() => ToggleStockEditAsync(user)"
+                                                disabled="@(_actionUserId != null)"
+                                                title="@L.T(user.CanEditStocks ? "users.denyStockEdit" : "users.allowStockEdit")">
+                                            @L.T(user.CanEditStocks ? "users.denyStockEdit" : "users.allowStockEdit")
+                                        </button>
+                                    }
                                     <button type="button"
                                             class="portfolio-refresh-button"
                                             @onclick="() => SetActiveAsync(user)"
@@ -246,7 +271,35 @@
         await RunActionAsync(user, "delete", "users.deletedSuccess", delete: true);
     }
 
-    private async Task RunActionAsync(UserRowViewModel user, string action, string successKey, bool delete)
+    private async Task ToggleStockEditAsync(UserRowViewModel user)
+    {
+        if (_actionUserId != null)
+        {
+            return;
+        }
+
+        var allowed = !user.CanEditStocks;
+        var confirmText = L.T(allowed ? "users.confirmAllowStockEdit" : "users.confirmDenyStockEdit")
+            .Replace("{0}", user.Username);
+        if (!await JS.InvokeAsync<bool>("confirm", confirmText))
+        {
+            return;
+        }
+
+        await RunActionAsync(
+            user,
+            "stock-edit-permission",
+            allowed ? "users.stockEditAllowedSuccess" : "users.stockEditDeniedSuccess",
+            delete: false,
+            stockEditAllowed: allowed);
+    }
+
+    private async Task RunActionAsync(
+        UserRowViewModel user,
+        string action,
+        string successKey,
+        bool delete,
+        bool? stockEditAllowed = null)
     {
         _actionUserId = user.Id;
         _actionMessage = null;
@@ -261,7 +314,9 @@
 
             using var response = delete
                 ? await client.DeleteAsync($"Users/{user.Id}")
-                : await client.PostAsync($"Users/{user.Id}/{action}", null);
+                : stockEditAllowed is bool allowed
+                    ? await client.PostAsJsonAsync($"Users/{user.Id}/{action}", new { allowed })
+                    : await client.PostAsync($"Users/{user.Id}/{action}", null);
 
             if (response.IsSuccessStatusCode)
             {
@@ -365,6 +420,7 @@
         public string Email { get; set; } = string.Empty;
         public bool IsAdmin { get; set; }
         public bool IsActive { get; set; } = true;
+        public bool CanEditStocks { get; set; }
         public DateTime CreatedAt { get; set; }
         public int PortfoliosCount { get; set; }
         public int TrackedStocksCount { get; set; }

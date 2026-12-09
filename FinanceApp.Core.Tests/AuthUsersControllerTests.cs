@@ -513,6 +513,66 @@ public class AuthUsersControllerTests
         Assert.Equal("alreadyInactive", Assert.IsType<UserActionErrorDto>(badRequest.Value).Code);
     }
 
+    [Fact]
+    public async Task SetStockEditPermission_ByAdmin_TogglesPermission()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        context.Users.AddRange(admin, regular);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, admin.Id);
+
+        var allow = await controller.SetStockEditPermission(regular.Id, new SetStockEditPermissionDto { Allowed = true });
+        Assert.IsType<NoContentResult>(allow);
+        Assert.True((await context.Users.SingleAsync(u => u.Id == regular.Id)).CanEditStocks);
+
+        var deny = await controller.SetStockEditPermission(regular.Id, new SetStockEditPermissionDto { Allowed = false });
+        Assert.IsType<NoContentResult>(deny);
+        Assert.False((await context.Users.SingleAsync(u => u.Id == regular.Id)).CanEditStocks);
+    }
+
+    [Fact]
+    public async Task SetStockEditPermission_IsForbiddenForRegularUsers()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        var other = CreateAdaptiveUser(security, "other", "other@example.com", "Password123!");
+        context.Users.AddRange(regular, other);
+        await context.SaveChangesAsync();
+
+        var controller = CreateUsersController(context, security, regular.Id);
+        var result = await controller.SetStockEditPermission(other.Id, new SetStockEditPermissionDto { Allowed = true });
+
+        Assert.IsType<ForbidResult>(result);
+    }
+
+    [Fact]
+    public async Task GetMe_ExposesEffectiveStockEditPermission()
+    {
+        await using var context = CreateContext();
+        var security = CreateSecurityService();
+        var admin = CreateAdaptiveUser(security, "GR1", "gr1@example.com", "Password123!");
+        admin.IsAdmin = true;
+        var editor = CreateAdaptiveUser(security, "editor", "editor@example.com", "Password123!");
+        editor.CanEditStocks = true;
+        var regular = CreateAdaptiveUser(security, "trader", "trader@example.com", "Password123!");
+        context.Users.AddRange(admin, editor, regular);
+        await context.SaveChangesAsync();
+
+        var adminMe = Assert.IsType<MeUserDto>((await CreateUsersController(context, security, admin.Id).GetMe()).Value);
+        var editorMe = Assert.IsType<MeUserDto>((await CreateUsersController(context, security, editor.Id).GetMe()).Value);
+        var regularMe = Assert.IsType<MeUserDto>((await CreateUsersController(context, security, regular.Id).GetMe()).Value);
+
+        Assert.True(adminMe.CanEditStocks);
+        Assert.True(editorMe.CanEditStocks);
+        Assert.False(regularMe.CanEditStocks);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

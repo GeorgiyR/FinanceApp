@@ -135,6 +135,8 @@ a { color: inherit; text-decoration: none; }
 .portfolio-state-error p { margin: 0 0 14px; }
 .portfolio-state-success { border-color: #c8e6c9; color: #1b5e20; }
 .users-status-inactive { color: #b42318; font-weight: 600; }
+.users-permission-denied { color: #697586; }
+.users-permission-note { color: #2e7d32; font-size: 12px; font-weight: 600; }
 .users-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .users-row-actions .portfolio-refresh-button { padding: 4px 10px; font-size: 12px; }
 .users-row-actions .portfolio-refresh-button:disabled { cursor: not-allowed; opacity: 0.5; }

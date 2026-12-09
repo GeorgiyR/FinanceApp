@@ -3425,6 +3425,49 @@ public class StocksControllerTests
         Assert.Equal("MSFT", Assert.Single(partialItems).Ticker);
     }
 
+    [Fact]
+    public async Task StockMutations_WithoutPermission_AreForbidden()
+    {
+        await using var context = CreateContext();
+        var controller = CreateController(context, canEditStocks: false);
+
+        var create = await controller.Create(new Stock
+        {
+            Ticker = "ABC",
+            Name = "ABC",
+            CommonName = "ABC",
+            Exchange = StockExchanges.Nyse,
+        });
+        Assert.IsType<ForbidResult>(create.Result);
+
+        Assert.IsType<ForbidResult>(await controller.UpdateMetadata(1, new UpdateStockMetadataRequest()));
+        Assert.IsType<ForbidResult>(await controller.Delete(1));
+        Assert.IsType<ForbidResult>(await controller.DeletePermanent(1, null));
+    }
+
+    [Fact]
+    public async Task StockMutations_AsAdmin_DoNotRequireExplicitPermission()
+    {
+        await using var context = CreateContext();
+        var controller = CreateController(context, canEditStocks: false);
+        var user = context.Users.First(x => x.Id == 1);
+        user.IsAdmin = true;
+        await context.SaveChangesAsync();
+
+        Assert.IsType<NotFoundResult>(await controller.UpdateMetadata(999, new UpdateStockMetadataRequest()));
+        Assert.IsType<NotFoundResult>(await controller.Delete(999));
+        Assert.IsType<NotFoundResult>(await controller.DeletePermanent(999, null));
+    }
+
+    [Fact]
+    public async Task StockMutations_WithGrantedPermission_AreAllowed()
+    {
+        await using var context = CreateContext();
+        var controller = CreateController(context, canEditStocks: true);
+
+        Assert.IsType<NotFoundResult>(await controller.Delete(999));
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -3459,9 +3502,13 @@ public class StocksControllerTests
         return context;
     }
 
-    private static StocksController CreateController(AppDbContext context, IStockHistoryService? stockHistoryService = null)
+    private static StocksController CreateController(
+        AppDbContext context,
+        IStockHistoryService? stockHistoryService = null,
+        bool canEditStocks = true)
     {
         SeedTrackedMemberships(context);
+        SetStockEditPermission(context, canEditStocks);
         return new StocksController(
             context,
             stockHistoryService ?? new StubStockHistoryService(),
@@ -3496,6 +3543,18 @@ public class StocksControllerTests
             if (context.UserTrackedStocks.Any(x => x.UserId == 1 && x.StockId == stock.Id)) continue;
             context.UserTrackedStocks.Add(new UserTrackedStock { UserId = 1, StockId = stock.Id, CreatedAtUtc = DateTime.UtcNow });
         }
+        context.SaveChanges();
+    }
+
+    private static void SetStockEditPermission(AppDbContext context, bool canEditStocks)
+    {
+        var user = context.Users.First(x => x.Id == 1);
+        if (user.CanEditStocks == canEditStocks)
+        {
+            return;
+        }
+
+        user.CanEditStocks = canEditStocks;
         context.SaveChanges();
     }
 

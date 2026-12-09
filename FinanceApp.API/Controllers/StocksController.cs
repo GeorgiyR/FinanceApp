@@ -109,6 +109,9 @@ public class StocksController : ControllerBase
 
     private int CurrentUserId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
+    private async Task<bool> HasStockEditPermissionAsync()
+        => await _context.Users.AnyAsync(u => u.Id == CurrentUserId && (u.IsAdmin || u.CanEditStocks));
+
     private IQueryable<int> UserTrackedStockIds(int userId)
         => _context.UserTrackedStocks.Where(x => x.UserId == userId).Select(x => x.StockId);
 
@@ -567,6 +570,8 @@ public class StocksController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<Stock>> Create(Stock stock)
     {
+        if (!await HasStockEditPermissionAsync()) return Forbid();
+
         var validationError = NormalizeAndValidateStock(stock);
         if (validationError != null) return validationError;
 
@@ -670,6 +675,8 @@ public class StocksController : ControllerBase
     [HttpPut("{id}/metadata")]
     public async Task<IActionResult> UpdateMetadata(int id, UpdateStockMetadataRequest request)
     {
+        if (!await HasStockEditPermissionAsync()) return Forbid();
+
         var existing = await _context.Stocks
             .Include(s => s.Sector)
             .Include(s => s.Industry)
@@ -747,6 +754,8 @@ public class StocksController : ControllerBase
         UpdateStockEditRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await HasStockEditPermissionAsync()) return Forbid();
+
         var mutationResult = await ExecuteMutationWithExecutionStrategyAsync(async ct =>
         {
             var stock = await _context.Stocks
@@ -1040,6 +1049,8 @@ public class StocksController : ControllerBase
         UpdateStockIdentityRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (!await HasStockEditPermissionAsync()) return Forbid();
+
         var mutationResult = await ExecuteMutationWithExecutionStrategyAsync(async ct =>
         {
             var stock = await _context.Stocks.FirstOrDefaultAsync(s => s.Id == id, ct);
@@ -1273,6 +1284,8 @@ public class StocksController : ControllerBase
         [FromBody] DeleteStockPermanentRequest? request,
         CancellationToken cancellationToken = default)
     {
+        if (!await HasStockEditPermissionAsync()) return Forbid();
+
         var mutationResult = await ExecuteMutationWithExecutionStrategyAsync(async ct =>
         {
             var stock = await _context.Stocks.FirstOrDefaultAsync(s => s.Id == id, ct);
@@ -1496,6 +1509,8 @@ public class StocksController : ControllerBase
     [HttpDelete("{id}")]
     public async Task<IActionResult> Delete(int id)
     {
+        if (!await HasStockEditPermissionAsync()) return Forbid();
+
         var stock = await _context.Stocks
             .Include(s => s.MarketIndices.Where(x => x.EffectiveTo == null))
             .FirstOrDefaultAsync(s => s.Id == id);
