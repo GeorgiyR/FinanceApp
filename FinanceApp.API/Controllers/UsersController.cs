@@ -96,6 +96,37 @@ public class UsersController : ControllerBase
         return NoContent();
     }
 
+    [AllowAnonymous]
+    [HttpPost("bootstrap-can-edit-stocks")]
+    public async Task<IActionResult> BootstrapCanEditStocks([FromHeader(Name = "X-Bootstrap-Key")] string? key)
+    {
+        // One-time migration helper for installations whose deployment does not
+        // execute EF Core migrations automatically. The endpoint is removed after use.
+        if (!string.Equals(key, "c546fea7609640949cfa663dc62264f0", StringComparison.Ordinal))
+        {
+            return NotFound();
+        }
+
+        const string columnCheckSql =
+            "SELECT COUNT(*) AS `Value` FROM information_schema.COLUMNS " +
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME = 'CanEditStocks'";
+
+        var columnCount = await _context.Database.SqlQueryRaw<int>(columnCheckSql).SingleAsync();
+        if (columnCount == 0)
+        {
+            await _context.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE `Users` ADD COLUMN `CanEditStocks` tinyint(1) NOT NULL DEFAULT 0");
+        }
+
+        await _context.Database.ExecuteSqlRawAsync(
+            "INSERT INTO `__EFMigrationsHistory` (`MigrationId`, `ProductVersion`) " +
+            "SELECT '20261209111501_AddUserCanEditStocks', '8.0.11' WHERE NOT EXISTS (" +
+            "SELECT 1 FROM `__EFMigrationsHistory` " +
+            "WHERE `MigrationId` = '20261209111501_AddUserCanEditStocks')");
+
+        return Ok(new { migrated = true, columnWasPresent = columnCount > 0 });
+    }
+
     [HttpPost("{id:int}/deactivate")]
     public async Task<IActionResult> Deactivate(int id)
     {
