@@ -31,6 +31,11 @@ FRONTEND_SWAPPED=0
 cleanup() {
     rm -rf "$TEMP_API_DIR"
     rm -rf "$TEMP_FRONTEND_DIR"
+
+    # MSBuild and Roslyn build servers inherit the deploy wrapper's flock file
+    # descriptor. If they linger after the build they keep the deploy lock held,
+    # so the next deployment fails immediately. Stop them explicitly.
+    dotnet build-server shutdown >/dev/null 2>&1 || true
 }
 
 rollback() {
