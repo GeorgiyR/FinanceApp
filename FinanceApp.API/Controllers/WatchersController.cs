@@ -397,39 +397,8 @@ public class WatchersController : ControllerBase
         return NoContent();
     }
 
-    private async Task<Dictionary<int, WatcherQuoteSnapshot>> ResolveQuotesAsync(IEnumerable<Stock?> stockRows)
-    {
-        var targets = stockRows
-            .Where(s => s is not null)
-            .Select(s => s!)
-            .GroupBy(s => s.Id)
-            .Select(g => g.First())
-            .ToList();
-
-        if (targets.Count == 0)
-        {
-            return [];
-        }
-
-        var isins = targets
-            .Select(s => WatcherQuoteResolver.NormalizeIsin(s.Isin))
-            .Where(x => x is not null)
-            .Select(x => x!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var listings = new List<Stock>(targets);
-        if (isins.Count > 0)
-        {
-            var stored = await _context.Stocks
-                .AsNoTracking()
-                .Where(s => s.Isin != null && isins.Contains(s.Isin))
-                .ToListAsync();
-            listings.AddRange(stored);
-        }
-
-        return WatcherQuoteResolver.Resolve(targets, listings);
-    }
+    private Task<Dictionary<int, WatcherQuoteSnapshot>> ResolveQuotesAsync(IEnumerable<Stock?> stockRows) =>
+        WatcherQuoteResolver.ResolveAsync(_context, stockRows, HttpContext.RequestAborted);
 
     private IWatcherEvaluator? FindEvaluator(string? type) =>
         _evaluators.FirstOrDefault(e =>

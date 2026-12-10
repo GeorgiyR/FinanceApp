@@ -1,4 +1,6 @@
 using FinanceApp.Core.Models;
+using FinanceApp.Data.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace FinanceApp.API.Services;
 
@@ -103,6 +105,48 @@ public static class WatcherQuoteResolver
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Loads every listing that shares an ISIN with one of <paramref name="stockRows"/> and
+    /// resolves the freshest quote for each target stock. Used by endpoints that need the
+    /// same cross-listing price as the watcher evaluation.
+    /// </summary>
+    public static async Task<Dictionary<int, WatcherQuoteSnapshot>> ResolveAsync(
+        AppDbContext context,
+        IEnumerable<Stock?> stockRows,
+        CancellationToken cancellationToken = default)
+    {
+        var targets = (stockRows ?? [])
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .GroupBy(s => s.Id)
+            .Select(g => g.First())
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            return [];
+        }
+
+        var isins = targets
+            .Select(s => NormalizeIsin(s.Isin))
+            .Where(x => x is not null)
+            .Select(x => x!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var listings = new List<Stock>(targets);
+        if (isins.Count > 0)
+        {
+            var stored = await context.Stocks
+                .AsNoTracking()
+                .Where(s => s.Isin != null && isins.Contains(s.Isin))
+                .ToListAsync(cancellationToken);
+            listings.AddRange(stored);
+        }
+
+        return Resolve(targets, listings);
     }
 
     private static DateTime QuoteTimestamp(Stock stock) =>

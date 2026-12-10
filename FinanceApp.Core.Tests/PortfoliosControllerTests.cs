@@ -217,6 +217,73 @@ public class PortfoliosControllerTests
         Assert.False(portfolio.IsDemo);
     }
 
+    [Fact]
+    public async Task GetById_UsesFreshestQuoteFromAnotherListingWithSameIsin()
+    {
+        await using var context = CreateContext();
+        var now = DateTime.UtcNow;
+        var portfolio = new Portfolio
+        {
+            Id = 30,
+            Name = "Main",
+            UserId = 3,
+            CreatedAt = now,
+        };
+        var frankfurt = new Stock
+        {
+            Id = 31,
+            Ticker = "12DA",
+            Name = "Dell Technologies",
+            CommonName = "Dell",
+            Exchange = StockExchanges.Frankfurt,
+            Isin = "US24703L2025",
+            CurrentPrice = 322.50m,
+            CurrentPriceAt = now.AddHours(-5),
+            UpdatedAt = now.AddHours(-5),
+            TrackingStatus = StockTrackingStatus.Tracked,
+        };
+        var nyse = new Stock
+        {
+            Id = 32,
+            Ticker = "DELL",
+            Name = "Dell Technologies",
+            CommonName = "Dell",
+            Exchange = StockExchanges.Nyse,
+            Isin = "US24703L2025",
+            CurrentPrice = 305.41m,
+            CurrentPriceChange = -2.10m,
+            CurrentPriceChangePercent = -0.68m,
+            CurrentPriceAt = now,
+            UpdatedAt = now,
+            TrackingStatus = StockTrackingStatus.Tracked,
+        };
+
+        context.Portfolios.Add(portfolio);
+        context.Stocks.AddRange(frankfurt, nyse);
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            PortfolioId = portfolio.Id,
+            StockId = frankfurt.Id,
+            Quantity = 10m,
+            BuyPrice = 280m,
+            BoughtAt = now,
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 3);
+        var result = await controller.GetById(portfolio.Id);
+
+        var returned = Assert.IsType<Portfolio>(result.Value);
+        var stock = Assert.Single(returned.Items).Stock;
+        Assert.Equal(305.41m, stock.CurrentPrice);
+        Assert.Equal(-2.10m, stock.CurrentPriceChange);
+        Assert.Equal(nyse.CurrentPriceAt, stock.CurrentPriceAt);
+
+        // The persisted listing quote must not be overwritten by the display overlay.
+        var persisted = await context.Stocks.AsNoTracking().SingleAsync(s => s.Id == frankfurt.Id);
+        Assert.Equal(322.50m, persisted.CurrentPrice);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

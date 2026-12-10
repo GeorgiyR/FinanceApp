@@ -306,15 +306,17 @@ public sealed class StockQuoteRefreshHostedService : BackgroundService
             .Select(x => x.StockId)
             .Distinct();
 
-        // Watchers may follow a security through any listing that shares its ISIN,
-        // so keep those sibling listings fresh too.
+        // Portfolios and watchers may reference a security through one listing while a
+        // sibling listing on another exchange has the freshest quote. Keep every listing
+        // that shares their ISIN up to date so the resolved price is actually current.
         var watchedStockIds = context.PriceWatchers
             .Where(w => w.Status == WatcherStatus.Active && w.IsEnabled)
             .Select(w => w.StockId)
             .Distinct();
 
-        var watchedIsins = context.Stocks
-            .Where(s => watchedStockIds.Contains(s.Id) && s.Isin != null && s.Isin != "")
+        var relevantIsins = context.Stocks
+            .Where(s => (portfolioStockIds.Contains(s.Id) || watchedStockIds.Contains(s.Id))
+                && s.Isin != null && s.Isin != "")
             .Select(s => s.Isin!)
             .Distinct();
 
@@ -322,7 +324,7 @@ public sealed class StockQuoteRefreshHostedService : BackgroundService
             .AsNoTracking()
             .Where(x => x.TrackingStatus == StockTrackingStatus.Tracked
                 || portfolioStockIds.Contains(x.Id)
-                || (x.Isin != null && watchedIsins.Contains(x.Isin)))
+                || (x.Isin != null && relevantIsins.Contains(x.Isin)))
             .OrderBy(x => x.Id)
             .Select(x => new StockQuoteRefreshCandidate(x.Id, x.Ticker, x.Exchange, x.FinanzenNetSlug))
             .ToListAsync(cancellationToken);

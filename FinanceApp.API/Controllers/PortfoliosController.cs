@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using FinanceApp.API.Services;
 using FinanceApp.Data.Data;
 using FinanceApp.Core.Models;
 using System.Security.Claims;
@@ -20,12 +21,16 @@ public class PortfoliosController : ControllerBase
     public async Task<ActionResult<IEnumerable<Portfolio>>> GetAll()
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        return await _context.Portfolios
+        var portfolios = await _context.Portfolios
+            .AsNoTracking()
             .Where(p => p.UserId == userId)
             .Include(p => p.Items)
             .ThenInclude(i => i.Stock)
             .Include(p => p.Orders.Where(o => o.Status == OrderStatus.Pending || o.Status == OrderStatus.Triggered))
             .ToListAsync();
+
+        await ApplyFreshestIsinQuotesAsync(portfolios);
+        return portfolios;
     }
 
     [HttpGet("{id}")]
@@ -33,10 +38,13 @@ public class PortfoliosController : ControllerBase
     {
         var userId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var portfolio = await _context.Portfolios
+            .AsNoTracking()
             .Include(p => p.Items)
             .ThenInclude(i => i.Stock)
             .FirstOrDefaultAsync(p => p.Id == id && p.UserId == userId);
         if (portfolio == null) return NotFound();
+
+        await ApplyFreshestIsinQuotesAsync([portfolio]);
         return portfolio;
     }
 
@@ -161,6 +169,48 @@ public class PortfoliosController : ControllerBase
         _context.Portfolios.Remove(portfolio);
         await _context.SaveChangesAsync();
         return NoContent();
+    }
+
+    /// <summary>
+    /// A position must show the freshest quote of its security, not only the quote of
+    /// the listing linked to the position. The resolved snapshot is applied to the
+    /// in-memory entity graph only (no SaveChanges) so persisted rows stay untouched.
+    /// </summary>
+    private async Task ApplyFreshestIsinQuotesAsync(IReadOnlyCollection<Portfolio> portfolios)
+    {
+        var stocks = portfolios
+            .SelectMany(p => p.Items)
+            .Select(i => i.Stock)
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .GroupBy(s => s.Id)
+            .Select(g => g.First())
+            .ToList();
+
+        if (stocks.Count == 0)
+        {
+            return;
+        }
+
+        var quotes = await WatcherQuoteResolver.ResolveAsync(
+            _context, stocks, HttpContext.RequestAborted);
+
+        foreach (var stock in stocks)
+        {
+            if (!quotes.TryGetValue(stock.Id, out var quote) || quote.Price <= 0m)
+            {
+                continue;
+            }
+
+            stock.CurrentPrice = quote.Price;
+            stock.CurrentPriceChange = quote.Change;
+            stock.CurrentPriceChangePercent = quote.ChangePercent;
+            if (quote.QuoteAt != default)
+            {
+                stock.CurrentPriceAt = quote.QuoteAt;
+            }
+            stock.CurrentPriceIsDelayed = quote.IsDelayed;
+        }
     }
 
     private async Task<TMutationResult> ExecuteMutationWithExecutionStrategyAsync<TMutationResult>(
