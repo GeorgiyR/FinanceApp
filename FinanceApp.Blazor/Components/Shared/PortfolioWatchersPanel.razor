@@ -956,6 +956,14 @@
 
     private void SelectStock(WatcherStockOption stock)
     {
+        if (_groups.Any(g => g.StockId == stock.Id))
+        {
+            _formError = "Для этой акции уже есть блок наблюдения. Откройте его кнопкой «Изменить» в строке акции.";
+            _stockSearchOpen = false;
+            _stockOptions = [];
+            return;
+        }
+
         _form.StockId = stock.Id;
         _form.StockLabel = $"{stock.Ticker} — {stock.Name}";
         _stockSearch = $"{stock.Ticker} — {stock.Name}";

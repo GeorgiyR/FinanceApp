@@ -631,7 +631,9 @@ public sealed class WatcherDto
             Parameters = parameters,
             ReferenceValue = watcher.ReferenceValue,
             CurrentPrice = currentPrice,
-            CurrentPriceChangePercent = quote?.ChangePercent ?? watcher.Stock?.CurrentPriceChangePercent,
+            CurrentPriceChangePercent = quote is not null
+                ? quote.ChangePercent
+                : watcher.Stock?.CurrentPriceChangePercent,
             PositionQuantity = position?.Quantity,
             AverageBuyPrice = position?.BuyPrice,
             TriggeredPrice = watcher.TriggeredPrice,
