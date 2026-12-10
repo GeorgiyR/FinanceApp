@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using FinanceApp.API.Controllers;
 using FinanceApp.API.Services;
 using FinanceApp.Core.Models;
@@ -321,6 +322,187 @@ public class WatcherTests
     }
 
     [Fact]
+    public async Task EvaluationService_SkipsDisabledWatcher()
+    {
+        await using var context = CreateContext();
+        SeedPortfolio(context, currentPrice: 90m, buyPrice: 100m, quantity: 10m);
+        context.PriceWatchers.Add(new PriceWatcher
+        {
+            Id = 1,
+            PortfolioId = 1,
+            StockId = 1,
+            Type = DrawdownPercentWatcherEvaluator.TypeName,
+            ParametersJson = """{"thresholdPercent":10,"referenceType":"AverageBuyPrice"}""",
+            Status = WatcherStatus.Active,
+            IsEnabled = false,
+            CreatedAt = DateTime.UtcNow,
+        });
+        await context.SaveChangesAsync();
+
+        var result = await CreateService(context).RunCycleAsync();
+
+        Assert.Equal(0, result.Selected);
+        Assert.Equal(0, result.Triggered);
+        Assert.Empty(await context.Notifications.ToListAsync());
+        Assert.Equal(WatcherStatus.Active, (await context.PriceWatchers.SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task EvaluationService_UsesNonDelayedSameIsinQuote()
+    {
+        await using var context = CreateContext();
+        SeedPortfolio(context, currentPrice: 90m, buyPrice: 100m, quantity: 0m);
+        await context.SaveChangesAsync();
+
+        var own = await context.Stocks.SingleAsync(s => s.Id == 1);
+        own.CurrentPrice = 90m;
+        own.CurrentPriceIsDelayed = true;
+        own.CurrentPriceAt = DateTime.UtcNow;
+
+        context.Stocks.Add(new Stock
+        {
+            Id = 2,
+            Ticker = "AAPL.DE",
+            Isin = "US0378331005",
+            Name = "Apple Frankfurt",
+            CommonName = "Apple",
+            Exchange = StockExchanges.Frankfurt,
+            CurrentPrice = 80m,
+            CurrentPriceAt = DateTime.UtcNow.AddMinutes(-2),
+            UpdatedAt = DateTime.UtcNow,
+            CurrentPriceIsDelayed = false,
+        });
+
+        context.PriceWatchers.Add(new PriceWatcher
+        {
+            Id = 1,
+            PortfolioId = 1,
+            StockId = 1,
+            Type = PriceTargetWatcherEvaluator.TypeName,
+            ParametersJson = """{"side":"Buy","targetPrice":85}""",
+            Status = WatcherStatus.Active,
+            IsEnabled = true,
+            CreatedAt = DateTime.UtcNow,
+        });
+        await context.SaveChangesAsync();
+
+        var result = await CreateService(context).RunCycleAsync();
+
+        Assert.Equal(1, result.Triggered);
+        var watcher = await context.PriceWatchers.SingleAsync();
+        Assert.Equal(WatcherStatus.Triggered, watcher.Status);
+        Assert.Equal(80m, watcher.TriggeredPrice);
+    }
+
+    [Fact]
+    public void QuoteResolver_PrefersNonDelayedListingAndNormalizesIsin()
+    {
+        var now = DateTime.UtcNow;
+        var own = new Stock
+        {
+            Id = 1,
+            Ticker = "AAPL",
+            Isin = " us0378331005 ",
+            CurrentPrice = 90m,
+            CurrentPriceIsDelayed = true,
+            CurrentPriceAt = now,
+            UpdatedAt = now,
+        };
+        var sibling = new Stock
+        {
+            Id = 2,
+            Ticker = "AAPL.DE",
+            Isin = "US0378331005",
+            CurrentPrice = 80m,
+            CurrentPriceIsDelayed = false,
+            CurrentPriceAt = now.AddMinutes(-5),
+            UpdatedAt = now,
+        };
+
+        var quotes = WatcherQuoteResolver.Resolve([own], [own, sibling]);
+
+        var quote = quotes[1];
+        Assert.Equal(80m, quote.Price);
+        Assert.Equal("AAPL.DE", quote.Ticker);
+        Assert.True(quote.IsCrossListing);
+        Assert.False(quote.IsDelayed);
+    }
+
+    [Fact]
+    public async Task WatchersController_SaveBlock_CreatesEnabledAndSkipsDisabledNewSlots()
+    {
+        await using var context = CreateContext();
+        SeedPortfolio(context, currentPrice: 90m, buyPrice: 100m, quantity: 10m);
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+        var result = await controller.SaveBlock(portfolioId: 1, new SaveWatcherBlockDto
+        {
+            StockId = 1,
+            Conditions =
+            [
+                new SaveWatcherConditionDto
+                {
+                    Type = PriceTargetWatcherEvaluator.TypeName,
+                    IsEnabled = true,
+                    Parameters = Json("""{"side":"Buy","targetPrice":120}"""),
+                },
+                new SaveWatcherConditionDto
+                {
+                    Type = DrawdownPercentWatcherEvaluator.TypeName,
+                    IsEnabled = false,
+                    Parameters = Json("""{"thresholdPercent":10,"referenceType":"FixedPrice","referencePrice":100}"""),
+                },
+            ],
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        var watcher = Assert.Single(await context.PriceWatchers.ToListAsync());
+        Assert.Equal(PriceTargetWatcherEvaluator.TypeName, watcher.Type);
+        Assert.True(watcher.IsEnabled);
+    }
+
+    [Fact]
+    public async Task WatchersController_SaveBlock_DisablesExistingConditionWithoutDeletingIt()
+    {
+        await using var context = CreateContext();
+        SeedPortfolio(context, currentPrice: 90m, buyPrice: 100m, quantity: 10m);
+        context.PriceWatchers.Add(new PriceWatcher
+        {
+            Id = 5,
+            PortfolioId = 1,
+            StockId = 1,
+            Type = PriceTargetWatcherEvaluator.TypeName,
+            ParametersJson = """{"side":"Buy","targetPrice":120}""",
+            Status = WatcherStatus.Active,
+            IsEnabled = true,
+            CreatedAt = DateTime.UtcNow,
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, userId: 1);
+        var result = await controller.SaveBlock(portfolioId: 1, new SaveWatcherBlockDto
+        {
+            StockId = 1,
+            Conditions =
+            [
+                new SaveWatcherConditionDto
+                {
+                    Id = 5,
+                    Type = PriceTargetWatcherEvaluator.TypeName,
+                    IsEnabled = false,
+                    Parameters = Json("""{"side":"Buy","targetPrice":120}"""),
+                },
+            ],
+        });
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        var watcher = await context.PriceWatchers.SingleAsync();
+        Assert.False(watcher.IsEnabled);
+        Assert.Equal(PriceTargetWatcherEvaluator.TypeName, watcher.Type);
+    }
+
+    [Fact]
     public async Task OrderEventNotification_IsCreatedOncePerOrderAndEventType()
     {
         await using var context = CreateContext();
@@ -358,6 +540,9 @@ public class WatcherTests
         Assert.Equal(1, await context.Notifications.CountAsync());
         Assert.Equal(1, await context.NotificationOutbox.CountAsync());
     }
+
+    private static JsonElement Json(string json) =>
+        JsonDocument.Parse(json).RootElement.Clone();
 
     private static AppDbContext CreateContext()
     {

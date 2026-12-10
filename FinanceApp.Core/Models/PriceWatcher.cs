@@ -27,6 +27,12 @@ public class PriceWatcher
 
     public WatcherStatus Status { get; set; } = WatcherStatus.Active;
 
+    /// <summary>
+    /// False when the user temporarily disabled this condition inside a watch block.
+    /// Disabled conditions keep their parameters but are never evaluated.
+    /// </summary>
+    public bool IsEnabled { get; set; } = true;
+
     /// <summary>Type-specific parameters serialized as JSON.</summary>
     public string ParametersJson { get; set; } = "{}";
     public int SchemaVersion { get; set; } = 1;

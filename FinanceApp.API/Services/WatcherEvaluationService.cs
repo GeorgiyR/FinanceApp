@@ -79,7 +79,7 @@ public sealed class WatcherEvaluationService : IWatcherEvaluationService
             var watchers = await _context.PriceWatchers
                 .Include(w => w.Stock)
                 .Include(w => w.Portfolio)
-                .Where(w => w.Status == WatcherStatus.Active)
+                .Where(w => w.Status == WatcherStatus.Active && w.IsEnabled)
                 .OrderBy(w => w.Id)
                 .Take(Math.Max(1, _options.MaxWatchersPerRun))
                 .ToListAsync(cancellationToken);
@@ -113,6 +113,33 @@ public sealed class WatcherEvaluationService : IWatcherEvaluationService
                         };
                     });
 
+            var watcherStocks = watchers
+                .Select(w => w.Stock)
+                .Where(s => s is not null)
+                .Select(s => s!)
+                .GroupBy(s => s.Id)
+                .Select(g => g.First())
+                .ToList();
+
+            var watchedIsins = watcherStocks
+                .Select(s => WatcherQuoteResolver.NormalizeIsin(s.Isin))
+                .Where(x => x is not null)
+                .Select(x => x!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var quoteListings = new List<Stock>(watcherStocks);
+            if (watchedIsins.Count > 0)
+            {
+                var sameIsinListings = await _context.Stocks
+                    .AsNoTracking()
+                    .Where(s => s.Isin != null && watchedIsins.Contains(s.Isin))
+                    .ToListAsync(cancellationToken);
+                quoteListings.AddRange(sameIsinListings);
+            }
+
+            var quoteByStockId = WatcherQuoteResolver.Resolve(watcherStocks, quoteListings);
+
             var evaluatorByType = _evaluators
                 .GroupBy(e => e.Descriptor.Type, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -131,31 +158,34 @@ public sealed class WatcherEvaluationService : IWatcherEvaluationService
 
                 try
                 {
-                    var stock = watcher.Stock;
-                    if (stock is null || stock.CurrentPrice <= 0m)
+                    if (watcher.Stock is null
+                        || !quoteByStockId.TryGetValue(watcher.StockId, out var quote)
+                        || quote.Price <= 0m)
                     {
                         skippedNoQuote++;
                         continue;
                     }
 
-                    var quoteAt = stock.CurrentPriceAt ?? stock.UpdatedAt;
-                    if (quoteAt == default || now - quoteAt > TimeSpan.FromMinutes(_options.MaxQuoteAgeMinutes))
+                    if (quote.QuoteAt == default
+                        || now - quote.QuoteAt > TimeSpan.FromMinutes(_options.MaxQuoteAgeMinutes))
                     {
                         skippedStale++;
                         continue;
                     }
 
-                    if (stock.CurrentPriceIsDelayed)
+                    // Evaluate against the freshest same-ISIN quote while keeping the
+                    // watcher's own ticker/exchange for messages and notifications.
+                    var stock = new Stock
                     {
-                        skippedDelayed++;
-                        continue;
-                    }
-
-                    if (_options.RequireTradingSession && !IsWithinTradingSession(stock.Exchange, now))
-                    {
-                        skippedSession++;
-                        continue;
-                    }
+                        Id = watcher.StockId,
+                        Ticker = watcher.Stock.Ticker,
+                        Exchange = watcher.Stock.Exchange,
+                        CurrentPrice = quote.Price,
+                        CurrentPriceChange = quote.Change,
+                        CurrentPriceChangePercent = quote.ChangePercent,
+                        CurrentPriceAt = quote.QuoteAt,
+                        CurrentPriceIsDelayed = quote.IsDelayed,
+                    };
 
                     if (!evaluatorByType.TryGetValue(watcher.Type, out var evaluator))
                     {
@@ -297,20 +327,4 @@ public sealed class WatcherEvaluationService : IWatcherEvaluationService
         DailyChangePercentWatcherEvaluator.TypeName => "watcher_daily_change",
         _ => "watcher",
     };
-
-    private static bool IsWithinTradingSession(string? exchange, DateTime utcNow)
-    {
-        if (!TradingSessionCalendar.TryGetSessionSpec(exchange, out var spec))
-        {
-            return true;
-        }
-
-        var timeZone = TradingSessionCalendar.TryResolveTimeZone(spec);
-        if (timeZone is null)
-        {
-            return true;
-        }
-
-        return TradingSessionCalendar.IsWithinRegularSession(utcNow, spec, timeZone, out _);
-    }
 }

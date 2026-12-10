@@ -47,11 +47,13 @@ public class WatchersController : ControllerBase
             .ToListAsync();
 
         var positions = await LoadPositionLookupAsync(portfolioId);
+        var quotes = await ResolveQuotesAsync(watchers.Select(w => w.Stock));
 
         return Ok(watchers.Select(w =>
         {
             positions.TryGetValue(w.StockId, out var position);
-            return WatcherDto.FromEntity(w, position);
+            quotes.TryGetValue(w.StockId, out var quote);
+            return WatcherDto.FromEntity(w, position, quote);
         }).ToList());
     }
 
@@ -68,7 +70,9 @@ public class WatchersController : ControllerBase
 
         var positions = await LoadPositionLookupAsync(portfolioId);
         positions.TryGetValue(watcher.StockId, out var position);
-        return Ok(WatcherDto.FromEntity(watcher, position));
+        var quotes = await ResolveQuotesAsync([watcher.Stock]);
+        quotes.TryGetValue(watcher.StockId, out var quote);
+        return Ok(WatcherDto.FromEntity(watcher, position, quote));
     }
 
     [HttpPost]
@@ -97,6 +101,7 @@ public class WatchersController : ControllerBase
             ParametersJson = parametersJson,
             Note = TrimNote(dto.Note),
             Status = WatcherStatus.Active,
+            IsEnabled = true,
             CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
         };
 
@@ -106,8 +111,11 @@ public class WatchersController : ControllerBase
             return BadRequest(validation.Error);
         }
 
+        var quotes = await ResolveQuotesAsync([stock]);
+        quotes.TryGetValue(stock.Id, out var quote);
+
         watcher.UpdatedAt = watcher.CreatedAt;
-        watcher.ReferenceValue = TryResolveInitialReference(watcher, stock, position);
+        watcher.ReferenceValue = TryResolveInitialReference(watcher, stock, position, quote);
 
         _context.PriceWatchers.Add(watcher);
         await _context.SaveChangesAsync();
@@ -116,7 +124,7 @@ public class WatchersController : ControllerBase
         return CreatedAtAction(
             nameof(GetById),
             new { portfolioId, id = watcher.Id },
-            WatcherDto.FromEntity(watcher, position));
+            WatcherDto.FromEntity(watcher, position, quote));
     }
 
     [HttpPut("{id:int}")]
@@ -156,12 +164,148 @@ public class WatchersController : ControllerBase
         watcher.Type = candidate.Type;
         watcher.ParametersJson = candidate.ParametersJson;
         watcher.Note = candidate.Note;
-        watcher.ReferenceValue = TryResolveInitialReference(watcher, watcher.Stock, position);
+        if (dto.IsEnabled is bool isEnabled)
+        {
+            watcher.IsEnabled = isEnabled;
+        }
+        var quotes = await ResolveQuotesAsync([watcher.Stock]);
+        quotes.TryGetValue(watcher.StockId, out var quote);
+        watcher.ReferenceValue = TryResolveInitialReference(watcher, watcher.Stock, position, quote);
         watcher.UpdatedAt = _timeProvider.GetUtcNow().UtcDateTime;
 
         await _context.SaveChangesAsync();
 
-        return Ok(WatcherDto.FromEntity(watcher, position));
+        return Ok(WatcherDto.FromEntity(watcher, position, quote));
+    }
+
+    [HttpPut("block")]
+    public async Task<ActionResult<IReadOnlyList<WatcherDto>>> SaveBlock(int portfolioId, SaveWatcherBlockDto dto)
+    {
+        if (!await PortfolioBelongsToUser(portfolioId)) return NotFound();
+
+        var stock = await _context.Stocks
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == dto.StockId);
+        if (stock is null) return BadRequest("Акция не найдена.");
+
+        var position = await LoadPositionAsync(portfolioId, dto.StockId);
+        var existing = await _context.PriceWatchers
+            .Where(w => w.PortfolioId == portfolioId && w.StockId == dto.StockId)
+            .ToListAsync();
+        var existingById = existing.ToDictionary(w => w.Id);
+
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var stockQuotes = await ResolveQuotesAsync([stock]);
+        stockQuotes.TryGetValue(stock.Id, out var stockQuote);
+
+        foreach (var condition in dto.Conditions ?? [])
+        {
+            if (!TryNormalizeType(condition.Type, out var type))
+            {
+                // An unknown legacy condition can be kept as-is when it already exists,
+                // but it can never be created from the block dialog.
+                if (condition.Id is int legacyId
+                    && existingById.TryGetValue(legacyId, out var legacy)
+                    && legacy.StockId == dto.StockId)
+                {
+                    legacy.IsEnabled = condition.IsEnabled;
+                    legacy.UpdatedAt = now;
+                }
+                continue;
+            }
+
+            var evaluator = FindEvaluator(type);
+            if (evaluator is null)
+            {
+                continue;
+            }
+
+            if (condition.Id is int existingId)
+            {
+                if (!existingById.TryGetValue(existingId, out var watcher)
+                    || watcher.StockId != dto.StockId)
+                {
+                    continue;
+                }
+
+                var parametersJson = condition.Parameters?.GetRawText() ?? watcher.ParametersJson;
+                var typeChanged = !string.Equals(watcher.Type, evaluator.Descriptor.Type, StringComparison.OrdinalIgnoreCase);
+                var parametersChanged = !string.Equals(watcher.ParametersJson, parametersJson, StringComparison.Ordinal);
+
+                var candidate = new PriceWatcher
+                {
+                    PortfolioId = portfolioId,
+                    StockId = watcher.StockId,
+                    Type = evaluator.Descriptor.Type,
+                    ParametersJson = parametersJson,
+                    Note = condition.Note is null ? watcher.Note : TrimNote(condition.Note),
+                    Status = watcher.Status,
+                };
+
+                // Disabled conditions are allowed to keep incomplete parameters; they are not evaluated.
+                if (condition.IsEnabled)
+                {
+                    var validation = evaluator.Validate(candidate, position);
+                    if (!validation.IsValid)
+                    {
+                        return BadRequest(validation.Error);
+                    }
+                }
+
+                watcher.Type = candidate.Type;
+                watcher.ParametersJson = candidate.ParametersJson;
+                watcher.Note = candidate.Note;
+                watcher.IsEnabled = condition.IsEnabled;
+                if (condition.IsEnabled && (typeChanged || parametersChanged))
+                {
+                    watcher.ReferenceValue = TryResolveInitialReference(watcher, stock, position, stockQuote);
+                }
+                watcher.UpdatedAt = now;
+                continue;
+            }
+
+            if (!condition.IsEnabled)
+            {
+                // New disabled slots are not persisted; the user can enable them later.
+                continue;
+            }
+
+            var newWatcher = new PriceWatcher
+            {
+                PortfolioId = portfolioId,
+                StockId = dto.StockId,
+                Type = evaluator.Descriptor.Type,
+                ParametersJson = condition.Parameters?.GetRawText() ?? "{}",
+                Note = TrimNote(condition.Note),
+                Status = WatcherStatus.Active,
+                IsEnabled = true,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+
+            var newValidation = evaluator.Validate(newWatcher, position);
+            if (!newValidation.IsValid)
+            {
+                return BadRequest(newValidation.Error);
+            }
+
+            newWatcher.ReferenceValue = TryResolveInitialReference(newWatcher, stock, position, stockQuote);
+            _context.PriceWatchers.Add(newWatcher);
+        }
+
+        await _context.SaveChangesAsync();
+
+        var all = await _context.PriceWatchers
+            .AsNoTracking()
+            .Where(w => w.PortfolioId == portfolioId && w.StockId == dto.StockId)
+            .Include(w => w.Stock)
+            .OrderBy(w => w.Id)
+            .ToListAsync();
+
+        var quotesForBlock = await ResolveQuotesAsync(all.Select(w => w.Stock));
+        quotesForBlock.TryGetValue(dto.StockId, out var blockQuote);
+
+        return Ok(all.Select(w => WatcherDto.FromEntity(w, position, blockQuote)).ToList());
     }
 
     [HttpPost("{id:int}/reset")]
@@ -183,11 +327,13 @@ public class WatchersController : ControllerBase
         watcher.UpdatedAt = _timeProvider.GetUtcNow().UtcDateTime;
 
         var position = await LoadPositionAsync(portfolioId, watcher.StockId);
-        watcher.ReferenceValue = TryResolveInitialReference(watcher, watcher.Stock, position);
+        var quotes = await ResolveQuotesAsync([watcher.Stock]);
+        quotes.TryGetValue(watcher.StockId, out var quote);
+        watcher.ReferenceValue = TryResolveInitialReference(watcher, watcher.Stock, position, quote);
 
         await _context.SaveChangesAsync();
 
-        return Ok(WatcherDto.FromEntity(watcher, position));
+        return Ok(WatcherDto.FromEntity(watcher, position, quote));
     }
 
     [HttpPost("{id:int}/pause")]
@@ -205,7 +351,9 @@ public class WatchersController : ControllerBase
         await _context.SaveChangesAsync();
 
         var position = await LoadPositionAsync(portfolioId, watcher.StockId);
-        return Ok(WatcherDto.FromEntity(watcher, position));
+        var quotes = await ResolveQuotesAsync([watcher.Stock]);
+        quotes.TryGetValue(watcher.StockId, out var quote);
+        return Ok(WatcherDto.FromEntity(watcher, position, quote));
     }
 
     [HttpPost("{id:int}/resume")]
@@ -226,11 +374,13 @@ public class WatchersController : ControllerBase
         watcher.UpdatedAt = _timeProvider.GetUtcNow().UtcDateTime;
 
         var position = await LoadPositionAsync(portfolioId, watcher.StockId);
-        watcher.ReferenceValue = TryResolveInitialReference(watcher, watcher.Stock, position);
+        var quotes = await ResolveQuotesAsync([watcher.Stock]);
+        quotes.TryGetValue(watcher.StockId, out var quote);
+        watcher.ReferenceValue = TryResolveInitialReference(watcher, watcher.Stock, position, quote);
 
         await _context.SaveChangesAsync();
 
-        return Ok(WatcherDto.FromEntity(watcher, position));
+        return Ok(WatcherDto.FromEntity(watcher, position, quote));
     }
 
     [HttpDelete("{id:int}")]
@@ -247,9 +397,50 @@ public class WatchersController : ControllerBase
         return NoContent();
     }
 
+    private async Task<Dictionary<int, WatcherQuoteSnapshot>> ResolveQuotesAsync(IEnumerable<Stock?> stockRows)
+    {
+        var targets = stockRows
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .GroupBy(s => s.Id)
+            .Select(g => g.First())
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            return [];
+        }
+
+        var isins = targets
+            .Select(s => WatcherQuoteResolver.NormalizeIsin(s.Isin))
+            .Where(x => x is not null)
+            .Select(x => x!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var listings = new List<Stock>(targets);
+        if (isins.Count > 0)
+        {
+            var stored = await _context.Stocks
+                .AsNoTracking()
+                .Where(s => s.Isin != null && isins.Contains(s.Isin))
+                .ToListAsync();
+            listings.AddRange(stored);
+        }
+
+        return WatcherQuoteResolver.Resolve(targets, listings);
+    }
+
     private IWatcherEvaluator? FindEvaluator(string? type) =>
         _evaluators.FirstOrDefault(e =>
             string.Equals(e.Descriptor.Type, type?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private bool TryNormalizeType(string? type, out string normalized)
+    {
+        var evaluator = FindEvaluator(type);
+        normalized = evaluator?.Descriptor.Type ?? string.Empty;
+        return evaluator is not null;
+    }
 
     private async Task<PortfolioItem?> LoadPositionAsync(int portfolioId, int stockId)
     {
@@ -300,7 +491,8 @@ public class WatchersController : ControllerBase
     private static decimal? TryResolveInitialReference(
         PriceWatcher watcher,
         Stock? stock,
-        PortfolioItem? position)
+        PortfolioItem? position,
+        WatcherQuoteSnapshot? quote = null)
     {
         if (!WatcherParameters.TryParse(watcher.ParametersJson, out var root, out _))
         {
@@ -324,7 +516,8 @@ public class WatchersController : ControllerBase
 
             if (referenceType == DrawdownPercentWatcherEvaluator.MaxSinceCreatedReference)
             {
-                return stock?.CurrentPrice > 0m ? stock.CurrentPrice : null;
+                var price = quote is { Price: > 0m } ? quote.Price : stock?.CurrentPrice ?? 0m;
+                return price > 0m ? price : null;
             }
         }
 
@@ -357,6 +550,22 @@ public sealed class UpdateWatcherDto
     public string? Type { get; set; }
     public JsonElement? Parameters { get; set; }
     public string? Note { get; set; }
+    public bool? IsEnabled { get; set; }
+}
+
+public sealed class SaveWatcherBlockDto
+{
+    public int StockId { get; set; }
+    public List<SaveWatcherConditionDto>? Conditions { get; set; }
+}
+
+public sealed class SaveWatcherConditionDto
+{
+    public int? Id { get; set; }
+    public string Type { get; set; } = string.Empty;
+    public bool IsEnabled { get; set; } = true;
+    public JsonElement? Parameters { get; set; }
+    public string? Note { get; set; }
 }
 
 public sealed class WatcherDto
@@ -366,11 +575,14 @@ public sealed class WatcherDto
     public int StockId { get; init; }
     public string? StockTicker { get; init; }
     public string? StockName { get; init; }
+    public string? StockIsin { get; init; }
     public string Type { get; init; } = string.Empty;
     public string Status { get; init; } = string.Empty;
+    public bool IsEnabled { get; init; }
     public JsonElement Parameters { get; init; }
     public decimal? ReferenceValue { get; init; }
     public decimal? CurrentPrice { get; init; }
+    public decimal? CurrentPriceChangePercent { get; init; }
     public decimal? PositionQuantity { get; init; }
     public decimal? AverageBuyPrice { get; init; }
     public decimal? TriggeredPrice { get; init; }
@@ -380,8 +592,16 @@ public sealed class WatcherDto
     public DateTime CreatedAt { get; init; }
     public DateTime? UpdatedAt { get; init; }
     public DateTime? LastEvaluatedAt { get; init; }
+    public string? QuoteTicker { get; init; }
+    public string? QuoteExchange { get; init; }
+    public DateTime? QuoteAt { get; init; }
+    public bool QuoteIsDelayed { get; init; }
+    public bool QuoteIsCrossListing { get; init; }
 
-    public static WatcherDto FromEntity(PriceWatcher watcher, PortfolioItem? position)
+    public static WatcherDto FromEntity(
+        PriceWatcher watcher,
+        PortfolioItem? position,
+        WatcherQuoteSnapshot? quote = null)
     {
         JsonElement parameters;
         try
@@ -395,6 +615,8 @@ public sealed class WatcherDto
             parameters = JsonDocument.Parse("{}").RootElement.Clone();
         }
 
+        var currentPrice = quote is { Price: > 0m } ? quote.Price : watcher.Stock?.CurrentPrice;
+
         return new WatcherDto
         {
             Id = watcher.Id,
@@ -402,11 +624,14 @@ public sealed class WatcherDto
             StockId = watcher.StockId,
             StockTicker = watcher.Stock?.Ticker,
             StockName = watcher.Stock?.Name,
+            StockIsin = watcher.Stock?.Isin,
             Type = watcher.Type,
             Status = watcher.Status.ToString(),
+            IsEnabled = watcher.IsEnabled,
             Parameters = parameters,
             ReferenceValue = watcher.ReferenceValue,
-            CurrentPrice = watcher.Stock?.CurrentPrice,
+            CurrentPrice = currentPrice,
+            CurrentPriceChangePercent = quote?.ChangePercent ?? watcher.Stock?.CurrentPriceChangePercent,
             PositionQuantity = position?.Quantity,
             AverageBuyPrice = position?.BuyPrice,
             TriggeredPrice = watcher.TriggeredPrice,
@@ -416,6 +641,11 @@ public sealed class WatcherDto
             CreatedAt = watcher.CreatedAt,
             UpdatedAt = watcher.UpdatedAt,
             LastEvaluatedAt = watcher.LastEvaluatedAt,
+            QuoteTicker = quote?.Ticker ?? watcher.Stock?.Ticker,
+            QuoteExchange = quote?.Exchange ?? watcher.Stock?.Exchange,
+            QuoteAt = quote is null || quote.QuoteAt == default ? null : quote.QuoteAt,
+            QuoteIsDelayed = quote?.IsDelayed ?? watcher.Stock?.CurrentPriceIsDelayed ?? false,
+            QuoteIsCrossListing = quote?.IsCrossListing ?? false,
         };
     }
 }

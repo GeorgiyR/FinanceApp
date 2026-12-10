@@ -12,11 +12,11 @@
 <section class="orders-panel watchers-panel">
     <div class="orders-toolbar">
         <div class="orders-toolbar-info">
-            <span class="watchers-hint">Наблюдение только уведомляет и не создаёт ордера.</span>
+            <span class="watchers-hint">Одна акция — один блок. Наблюдение только уведомляет и не создаёт ордера.</span>
         </div>
         <div class="orders-toolbar-actions">
             <button type="button" class="portfolio-refresh-button" @onclick="LoadAsync" disabled="@_loading">Обновить</button>
-            <button type="button" class="portfolio-primary-button" @onclick="OpenCreate" disabled="@(_types.Count == 0)">Добавить наблюдение</button>
+            <button type="button" class="portfolio-primary-button" @onclick="OpenCreate" disabled="@(_types.Count == 0)">Добавить акцию</button>
         </div>
     </div>
 
@@ -24,13 +24,13 @@
     {
         <div class="portfolio-state portfolio-state-error" role="alert">@_error</div>
     }
-    else if (_loading && _watchers.Count == 0)
+    else if (_loading && _groups.Count == 0)
     {
         <div class="portfolio-state">Загрузка наблюдений…</div>
     }
-    else if (_watchers.Count == 0)
+    else if (_groups.Count == 0)
     {
-        <div class="portfolio-state">Пока нет наблюдений. Добавьте правило для цены, просадки или дневного изменения.</div>
+        <div class="portfolio-state">Пока нет наблюдений. Добавьте акцию и включите нужные условия.</div>
     }
     else
     {
@@ -39,64 +39,115 @@
             <div class="portfolio-refresh-notice" role="status">@_actionMessage</div>
         }
 
-        <div class="watchers-table-wrap">
-            <table class="positions-table watchers-table">
-                <thead>
-                    <tr>
-                        <th>Акция</th>
-                        <th>Тип</th>
-                        <th>Условие</th>
-                        <th class="numeric">Текущая</th>
-                        <th class="numeric">Опорная</th>
-                        <th>Статус</th>
-                        <th>Сработало</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var watcher in _watchers)
-                    {
-                        <tr class="@($"watcher-row-{watcher.Status.ToLowerInvariant()}")">
-                            <td>
-                                <strong>@watcher.StockTicker</strong>
-                                <div class="watcher-stock-name">@watcher.StockName</div>
-                            </td>
-                            <td>@TypeLabel(watcher.Type)</td>
-                            <td>@ConditionSummary(watcher)</td>
-                            <td class="numeric">@FormatMoney(watcher.CurrentPrice)</td>
-                            <td class="numeric">@FormatMoney(watcher.ReferenceValue)</td>
-                            <td><span class="@StatusClass(watcher.Status)">@StatusLabel(watcher.Status)</span></td>
-                            <td>
-                                @if (watcher.TriggeredAt is DateTime triggeredAt)
+        <div class="watchers-groups">
+            @foreach (var group in _groups)
+            {
+                <article class="watcher-group">
+                    <div class="watcher-group-head">
+                        <div class="watcher-group-identity">
+                            <div class="watcher-group-title">
+                                <strong>@group.Ticker</strong>
+                                @if (!string.IsNullOrWhiteSpace(group.QuoteExchange))
                                 {
-                                    <div>@triggeredAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", RussianCulture)</div>
-                                    <div class="watcher-triggered-price">@FormatMoney(watcher.TriggeredPrice)</div>
+                                    <span class="watcher-exchange-badge">@group.QuoteExchange</span>
                                 }
-                                else
+                            </div>
+                            <div class="watcher-stock-name">
+                                @group.Name
+                                @if (!string.IsNullOrWhiteSpace(group.Isin))
                                 {
-                                    <span>—</span>
+                                    <span class="watcher-isin">@group.Isin</span>
                                 }
-                            </td>
-                            <td class="watcher-actions">
-                                @if (watcher.Status == "Active")
+                            </div>
+                        </div>
+
+                        <div class="watcher-group-price">
+                            <div class="watcher-price-value">@FormatMoney(group.CurrentPrice)</div>
+                            <div class="@ChangeClass(group.CurrentPriceChangePercent)">@FormatPercent(group.CurrentPriceChangePercent)</div>
+                            <div class="watcher-quote-source">@QuoteSource(group)</div>
+                            @if (group.QuoteIsDelayed)
+                            {
+                                <span class="watcher-quote-flag">задержанная котировка</span>
+                            }
+                            else if (group.QuoteIsCrossListing)
+                            {
+                                <span class="watcher-quote-flag">цена с другой площадки по ISIN</span>
+                            }
+                        </div>
+
+                        <div class="watcher-group-position">
+                            @if (group.PositionQuantity is decimal quantity && quantity > 0m)
+                            {
+                                <div>@FormatQuantity(quantity) шт. в портфеле</div>
+                                @if (group.AverageBuyPrice is decimal avg)
                                 {
-                                    <button type="button" class="watcher-action-button" @onclick="() => PauseAsync(watcher)" disabled="@_busy">Пауза</button>
+                                    <div class="watcher-stock-name">средняя @FormatMoney(avg)</div>
                                 }
-                                else if (watcher.Status == "Paused")
-                                {
-                                    <button type="button" class="watcher-action-button" @onclick="() => ResumeAsync(watcher)" disabled="@_busy">Возобновить</button>
-                                }
-                                @if (watcher.Status is "Triggered" or "Paused")
-                                {
-                                    <button type="button" class="watcher-action-button" @onclick="() => ResetAsync(watcher)" disabled="@_busy">Сбросить</button>
-                                }
-                                <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(watcher)" disabled="@_busy">Изменить</button>
-                                <button type="button" class="watcher-action-button watcher-action-danger" @onclick="() => DeleteAsync(watcher)" disabled="@_busy">Удалить</button>
-                            </td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+                            }
+                            else
+                            {
+                                <span class="watcher-stock-name">вне портфеля</span>
+                            }
+                        </div>
+
+                        <div class="watcher-group-status">
+                            <span class="@AggregateStatusClass(group.AggregateStatus)">@AggregateStatusLabel(group.AggregateStatus)</span>
+                        </div>
+                    </div>
+
+                    <div class="watcher-group-conditions">
+                        @foreach (var condition in group.Conditions)
+                        {
+                            <div class="watcher-condition @(condition.IsEnabled ? string.Empty : "is-disabled")">
+                                <label class="watcher-condition-toggle" title="Включить или выключить условие">
+                                    <input type="checkbox" checked="@condition.IsEnabled" disabled="@_busy"
+                                           @onchange="e => ToggleConditionAsync(group, condition, e)" />
+                                </label>
+                                <div class="watcher-condition-body">
+                                    <div class="watcher-condition-title">
+                                        <span class="watcher-condition-type">@TypeLabel(condition.Type)</span>
+                                        <span>@ConditionSummary(condition)</span>
+                                    </div>
+                                    <div class="watcher-condition-meta">
+                                        @if (condition.TriggeredAt is DateTime triggeredAt)
+                                        {
+                                            <span>Сработало @triggeredAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm", RussianCulture) · @FormatMoney(condition.TriggeredPrice)</span>
+                                        }
+                                        @if (condition.ReferenceValue is decimal reference)
+                                        {
+                                            <span>Опорная: @FormatMoney(reference)</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(condition.Note))
+                                        {
+                                            <span class="watcher-condition-note">@condition.Note</span>
+                                        }
+                                    </div>
+                                </div>
+                                <span class="@(condition.IsEnabled ? StatusClass(condition.Status) : "watcher-status watcher-status-disabled")">
+                                    @ConditionStatusLabel(condition)
+                                </span>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="watcher-group-actions">
+                        <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(group)" disabled="@_busy">Изменить</button>
+                        @if (HasActive(group))
+                        {
+                            <button type="button" class="watcher-action-button" @onclick="() => PauseGroupAsync(group)" disabled="@_busy">Пауза</button>
+                        }
+                        @if (HasPaused(group))
+                        {
+                            <button type="button" class="watcher-action-button" @onclick="() => ResumeGroupAsync(group)" disabled="@_busy">Возобновить</button>
+                        }
+                        @if (HasResettable(group))
+                        {
+                            <button type="button" class="watcher-action-button" @onclick="() => ResetGroupAsync(group)" disabled="@_busy">Сбросить</button>
+                        }
+                        <button type="button" class="watcher-action-button watcher-action-danger" @onclick="() => DeleteGroupAsync(group)" disabled="@_busy">Удалить</button>
+                    </div>
+                </article>
+            }
         </div>
     }
 </section>
@@ -105,7 +156,7 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseDialog">
         <section class="action-dialog watcher-dialog" role="dialog" aria-modal="true" aria-labelledby="watcher-dialog-title" @onclick:stopPropagation>
-            <h2 id="watcher-dialog-title">@(_editingWatcherId is null ? "Новое наблюдение" : "Изменить наблюдение")</h2>
+            <h2 id="watcher-dialog-title">@(_editingStockId is null ? "Новое наблюдение" : "Наблюдение")</h2>
             @if (!string.IsNullOrWhiteSpace(_formError))
             {
                 <div class="login-error" role="alert">@_formError</div>
@@ -113,7 +164,7 @@
 
             <div class="login-field stock-autocomplete-field">
                 <label for="watcher-stock-search">Акция</label>
-                @if (_editingWatcherId is not null)
+                @if (_editingStockId is not null)
                 {
                     <div class="transaction-selected-stock">@_form.StockLabel</div>
                 }
@@ -162,71 +213,87 @@
                 }
             </div>
 
-            <div class="login-field">
-                <label for="watcher-type">Тип наблюдения</label>
-                <select id="watcher-type" value="@_form.Type" @onchange="OnTypeChanged" disabled="@(_editingWatcherId is not null)">
-                    @foreach (var type in _types)
-                    {
-                        <option value="@type.Type">@type.Name</option>
-                    }
-                </select>
-                @if (SelectedType is { } selectedType)
+            <div class="watcher-slots">
+                @foreach (var slot in _slots)
                 {
-                    <div class="watcher-type-description">@selectedType.Description</div>
-                }
-            </div>
+                    <div class="watcher-slot @(slot.IsEnabled ? "is-enabled" : "is-off")">
+                        <div class="watcher-slot-head">
+                            <label class="watcher-slot-toggle">
+                                <input type="checkbox" checked="@slot.IsEnabled" @onchange="e => OnSlotEnabledChanged(slot, e)" />
+                                <span>@slot.Label</span>
+                            </label>
+                            @if (slot.Exists)
+                            {
+                                <span class="@(slot.IsEnabled ? StatusClass(slot.Status) : "watcher-status watcher-status-disabled")">
+                                    @(slot.IsEnabled ? StatusLabel(slot.Status) : "Выключено")
+                                </span>
+                            }
+                            else if (slot.IsEnabled)
+                            {
+                                <span class="watcher-slot-new">новое условие</span>
+                            }
+                        </div>
 
-            @if (SelectedType is { } currentType)
-            {
-                @foreach (var parameter in currentType.Parameters)
-                {
-                    <div class="login-field">
-                        <label for="@($"watcher-param-{parameter.Name}")">@parameter.Label</label>
-                        @if (parameter.ValueType.StartsWith("select:", StringComparison.Ordinal))
+                        @if (slot.IsEnabled || slot.Exists)
                         {
-                            <select id="@($"watcher-param-{parameter.Name}")"
-                                    value="@GetParameter(parameter.Name)"
-                                    @onchange="e => SetParameter(parameter.Name, e.Value?.ToString())">
-                                @if (!parameter.Required)
+                            <div class="watcher-slot-body">
+                                @foreach (var parameter in slot.EditableParameters)
                                 {
-                                    <option value="">По умолчанию</option>
+                                    <div class="login-field watcher-slot-field">
+                                        <label for="@($"watcher-slot-{slot.Key}-{parameter.Name}")">@parameter.Label</label>
+                                        @if (parameter.ValueType.StartsWith("select:", StringComparison.Ordinal))
+                                        {
+                                            <select id="@($"watcher-slot-{slot.Key}-{parameter.Name}")"
+                                                    value="@GetSlotParameter(slot, parameter.Name)"
+                                                    disabled="@(!slot.IsEnabled)"
+                                                    @onchange="e => SetSlotParameter(slot, parameter.Name, e.Value?.ToString())">
+                                                @if (!parameter.Required)
+                                                {
+                                                    <option value="">По умолчанию</option>
+                                                }
+                                                @foreach (var option in SelectOptions(parameter.ValueType))
+                                                {
+                                                    <option value="@option">@SelectOptionLabel(option)</option>
+                                                }
+                                            </select>
+                                        }
+                                        else if (parameter.ValueType == "number")
+                                        {
+                                            <input id="@($"watcher-slot-{slot.Key}-{parameter.Name}")" type="number" step="0.01"
+                                                   value="@GetSlotParameter(slot, parameter.Name)"
+                                                   disabled="@(!slot.IsEnabled)"
+                                                   @onchange="e => SetSlotParameter(slot, parameter.Name, e.Value?.ToString())" />
+                                        }
+                                        else
+                                        {
+                                            <input id="@($"watcher-slot-{slot.Key}-{parameter.Name}")" type="text"
+                                                   value="@GetSlotParameter(slot, parameter.Name)"
+                                                   disabled="@(!slot.IsEnabled)"
+                                                   @onchange="e => SetSlotParameter(slot, parameter.Name, e.Value?.ToString())" />
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(parameter.Description))
+                                        {
+                                            <div class="watcher-parameter-description">@parameter.Description</div>
+                                        }
+                                    </div>
                                 }
-                                @foreach (var option in SelectOptions(parameter.ValueType))
-                                {
-                                    <option value="@option">@SelectOptionLabel(option)</option>
-                                }
-                            </select>
-                        }
-                        else if (parameter.ValueType == "number")
-                        {
-                            <input id="@($"watcher-param-{parameter.Name}")" type="number" step="0.01"
-                                   value="@GetParameter(parameter.Name)"
-                                   @onchange="e => SetParameter(parameter.Name, e.Value?.ToString())" />
-                        }
-                        else
-                        {
-                            <input id="@($"watcher-param-{parameter.Name}")" type="text"
-                                   value="@GetParameter(parameter.Name)"
-                                   @onchange="e => SetParameter(parameter.Name, e.Value?.ToString())" />
-                        }
-                        @if (!string.IsNullOrWhiteSpace(parameter.Description))
-                        {
-                            <div class="watcher-parameter-description">@parameter.Description</div>
+
+                                <div class="login-field watcher-slot-field">
+                                    <label for="@($"watcher-slot-{slot.Key}-note")">Заметка</label>
+                                    <input id="@($"watcher-slot-{slot.Key}-note")" type="text" maxlength="500"
+                                           value="@slot.Note" disabled="@(!slot.IsEnabled)"
+                                           @onchange="e => slot.Note = e.Value?.ToString() ?? string.Empty" />
+                                </div>
+                            </div>
                         }
                     </div>
                 }
-            }
-
-            <div class="login-field">
-                <label for="watcher-note">Заметка</label>
-                <input id="watcher-note" type="text" maxlength="500" value="@_form.Note"
-                       @onchange="e => _form.Note = e.Value?.ToString() ?? string.Empty" />
             </div>
 
             <div class="dialog-actions">
                 <button type="button" class="dialog-secondary-button" @onclick="CloseDialog" disabled="@_saving">Отмена</button>
                 <button type="button" class="login-submit" @onclick="SaveAsync" disabled="@_saving">
-                    @(_saving ? "Сохранение…" : "Сохранить")
+                    @(_saving ? "Сохранение…" : "Сохранить блок")
                 </button>
             </div>
         </section>
@@ -244,7 +311,7 @@
 
     private readonly List<WatcherListItem> _watchers = [];
     private readonly List<WatcherTypeOption> _types = [];
-    private readonly Dictionary<string, string> _parameterValues = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<WatcherStockGroup> _groups = [];
     private bool _loading;
     private bool _busy;
     private bool _saving;
@@ -255,17 +322,15 @@
     private Timer? _pollTimer;
 
     private bool _dialogOpen;
-    private int? _editingWatcherId;
+    private int? _editingStockId;
     private string? _formError;
     private readonly WatcherFormModel _form = new();
+    private List<WatcherSlotModel> _slots = [];
     private string _stockSearch = string.Empty;
     private bool _stockSearchOpen;
     private bool _stockSearchLoading;
     private List<WatcherStockOption> _stockOptions = [];
     private CancellationTokenSource? _stockSearchCancellation;
-
-    private WatcherTypeOption? SelectedType =>
-        _types.FirstOrDefault(t => string.Equals(t.Type, _form.Type, StringComparison.OrdinalIgnoreCase));
 
     protected override void OnInitialized()
     {
@@ -279,6 +344,7 @@
         if (_loadedPortfolioId == PortfolioId) return;
         _loadedPortfolioId = PortfolioId;
         _watchers.Clear();
+        _groups.Clear();
         EnsurePolling();
         await LoadAsync();
     }
@@ -366,6 +432,7 @@
             var watchers = await response.Content.ReadFromJsonAsync<List<WatcherListItem>>(JsonOptions) ?? [];
             _watchers.Clear();
             _watchers.AddRange(watchers);
+            RebuildGroups();
             _error = null;
         }
         catch
@@ -382,43 +449,95 @@
         }
     }
 
+    private void RebuildGroups()
+    {
+        _groups.Clear();
+        foreach (var group in _watchers.GroupBy(w => w.StockId))
+        {
+            var first = group
+                .OrderByDescending(w => w.UpdatedAt ?? w.CreatedAt)
+                .ThenBy(w => w.Id)
+                .First();
+
+            _groups.Add(new WatcherStockGroup
+            {
+                StockId = group.Key,
+                Ticker = first.StockTicker,
+                Name = first.StockName,
+                Isin = first.StockIsin,
+                CurrentPrice = first.CurrentPrice,
+                CurrentPriceChangePercent = first.CurrentPriceChangePercent,
+                PositionQuantity = first.PositionQuantity,
+                AverageBuyPrice = first.AverageBuyPrice,
+                QuoteTicker = first.QuoteTicker,
+                QuoteExchange = first.QuoteExchange,
+                QuoteAt = first.QuoteAt,
+                QuoteIsDelayed = first.QuoteIsDelayed,
+                QuoteIsCrossListing = first.QuoteIsCrossListing,
+                Conditions = group.OrderBy(SlotOrder).ThenBy(w => w.Id).ToList(),
+                AggregateStatus = ComputeAggregateStatus(group),
+            });
+        }
+
+        _groups.Sort((a, b) => string.Compare(a.Ticker, b.Ticker, StringComparison.OrdinalIgnoreCase));
+    }
+
     private void OpenCreate()
     {
-        _editingWatcherId = null;
+        _editingStockId = null;
         _formError = null;
         _actionMessage = null;
         _form.StockId = null;
         _form.StockLabel = string.Empty;
-        _form.Note = string.Empty;
-        _form.Type = _types.FirstOrDefault()?.Type ?? string.Empty;
         _stockSearch = string.Empty;
         _stockSearchOpen = false;
         _stockOptions = [];
-        ResetParameterDefaults();
+        _slots = BuildSlots();
         _dialogOpen = true;
     }
 
-    private void OpenEdit(WatcherListItem watcher)
+    private void OpenEdit(WatcherStockGroup group)
     {
-        _editingWatcherId = watcher.Id;
+        _editingStockId = group.StockId;
         _formError = null;
         _actionMessage = null;
-        _form.StockId = watcher.StockId;
-        _form.StockLabel = $"{watcher.StockTicker} — {watcher.StockName}";
-        _form.Note = watcher.Note ?? string.Empty;
-        _form.Type = watcher.Type;
+        _form.StockId = group.StockId;
+        _form.StockLabel = $"{group.Ticker} — {group.Name}";
         _stockSearch = string.Empty;
         _stockSearchOpen = false;
         _stockOptions = [];
-        ResetParameterDefaults();
+        _slots = BuildSlots();
 
-        if (watcher.Parameters.ValueKind == JsonValueKind.Object)
+        foreach (var condition in group.Conditions)
         {
-            foreach (var property in watcher.Parameters.EnumerateObject())
+            var key = ResolveSlotKey(condition);
+            var slot = _slots.FirstOrDefault(s => s.Key == key);
+            if (slot is null || slot.Exists)
             {
-                _parameterValues[property.Name] = property.Value.ValueKind == JsonValueKind.String
-                    ? property.Value.GetString() ?? string.Empty
-                    : property.Value.ToString();
+                // Unknown legacy types and duplicate slots are preserved by the API
+                // because block save leaves omitted conditions untouched.
+                continue;
+            }
+
+            slot.Exists = true;
+            slot.WatcherId = condition.Id;
+            slot.IsEnabled = condition.IsEnabled;
+            slot.Status = condition.Status;
+            slot.Note = condition.Note ?? string.Empty;
+
+            if (condition.Parameters.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var property in condition.Parameters.EnumerateObject())
+                {
+                    slot.Parameters[property.Name] = property.Value.ValueKind == JsonValueKind.String
+                        ? property.Value.GetString() ?? string.Empty
+                        : property.Value.ToString();
+                }
+            }
+
+            if (slot.ForcedParameter is not null)
+            {
+                slot.Parameters[slot.ForcedParameter] = slot.ForcedValue ?? string.Empty;
             }
         }
 
@@ -434,51 +553,349 @@
         _stockSearchOpen = false;
     }
 
-    private void OnTypeChanged(ChangeEventArgs args)
+    private List<WatcherSlotModel> BuildSlots()
     {
-        _form.Type = args.Value?.ToString() ?? string.Empty;
-        ResetParameterDefaults();
+        return
+        [
+            CreateSlot("DailyDrop", "DailyChangePercent", "Падение за день", "direction", "Drop"),
+            CreateSlot("DailyRise", "DailyChangePercent", "Рост за день", "direction", "Rise"),
+            CreateSlot("TargetBuy", "PriceTarget", "Целевая цена покупки", "side", "Buy"),
+            CreateSlot("TargetSell", "PriceTarget", "Целевая цена продажи", "side", "Sell"),
+            CreateSlot("Drawdown", "DrawdownPercent", "Просадка", null, null),
+        ];
     }
 
-    private void ResetParameterDefaults()
+    private WatcherSlotModel CreateSlot(
+        string key,
+        string type,
+        string label,
+        string? forcedParameter,
+        string? forcedValue)
     {
-        _parameterValues.Clear();
-        var type = SelectedType;
-        if (type is null) return;
+        var descriptor = _types.FirstOrDefault(t =>
+            string.Equals(t.Type, type, StringComparison.OrdinalIgnoreCase));
 
-        foreach (var parameter in type.Parameters)
+        var editable = descriptor?.Parameters
+            .Where(p => forcedParameter is null
+                || !string.Equals(p.Name, forcedParameter, StringComparison.OrdinalIgnoreCase))
+            .ToList() ?? [];
+
+        var slot = new WatcherSlotModel
         {
-            _parameterValues[parameter.Name] = parameter.DefaultValue ?? string.Empty;
+            Key = key,
+            Type = descriptor?.Type ?? type,
+            Label = label,
+            ForcedParameter = forcedParameter,
+            ForcedValue = forcedValue,
+            EditableParameters = editable,
+        };
+
+        foreach (var parameter in editable)
+        {
+            slot.Parameters[parameter.Name] = parameter.DefaultValue ?? string.Empty;
+        }
+
+        if (forcedParameter is not null)
+        {
+            slot.Parameters[forcedParameter] = forcedValue ?? string.Empty;
+        }
+
+        return slot;
+    }
+
+    private void OnSlotEnabledChanged(WatcherSlotModel slot, ChangeEventArgs args)
+    {
+        slot.IsEnabled = args.Value is bool value && value;
+    }
+
+    private string GetSlotParameter(WatcherSlotModel slot, string name) =>
+        slot.Parameters.TryGetValue(name, out var value) ? value : string.Empty;
+
+    private void SetSlotParameter(WatcherSlotModel slot, string name, string? value) =>
+        slot.Parameters[name] = value ?? string.Empty;
+
+    private async Task SaveAsync()
+    {
+        if (_form.StockId is null)
+        {
+            _formError = "Выберите акцию.";
+            return;
+        }
+
+        var conditions = new List<object>();
+
+        foreach (var slot in _slots)
+        {
+            if (!slot.Exists && !slot.IsEnabled)
+            {
+                continue;
+            }
+
+            var parameters = new Dictionary<string, object?>();
+            if (slot.ForcedParameter is not null)
+            {
+                parameters[slot.ForcedParameter] = slot.ForcedValue;
+            }
+
+            if (slot.IsEnabled)
+            {
+                foreach (var parameter in slot.EditableParameters)
+                {
+                    var raw = GetSlotParameter(slot, parameter.Name).Trim();
+                    if (string.IsNullOrWhiteSpace(raw))
+                    {
+                        if (parameter.Required)
+                        {
+                            _formError = $"«{slot.Label}»: заполните поле «{parameter.Label}».";
+                            return;
+                        }
+                        continue;
+                    }
+
+                    if (parameter.ValueType == "number")
+                    {
+                        if (!decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var number))
+                        {
+                            _formError = $"«{slot.Label}»: поле «{parameter.Label}» должно быть числом.";
+                            return;
+                        }
+                        parameters[parameter.Name] = number;
+                    }
+                    else
+                    {
+                        parameters[parameter.Name] = raw;
+                    }
+                }
+
+                // Preserve legacy extras that are not part of the descriptor.
+                foreach (var extra in slot.Parameters)
+                {
+                    if (extra.Key == slot.ForcedParameter
+                        || slot.EditableParameters.Any(p => string.Equals(p.Name, extra.Key, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+                    parameters[extra.Key] = extra.Value;
+                }
+            }
+            else
+            {
+                // Disabled conditions keep their stored parameters verbatim.
+                foreach (var stored in slot.Parameters)
+                {
+                    parameters[stored.Key] = stored.Value;
+                }
+            }
+
+            conditions.Add(new
+            {
+                id = slot.WatcherId,
+                type = slot.Type,
+                isEnabled = slot.IsEnabled,
+                parameters,
+                note = string.IsNullOrWhiteSpace(slot.Note) ? null : slot.Note.Trim(),
+            });
+        }
+
+        if (conditions.Count == 0)
+        {
+            _formError = "Включите хотя бы одно условие.";
+            return;
+        }
+
+        _saving = true;
+        _formError = null;
+
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null)
+            {
+                _formError = "Войдите в приложение и повторите попытку.";
+                return;
+            }
+
+            var payload = new
+            {
+                stockId = _form.StockId,
+                conditions,
+            };
+
+            using var response = await client.PutAsJsonAsync(
+                $"Portfolios/{PortfolioId}/watchers/block", payload);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = await response.Content.ReadAsStringAsync();
+                if (details.Length > 500) details = details[..500] + "…";
+                _formError = $"Не удалось сохранить блок (HTTP {(int)response.StatusCode}): {details}";
+                return;
+            }
+
+            _dialogOpen = false;
+            _actionMessage = _editingStockId is null ? "Наблюдение добавлено." : "Блок наблюдения обновлён.";
+            await LoadWatchersAsync(silent: true);
+        }
+        catch
+        {
+            _formError = "Не удалось связаться с API.";
+        }
+        finally
+        {
+            _saving = false;
         }
     }
 
-    private string GetParameter(string name) =>
-        _parameterValues.TryGetValue(name, out var value) ? value : string.Empty;
-
-    private void SetParameter(string name, string? value) =>
-        _parameterValues[name] = value ?? string.Empty;
-
-    private static IEnumerable<string> SelectOptions(string valueType)
+    private async Task ToggleConditionAsync(
+        WatcherStockGroup group,
+        WatcherListItem condition,
+        ChangeEventArgs args)
     {
-        var options = valueType.StartsWith("select:", StringComparison.Ordinal)
-            ? valueType["select:".Length..]
-            : string.Empty;
-        return options.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var enabled = args.Value is bool value && value;
+        var conditions = group.Conditions.Select(c => new
+        {
+            id = c.Id,
+            type = c.Type,
+            isEnabled = c.Id == condition.Id ? enabled : c.IsEnabled,
+            parameters = c.Parameters,
+            note = c.Note,
+        }).ToList();
+
+        await SaveBlockAsync(
+            group.StockId,
+            conditions,
+            enabled ? "Условие включено." : "Условие выключено.");
     }
 
-    private static string SelectOptionLabel(string option) => option switch
+    private async Task PauseGroupAsync(WatcherStockGroup group) =>
+        await RunGroupActionAsync(
+            group,
+            "pause",
+            c => c.IsEnabled && c.Status == "Active",
+            "Наблюдение приостановлено.");
+
+    private async Task ResumeGroupAsync(WatcherStockGroup group) =>
+        await RunGroupActionAsync(
+            group,
+            "resume",
+            c => c.Status == "Paused",
+            "Наблюдение возобновлено.");
+
+    private async Task ResetGroupAsync(WatcherStockGroup group) =>
+        await RunGroupActionAsync(
+            group,
+            "reset",
+            c => c.Status is "Triggered" or "Paused",
+            "Наблюдение сброшено.");
+
+    private async Task RunGroupActionAsync(
+        WatcherStockGroup group,
+        string action,
+        Func<WatcherListItem, bool> predicate,
+        string message)
     {
-        "Buy" => "Покупка",
-        "Sell" => "Продажа",
-        "Above" => "Цена не ниже (≥)",
-        "Below" => "Цена не выше (≤)",
-        "AverageBuyPrice" => "Средняя цена покупки",
-        "FixedPrice" => "Фиксированная цена",
-        "MaxSinceCreated" => "Максимум с момента создания",
-        "Drop" => "Падение",
-        "Rise" => "Рост",
-        _ => option,
-    };
+        var targets = group.Conditions.Where(predicate).ToList();
+        if (targets.Count == 0) return;
+
+        _busy = true;
+        _actionMessage = null;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null) return;
+
+            foreach (var condition in targets)
+            {
+                using var response = await client.PostAsync(
+                    $"Portfolios/{PortfolioId}/watchers/{condition.Id}/{action}",
+                    content: null);
+                if (!response.IsSuccessStatusCode)
+                {
+                    _error = $"Не удалось выполнить действие (HTTP {(int)response.StatusCode}).";
+                    return;
+                }
+            }
+
+            _actionMessage = message;
+            await LoadWatchersAsync(silent: true);
+        }
+        catch
+        {
+            _error = "Не удалось связаться с API.";
+        }
+        finally
+        {
+            _busy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task DeleteGroupAsync(WatcherStockGroup group)
+    {
+        if (!await JS.InvokeAsync<bool>("confirm", $"Удалить все наблюдения для {group.Ticker}?")) return;
+
+        _busy = true;
+        _actionMessage = null;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null) return;
+
+            foreach (var condition in group.Conditions)
+            {
+                using var response = await client.DeleteAsync($"Portfolios/{PortfolioId}/watchers/{condition.Id}");
+                if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+                {
+                    _error = $"Не удалось удалить наблюдение (HTTP {(int)response.StatusCode}).";
+                    return;
+                }
+            }
+
+            _actionMessage = "Наблюдение удалено.";
+            await LoadWatchersAsync(silent: true);
+        }
+        catch
+        {
+            _error = "Не удалось связаться с API.";
+        }
+        finally
+        {
+            _busy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task SaveBlockAsync(int stockId, object conditions, string message)
+    {
+        _busy = true;
+        _actionMessage = null;
+        try
+        {
+            using var client = await CreateAuthenticatedClientAsync();
+            if (client is null) return;
+
+            using var response = await client.PutAsJsonAsync(
+                $"Portfolios/{PortfolioId}/watchers/block",
+                new { stockId, conditions });
+            if (!response.IsSuccessStatusCode)
+            {
+                _error = $"Не удалось сохранить блок (HTTP {(int)response.StatusCode}).";
+                return;
+            }
+
+            _actionMessage = message;
+            await LoadWatchersAsync(silent: true);
+        }
+        catch
+        {
+            _error = "Не удалось связаться с API.";
+        }
+        finally
+        {
+            _busy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
 
     private async Task OnStockSearchChanged(ChangeEventArgs args)
     {
@@ -554,168 +971,45 @@
         _stockSearchOpen = false;
     }
 
-    private async Task SaveAsync()
+    private static string? ResolveSlotKey(WatcherListItem condition) => condition.Type switch
     {
-        if (_editingWatcherId is null && _form.StockId is null)
-        {
-            _formError = "Выберите акцию.";
-            return;
-        }
+        "DailyChangePercent" => string.Equals(GetString(condition.Parameters, "direction"), "Rise", StringComparison.OrdinalIgnoreCase)
+            ? "DailyRise"
+            : "DailyDrop",
+        "PriceTarget" => string.Equals(GetString(condition.Parameters, "side"), "Sell", StringComparison.OrdinalIgnoreCase)
+            ? "TargetSell"
+            : "TargetBuy",
+        "DrawdownPercent" => "Drawdown",
+        _ => null,
+    };
 
-        var type = SelectedType;
-        if (type is null)
-        {
-            _formError = "Выберите тип наблюдения.";
-            return;
-        }
+    private static int SlotOrder(WatcherListItem condition) => ResolveSlotKey(condition) switch
+    {
+        "DailyDrop" => 0,
+        "DailyRise" => 1,
+        "TargetBuy" => 2,
+        "TargetSell" => 3,
+        "Drawdown" => 4,
+        _ => 5,
+    };
 
-        var parameters = new Dictionary<string, object?>();
-        foreach (var parameter in type.Parameters)
-        {
-            var raw = GetParameter(parameter.Name).Trim();
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                if (parameter.Required)
-                {
-                    _formError = $"Заполните поле «{parameter.Label}».";
-                    return;
-                }
-                continue;
-            }
-
-            if (parameter.ValueType == "number")
-            {
-                if (!decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var number))
-                {
-                    _formError = $"Поле «{parameter.Label}» должно быть числом.";
-                    return;
-                }
-                parameters[parameter.Name] = number;
-            }
-            else
-            {
-                parameters[parameter.Name] = raw;
-            }
-        }
-
-        _saving = true;
-        _formError = null;
-
-        try
-        {
-            using var client = await CreateAuthenticatedClientAsync();
-            if (client is null)
-            {
-                _formError = "Войдите в приложение и повторите попытку.";
-                return;
-            }
-
-            var payload = new
-            {
-                stockId = _form.StockId,
-                type = type.Type,
-                parameters,
-                note = string.IsNullOrWhiteSpace(_form.Note) ? null : _form.Note.Trim(),
-            };
-
-            using var response = _editingWatcherId is null
-                ? await client.PostAsJsonAsync($"Portfolios/{PortfolioId}/watchers", payload)
-                : await client.PutAsJsonAsync($"Portfolios/{PortfolioId}/watchers/{_editingWatcherId}", payload);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var details = await response.Content.ReadAsStringAsync();
-                if (details.Length > 500) details = details[..500] + "…";
-                _formError = $"Не удалось сохранить наблюдение (HTTP {(int)response.StatusCode}): {details}";
-                return;
-            }
-
-            _dialogOpen = false;
-            _actionMessage = _editingWatcherId is null ? "Наблюдение добавлено." : "Наблюдение обновлено.";
-            await LoadWatchersAsync(silent: false);
-        }
-        catch
-        {
-            _formError = "Не удалось связаться с API.";
-        }
-        finally
-        {
-            _saving = false;
-        }
+    private static string ComputeAggregateStatus(IEnumerable<WatcherListItem> conditions)
+    {
+        var list = conditions.ToList();
+        if (list.Any(c => c.IsEnabled && c.Status == "Triggered")) return "Triggered";
+        if (list.Any(c => c.IsEnabled && c.Status == "Active")) return "Active";
+        if (list.Any(c => c.IsEnabled && c.Status == "Paused")) return "Paused";
+        return "Disabled";
     }
 
-    private async Task ResetAsync(WatcherListItem watcher) =>
-        await PostActionAsync(watcher, "reset", "Наблюдение сброшено и снова активно.");
+    private static bool HasActive(WatcherStockGroup group) =>
+        group.Conditions.Any(c => c.IsEnabled && c.Status == "Active");
 
-    private async Task PauseAsync(WatcherListItem watcher) =>
-        await PostActionAsync(watcher, "pause", "Наблюдение приостановлено.");
+    private static bool HasPaused(WatcherStockGroup group) =>
+        group.Conditions.Any(c => c.Status == "Paused");
 
-    private async Task ResumeAsync(WatcherListItem watcher) =>
-        await PostActionAsync(watcher, "resume", "Наблюдение возобновлено.");
-
-    private async Task PostActionAsync(WatcherListItem watcher, string action, string message)
-    {
-        _busy = true;
-        _actionMessage = null;
-        try
-        {
-            using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) return;
-
-            using var response = await client.PostAsync(
-                $"Portfolios/{PortfolioId}/watchers/{watcher.Id}/{action}",
-                content: null);
-            if (!response.IsSuccessStatusCode)
-            {
-                _error = $"Не удалось выполнить действие (HTTP {(int)response.StatusCode}).";
-                return;
-            }
-
-            _actionMessage = message;
-            await LoadWatchersAsync(silent: true);
-        }
-        catch
-        {
-            _error = "Не удалось связаться с API.";
-        }
-        finally
-        {
-            _busy = false;
-            await InvokeAsync(StateHasChanged);
-        }
-    }
-
-    private async Task DeleteAsync(WatcherListItem watcher)
-    {
-        if (!await JS.InvokeAsync<bool>("confirm", $"Удалить наблюдение для {watcher.StockTicker}?")) return;
-
-        _busy = true;
-        _actionMessage = null;
-        try
-        {
-            using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) return;
-
-            using var response = await client.DeleteAsync($"Portfolios/{PortfolioId}/watchers/{watcher.Id}");
-            if (!response.IsSuccessStatusCode)
-            {
-                _error = $"Не удалось удалить наблюдение (HTTP {(int)response.StatusCode}).";
-                return;
-            }
-
-            _actionMessage = "Наблюдение удалено.";
-            await LoadWatchersAsync(silent: true);
-        }
-        catch
-        {
-            _error = "Не удалось связаться с API.";
-        }
-        finally
-        {
-            _busy = false;
-            await InvokeAsync(StateHasChanged);
-        }
-    }
+    private static bool HasResettable(WatcherStockGroup group) =>
+        group.Conditions.Any(c => c.Status is "Triggered" or "Paused");
 
     private string TypeLabel(string type) =>
         _types.FirstOrDefault(t => string.Equals(t.Type, type, StringComparison.OrdinalIgnoreCase))?.Name ?? type;
@@ -729,6 +1023,12 @@
         _ => status,
     };
 
+    private static string ConditionStatusLabel(WatcherListItem condition) =>
+        condition.IsEnabled ? StatusLabel(condition.Status) : "Выключено";
+
+    private static string AggregateStatusLabel(string status) =>
+        status == "Disabled" ? "Выключено" : StatusLabel(status);
+
     private static string StatusClass(string status) => status switch
     {
         "Active" => "watcher-status watcher-status-active",
@@ -736,6 +1036,10 @@
         "Paused" => "watcher-status watcher-status-paused",
         _ => "watcher-status",
     };
+
+    private static string AggregateStatusClass(string status) => status == "Disabled"
+        ? "watcher-status watcher-status-disabled"
+        : StatusClass(status);
 
     private static string ConditionSummary(WatcherListItem watcher)
     {
@@ -780,6 +1084,28 @@
         return $"Просадка ≥ {threshold}% от {reference}";
     }
 
+    private static IEnumerable<string> SelectOptions(string valueType)
+    {
+        var options = valueType.StartsWith("select:", StringComparison.Ordinal)
+            ? valueType["select:".Length..]
+            : string.Empty;
+        return options.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    private static string SelectOptionLabel(string option) => option switch
+    {
+        "Buy" => "Покупка",
+        "Sell" => "Продажа",
+        "Above" => "Цена не ниже (≥)",
+        "Below" => "Цена не выше (≤)",
+        "AverageBuyPrice" => "Средняя цена покупки",
+        "FixedPrice" => "Фиксированная цена",
+        "MaxSinceCreated" => "Максимум с момента создания",
+        "Drop" => "Падение",
+        "Rise" => "Рост",
+        _ => option,
+    };
+
     private static string GetString(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value)
             ? value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString()
@@ -802,6 +1128,32 @@
 
     private static string FormatNumber(decimal? value) =>
         value?.ToString("N2", RussianCulture) ?? "—";
+
+    private static string FormatQuantity(decimal? value) =>
+        value?.ToString("N4", RussianCulture).TrimEnd('0').TrimEnd(',') ?? "—";
+
+    private static string FormatPercent(decimal? value)
+    {
+        if (value is not decimal percent) return "—";
+        var sign = percent > 0m ? "+" : string.Empty;
+        return $"{sign}{percent.ToString("N2", RussianCulture)}%";
+    }
+
+    private static string ChangeClass(decimal? value) => value switch
+    {
+        > 0m => "watcher-price-change is-up",
+        < 0m => "watcher-price-change is-down",
+        _ => "watcher-price-change",
+    };
+
+    private static string QuoteSource(WatcherStockGroup group)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(group.QuoteTicker)) parts.Add(group.QuoteTicker!);
+        if (!string.IsNullOrWhiteSpace(group.QuoteExchange)) parts.Add(group.QuoteExchange!);
+        if (group.QuoteAt is DateTime at) parts.Add(at.ToLocalTime().ToString("dd.MM HH:mm", RussianCulture));
+        return parts.Count == 0 ? "Источник котировки неизвестен" : $"Источник: {string.Join(" · ", parts)}";
+    }
 
     private async Task<HttpClient?> CreateAuthenticatedClientAsync()
     {
@@ -839,7 +1191,21 @@
     {
         public int? StockId { get; set; }
         public string StockLabel { get; set; } = string.Empty;
+    }
+
+    private sealed class WatcherSlotModel
+    {
+        public string Key { get; set; } = string.Empty;
         public string Type { get; set; } = string.Empty;
+        public string Label { get; set; } = string.Empty;
+        public string? ForcedParameter { get; set; }
+        public string? ForcedValue { get; set; }
+        public bool IsEnabled { get; set; }
+        public bool Exists { get; set; }
+        public int? WatcherId { get; set; }
+        public string Status { get; set; } = "Active";
         public string Note { get; set; } = string.Empty;
+        public List<WatcherParameterOption> EditableParameters { get; set; } = [];
+        public Dictionary<string, string> Parameters { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 }
