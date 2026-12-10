@@ -348,7 +348,7 @@ public class WatcherTests
     }
 
     [Fact]
-    public async Task EvaluationService_UsesNonDelayedSameIsinQuote()
+    public async Task EvaluationService_UsesFreshestSameIsinQuote()
     {
         await using var context = CreateContext();
         SeedPortfolio(context, currentPrice: 90m, buyPrice: 100m, quantity: 0m);
@@ -356,8 +356,8 @@ public class WatcherTests
 
         var own = await context.Stocks.SingleAsync(s => s.Id == 1);
         own.CurrentPrice = 90m;
-        own.CurrentPriceIsDelayed = true;
-        own.CurrentPriceAt = DateTime.UtcNow;
+        own.CurrentPriceIsDelayed = false;
+        own.CurrentPriceAt = DateTime.UtcNow.AddMinutes(-10);
 
         context.Stocks.Add(new Stock
         {
@@ -368,9 +368,9 @@ public class WatcherTests
             CommonName = "Apple",
             Exchange = StockExchanges.Frankfurt,
             CurrentPrice = 80m,
-            CurrentPriceAt = DateTime.UtcNow.AddMinutes(-2),
+            CurrentPriceAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
-            CurrentPriceIsDelayed = false,
+            CurrentPriceIsDelayed = true,
         });
 
         context.PriceWatchers.Add(new PriceWatcher
@@ -395,14 +395,50 @@ public class WatcherTests
     }
 
     [Fact]
-    public void QuoteResolver_PrefersNonDelayedListingAndNormalizesIsin()
+    public void QuoteResolver_PrefersFresherDelayedQuoteOverOlderNonDelayedOne()
+    {
+        // Actual SanDisk case: the NASDAQ close is non-delayed but one day old,
+        // while the Frankfurt quote is delayed but from the current session.
+        var now = DateTime.UtcNow;
+        var nyse = new Stock
+        {
+            Id = 641,
+            Ticker = "SNDK",
+            Isin = " us80004c2008 ",
+            CurrentPrice = 85.86m,
+            CurrentPriceIsDelayed = false,
+            CurrentPriceAt = now.AddHours(-13),
+            UpdatedAt = now.AddHours(-13),
+        };
+        var frankfurt = new Stock
+        {
+            Id = 64,
+            Ticker = "BW9.F",
+            Isin = "US80004C2008",
+            CurrentPrice = 83.50m,
+            CurrentPriceIsDelayed = true,
+            CurrentPriceAt = now,
+            UpdatedAt = now,
+        };
+
+        var quotes = WatcherQuoteResolver.Resolve([nyse], [nyse, frankfurt]);
+
+        var quote = quotes[641];
+        Assert.Equal(83.50m, quote.Price);
+        Assert.Equal("BW9.F", quote.Ticker);
+        Assert.True(quote.IsCrossListing);
+        Assert.True(quote.IsDelayed);
+    }
+
+    [Fact]
+    public void QuoteResolver_PrefersNonDelayedListingWhenTimestampsMatch()
     {
         var now = DateTime.UtcNow;
         var own = new Stock
         {
             Id = 1,
             Ticker = "AAPL",
-            Isin = " us0378331005 ",
+            Isin = "US0378331005",
             CurrentPrice = 90m,
             CurrentPriceIsDelayed = true,
             CurrentPriceAt = now,
@@ -415,7 +451,7 @@ public class WatcherTests
             Isin = "US0378331005",
             CurrentPrice = 80m,
             CurrentPriceIsDelayed = false,
-            CurrentPriceAt = now.AddMinutes(-5),
+            CurrentPriceAt = now,
             UpdatedAt = now,
         };
 

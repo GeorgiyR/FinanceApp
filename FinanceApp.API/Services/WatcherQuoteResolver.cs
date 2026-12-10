@@ -24,9 +24,11 @@ public sealed record WatcherQuoteSnapshot(
 
 /// <summary>
 /// Groups stock listings by normalized ISIN and picks the best quote for every
-/// watcher stock. Preference order: non-delayed before delayed, then the latest
-/// <see cref="Stock.CurrentPriceAt"/>, then the freshest row. When a stock has no
-/// ISIN (or no other listings) its own persisted quote is used.
+/// watcher stock. The latest quote timestamp wins, even when that quote is
+/// delayed: a delayed price from an open exchange is still closer to the true
+/// current price than yesterday's close from another listing. Non-delayed data,
+/// the stock's own listing and the freshest row only break timestamp ties. When
+/// a stock has no ISIN (or no other listings) its own persisted quote is used.
 /// </summary>
 public static class WatcherQuoteResolver
 {
@@ -80,8 +82,9 @@ public static class WatcherQuoteResolver
 
             var best = candidates
                 .Where(s => s.CurrentPrice > 0m)
-                .OrderBy(s => s.CurrentPriceIsDelayed ? 1 : 0)
-                .ThenByDescending(QuoteTimestamp)
+                .OrderByDescending(QuoteTimestamp)
+                .ThenBy(s => s.CurrentPriceIsDelayed ? 1 : 0)
+                .ThenBy(s => s.Id == target.Id ? 0 : 1)
                 .ThenByDescending(s => s.UpdatedAt)
                 .ThenBy(s => s.Id)
                 .FirstOrDefault() ?? target;
