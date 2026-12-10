@@ -1469,6 +1469,9 @@ namespace FinanceApp.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<DateTime?>("LastEvaluatedAt")
                         .HasColumnType("datetime(6)");
 
