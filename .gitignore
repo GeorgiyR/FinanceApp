@@ -71,6 +71,8 @@ FinanceApp.API/appsettings.Development.json
 *.save
 publish-backup-*/
 publish.backup-*/
+frontend-dist-backup-*/
+frontend-dist-backup-*
 
 # Database backups
 *.sql
