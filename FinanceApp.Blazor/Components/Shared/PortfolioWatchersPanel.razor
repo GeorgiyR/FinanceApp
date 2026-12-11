@@ -46,7 +46,9 @@
                     <div class="watcher-group-head">
                         <div class="watcher-group-identity">
                             <div class="watcher-group-title">
-                                <strong>@group.Ticker</strong>
+                                <button type="button" class="ticker-chart-toggle" @onclick="() => ToggleGroup(group.StockId)" aria-expanded="@IsGroupExpanded(group.StockId)" aria-controls="watcher-conditions-@group.StockId" title="@(IsGroupExpanded(group.StockId) ? "Свернуть условия" : "Показать условия")">
+                                    <span class="ticker-chart-caret @(IsGroupExpanded(group.StockId) ? "expanded" : "")" aria-hidden="true">›</span>@group.Ticker
+                                </button>
                                 @if (!string.IsNullOrWhiteSpace(group.QuoteExchange))
                                 {
                                     <span class="watcher-exchange-badge">@group.QuoteExchange</span>
@@ -134,10 +136,6 @@
                     }
 
                     <div class="watcher-group-actions">
-                        <button type="button" class="watcher-action-button watcher-conditions-toggle" @onclick="() => ToggleGroup(group.StockId)" aria-expanded="@IsGroupExpanded(group.StockId)" aria-controls="watcher-conditions-@group.StockId" title="@(IsGroupExpanded(group.StockId) ? "Свернуть условия" : "Показать условия")">
-                            <span class="ticker-chart-caret @(IsGroupExpanded(group.StockId) ? "expanded" : "")" aria-hidden="true">›</span>
-                            <span>Условия (@group.Conditions.Count)</span>
-                        </button>
                         <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(group)" disabled="@_busy">Изменить</button>
                         @if (HasActive(group))
                         {
