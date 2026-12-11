@@ -1210,6 +1210,8 @@ a { color: inherit; text-decoration: none; }
 .watcher-action-button { padding: 5px 8px; border: 1px solid #c7d3e3; border-radius: 7px; background: #fff; color: #073f86; font: inherit; font-size: 12px; cursor: pointer; }
 .watcher-action-button:hover:not(:disabled) { border-color: #073f86; background: #eef4ff; }
 .watcher-action-button:disabled { opacity: 0.55; cursor: default; }
+.watcher-conditions-toggle { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.watcher-conditions-toggle .ticker-chart-caret { font-size: 14px; }
 .watcher-action-danger { color: #b42318; border-color: #f3c4c0; }
 .watcher-dialog { max-width: 760px; width: min(760px, calc(100vw - 32px)); }
 .watcher-dialog select,

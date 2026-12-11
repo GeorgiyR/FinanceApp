@@ -95,7 +95,9 @@
                         </div>
                     </div>
 
-                    <div class="watcher-group-conditions">
+                    @if (IsGroupExpanded(group.StockId))
+                    {
+                    <div id="watcher-conditions-@group.StockId" class="watcher-group-conditions">
                         @foreach (var condition in group.Conditions)
                         {
                             <div class="watcher-condition @(condition.IsEnabled ? string.Empty : "is-disabled")">
@@ -129,8 +131,13 @@
                             </div>
                         }
                     </div>
+                    }
 
                     <div class="watcher-group-actions">
+                        <button type="button" class="watcher-action-button watcher-conditions-toggle" @onclick="() => ToggleGroup(group.StockId)" aria-expanded="@IsGroupExpanded(group.StockId)" aria-controls="watcher-conditions-@group.StockId" title="@(IsGroupExpanded(group.StockId) ? "Свернуть условия" : "Показать условия")">
+                            <span class="ticker-chart-caret @(IsGroupExpanded(group.StockId) ? "expanded" : "")" aria-hidden="true">›</span>
+                            <span>Условия (@group.Conditions.Count)</span>
+                        </button>
                         <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(group)" disabled="@_busy">Изменить</button>
                         @if (HasActive(group))
                         {
@@ -312,6 +319,7 @@
     private readonly List<WatcherListItem> _watchers = [];
     private readonly List<WatcherTypeOption> _types = [];
     private readonly List<WatcherStockGroup> _groups = [];
+    private readonly HashSet<int> _expandedGroupIds = [];
     private bool _loading;
     private bool _busy;
     private bool _saving;
@@ -743,6 +751,16 @@
         finally
         {
             _saving = false;
+        }
+    }
+
+    private bool IsGroupExpanded(int stockId) => _expandedGroupIds.Contains(stockId);
+
+    private void ToggleGroup(int stockId)
+    {
+        if (!_expandedGroupIds.Add(stockId))
+        {
+            _expandedGroupIds.Remove(stockId);
         }
     }
 
