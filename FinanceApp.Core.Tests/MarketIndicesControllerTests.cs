@@ -5,10 +5,12 @@ using FinanceApp.API.Models;
 using FinanceApp.API.Services;
 using FinanceApp.Core.Models;
 using FinanceApp.Data.Data;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -2256,6 +2258,258 @@ public class MarketIndicesControllerTests
         Assert.Equal("3m", dto.Range);
         Assert.True(dto.GeneratedAtUtc <= DateTime.UtcNow);
         Assert.True(dto.GeneratedAtUtc > DateTime.UtcNow.AddSeconds(-10));
+    }
+
+    [Fact]
+    public async Task RefreshConstituents_Ftse100_ImportsAll100CatalogOnly_ReusesExistingTrackedStock_AndIsIdempotent()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var provider = CreateFtse100Provider();
+
+        context.Stocks.Add(new Stock
+        {
+            Id = 61001,
+            Ticker = "AZN",
+            Name = "AstraZeneca",
+            CommonName = "AstraZeneca",
+            Exchange = StockExchanges.London,
+            ProviderSymbol = "AZN.L",
+            Isin = "GB0009895292",
+            TrackingStatus = StockTrackingStatus.Tracked,
+            UpdatedAt = now
+        });
+        context.StockMarketIndices.Add(new StockMarketIndex
+        {
+            StockId = 61001,
+            MarketIndexId = 6,
+            Source = Ftse100ConstituentsProvider.CuratedProviderName,
+            ProviderConstituentKey = "AZN.L",
+            EffectiveFrom = now.AddMonths(-3),
+            ImportedAt = now.AddMonths(-3),
+            LastVerifiedAt = now.AddMonths(-1)
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, provider: provider);
+        var firstResult = await controller.RefreshConstituents(6);
+        var firstOk = Assert.IsType<OkObjectResult>(firstResult.Result);
+        var first = Assert.IsType<IndexConstituentsRefreshResponse>(firstOk.Value);
+
+        Assert.Equal("Success", first.ProviderStatus);
+        Assert.Equal(Ftse100ConstituentsProvider.CuratedProviderName, first.ProviderName);
+        Assert.True(first.IsCuratedSnapshot);
+        Assert.False(first.IsStale);
+        Assert.Equal(99, first.Added);
+        Assert.Equal(0, first.Closed);
+        Assert.Equal(0, first.Conflicts);
+
+        var stocks = await context.Stocks.AsNoTracking().ToListAsync();
+        Assert.Equal(100, stocks.Count);
+        Assert.Equal(100, stocks.Count(s => s.Exchange == StockExchanges.London));
+        Assert.Equal(100, stocks.Count(s => s.ProviderSymbol != null && s.ProviderSymbol.EndsWith(".L", StringComparison.Ordinal)));
+        Assert.Equal(100, stocks.Select(s => s.Ticker).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(99, stocks.Count(s => s.TrackingStatus == StockTrackingStatus.CatalogOnly));
+
+        var azn = Assert.Single(stocks, s => s.Ticker == "AZN");
+        Assert.Equal(61001, azn.Id);
+        Assert.Equal(StockTrackingStatus.Tracked, azn.TrackingStatus);
+        Assert.Equal("AZN.L", azn.ProviderSymbol);
+
+        var bt = Assert.Single(stocks, s => s.Ticker == "BT.A");
+        Assert.Equal(StockTrackingStatus.CatalogOnly, bt.TrackingStatus);
+        Assert.Equal(StockExchanges.London, bt.Exchange);
+        Assert.Equal("BT-A.L", bt.ProviderSymbol);
+
+        var memberships = await context.StockMarketIndices
+            .AsNoTracking()
+            .Where(m => m.MarketIndexId == 6)
+            .ToListAsync();
+        Assert.Equal(100, memberships.Count);
+        Assert.All(memberships, m => Assert.Null(m.EffectiveTo));
+        var aznMembership = Assert.Single(memberships, m => m.StockId == 61001);
+        Assert.Equal(now.AddMonths(-3), aznMembership.EffectiveFrom);
+        Assert.Equal(0, await context.StockMarketIndices.CountAsync(m => m.MarketIndexId != 6));
+
+        var secondController = CreateController(context, provider: provider);
+        var secondResult = await secondController.RefreshConstituents(6);
+        var secondOk = Assert.IsType<OkObjectResult>(secondResult.Result);
+        var second = Assert.IsType<IndexConstituentsRefreshResponse>(secondOk.Value);
+
+        Assert.Equal("Success", second.ProviderStatus);
+        Assert.Equal(0, second.Added);
+        Assert.Equal(0, second.Updated);
+        Assert.Equal(100, second.Unchanged);
+        Assert.Equal(0, second.Closed);
+        Assert.Equal(0, second.Conflicts);
+        Assert.Equal(100, await context.Stocks.CountAsync());
+        Assert.Equal(100, await context.StockMarketIndices.CountAsync(m => m.MarketIndexId == 6 && m.EffectiveTo == null));
+        Assert.Equal(
+            StockTrackingStatus.Tracked,
+            (await context.Stocks.AsNoTracking().SingleAsync(s => s.Ticker == "AZN")).TrackingStatus);
+    }
+
+    [Fact]
+    public async Task RefreshConstituents_Ftse100_ProviderFailure_DoesNotCloseExistingMembershipsOrDeleteStocks()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        SeedExistingFtseMembership(context, now);
+        await context.SaveChangesAsync();
+
+        var emptyBaseDir = Path.Combine(Path.GetTempPath(), $"financeapp-ftse100-empty-{Guid.NewGuid():N}");
+        var emptyContentRoot = Path.Combine(Path.GetTempPath(), $"financeapp-ftse100-empty-content-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(emptyBaseDir);
+        Directory.CreateDirectory(emptyContentRoot);
+        try
+        {
+            var failingProvider = new Ftse100ConstituentsProvider(
+                new StubWebHostEnvironment { ContentRootPath = emptyContentRoot },
+                NullLogger<Ftse100ConstituentsProvider>.Instance,
+                emptyBaseDir);
+            var controller = CreateController(context, provider: failingProvider);
+
+            var refresh = await controller.RefreshConstituents(6);
+
+            var result = Assert.IsType<ObjectResult>(refresh.Result);
+            Assert.Equal(StatusCodes.Status502BadGateway, result.StatusCode);
+            var payload = Assert.IsType<IndexConstituentsRefreshResponse>(result.Value);
+            Assert.Equal("ProviderFailure", payload.ProviderStatus);
+            Assert.Equal(0, payload.Added);
+            Assert.Equal(0, payload.Closed);
+
+            var membership = await context.StockMarketIndices
+                .AsNoTracking()
+                .SingleAsync(m => m.StockId == 61001 && m.MarketIndexId == 6);
+            Assert.Null(membership.EffectiveTo);
+            Assert.Equal(1, await context.Stocks.CountAsync());
+            Assert.Equal(1, await context.StockMarketIndices.CountAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(emptyBaseDir)) Directory.Delete(emptyBaseDir, true);
+            if (Directory.Exists(emptyContentRoot)) Directory.Delete(emptyContentRoot, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(IndexConstituentsStatus.Partial, StatusCodes.Status200OK)]
+    [InlineData(IndexConstituentsStatus.RateLimited, StatusCodes.Status429TooManyRequests)]
+    public async Task RefreshConstituents_Ftse100_NonCompleteProviderStatus_PreservesExistingMemberships(
+        IndexConstituentsStatus providerStatus,
+        int expectedHttpStatus)
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        SeedExistingFtseMembership(context, now);
+        await context.SaveChangesAsync();
+
+        var providerResult = providerStatus == IndexConstituentsStatus.RateLimited
+            ? IndexConstituentsResult.RateLimited(Ftse100ConstituentsProvider.CuratedProviderName, "rate limited")
+            : new IndexConstituentsResult(
+                IndexConstituentsStatus.Partial,
+                Ftse100ConstituentsProvider.CuratedProviderName,
+                now,
+                []);
+        var controller = CreateController(
+            context,
+            provider: new StaticIndexConstituentsProvider(providerResult));
+
+        var refresh = await controller.RefreshConstituents(6);
+
+        if (expectedHttpStatus == StatusCodes.Status200OK)
+        {
+            var ok = Assert.IsType<OkObjectResult>(refresh.Result);
+            Assert.Equal(expectedHttpStatus, ok.StatusCode);
+            var payload = Assert.IsType<IndexConstituentsRefreshResponse>(ok.Value);
+            Assert.Equal("Partial", payload.ProviderStatus);
+            Assert.True(payload.IsStale);
+            Assert.Equal(0, payload.Closed);
+        }
+        else
+        {
+            var statusResult = Assert.IsType<ObjectResult>(refresh.Result);
+            Assert.Equal(expectedHttpStatus, statusResult.StatusCode);
+            var payload = Assert.IsType<IndexConstituentsRefreshResponse>(statusResult.Value);
+            Assert.Equal("RateLimited", payload.ProviderStatus);
+            Assert.Equal(0, payload.Closed);
+        }
+
+        var membership = await context.StockMarketIndices
+            .AsNoTracking()
+            .SingleAsync(m => m.StockId == 61001 && m.MarketIndexId == 6);
+        Assert.Null(membership.EffectiveTo);
+        Assert.Equal(1, await context.Stocks.CountAsync());
+        Assert.Equal(1, await context.StockMarketIndices.CountAsync());
+    }
+
+    private static void SeedExistingFtseMembership(AppDbContext context, DateTime now)
+    {
+        context.Stocks.Add(new Stock
+        {
+            Id = 61001,
+            Ticker = "AZN",
+            Name = "AstraZeneca",
+            CommonName = "AstraZeneca",
+            Exchange = StockExchanges.London,
+            ProviderSymbol = "AZN.L",
+            Isin = "GB0009895292",
+            TrackingStatus = StockTrackingStatus.Tracked,
+            UpdatedAt = now
+        });
+        context.StockMarketIndices.Add(new StockMarketIndex
+        {
+            StockId = 61001,
+            MarketIndexId = 6,
+            Source = Ftse100ConstituentsProvider.CuratedProviderName,
+            ProviderConstituentKey = "AZN.L",
+            EffectiveFrom = now.AddMonths(-3),
+            ImportedAt = now.AddMonths(-3),
+            LastVerifiedAt = now.AddMonths(-1)
+        });
+    }
+
+    private static Ftse100ConstituentsProvider CreateFtse100Provider()
+    {
+        return new Ftse100ConstituentsProvider(
+            new StubWebHostEnvironment { ContentRootPath = Path.Combine(FindRepositoryRoot(), "FinanceApp.API") },
+            NullLogger<Ftse100ConstituentsProvider>.Instance,
+            Path.Combine(FindRepositoryRoot(), "FinanceApp.API"));
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "FinanceApp.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        if (dir is null)
+            throw new InvalidOperationException("Repository root with FinanceApp.sln not found.");
+
+        return dir.FullName;
+    }
+
+    private sealed class StubWebHostEnvironment : IWebHostEnvironment
+    {
+        public string ApplicationName { get; set; } = string.Empty;
+        public IFileProvider WebRootFileProvider { get; set; } = null!;
+        public string WebRootPath { get; set; } = string.Empty;
+        public string EnvironmentName { get; set; } = string.Empty;
+        public string ContentRootPath { get; set; } = string.Empty;
+        public IFileProvider ContentRootFileProvider { get; set; } = null!;
+    }
+
+    private static async Task<AppDbContext> CreateInMemoryContextAsync()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"FinanceAppTests-{Guid.NewGuid():N}")
+            .Options;
+
+        var context = new AppDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+        return context;
     }
 
     private static async Task<AppDbContext> CreateSqliteContextAsync()

@@ -244,6 +244,89 @@ public class StockPriceControllerTests
         Assert.Equal("AMZN.F", response.Symbol);
     }
 
+    // ── London Stock Exchange (LSE) routing tests ─────────────────────────────
+
+    [Fact]
+    public async Task GetPrice_London_BareAzN_RoutesYahooWithDotLAndNotFinnhub()
+    {
+        var finnhubService = new TrackingFinnhubQuoteService(
+            FinnhubQuoteResult.Failure(StatusCodes.Status502BadGateway, "Should not be called"));
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                "AZN.L", 10500m, 10300m, 1.94m, "GBp", "GBp", "REGULAR")));
+
+        var actionResult = await CreateController(finnhubService: finnhubService, yahooService: yahooService)
+            .GetPrice("AZN", StockExchanges.London, null);
+
+        var ok = Assert.IsType<OkObjectResult>(actionResult);
+        var response = Assert.IsType<StockQuoteResponse>(ok.Value);
+        Assert.Equal("AZN.L", yahooService.LastRequestedSymbol);
+        Assert.Equal(0, finnhubService.CallCount);
+        Assert.Equal("AZN.L", response.Symbol);
+        Assert.Equal(10500m, response.RawCurrentPrice);
+        Assert.Equal(0.01m, response.QuoteUnitMultiplier);
+    }
+
+    [Fact]
+    public async Task GetPrice_London_ClassShareTicker_UsesYahooHyphenBeforeDotL()
+    {
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                "BT-A.L", 190m, 188m, 1.06m, "GBp", "GBp", "REGULAR")));
+
+        var actionResult = await CreateController(yahooService: yahooService)
+            .GetPrice("BT.A", StockExchanges.London, null);
+
+        Assert.IsType<OkObjectResult>(actionResult);
+        Assert.Equal("BT-A.L", yahooService.LastRequestedSymbol);
+    }
+
+    [Theory]
+    [InlineData("AZN.L", "AZN.L")]
+    [InlineData("BT-A.L", "BT-A.L")]
+    public async Task GetPrice_London_AlreadyResolvedSymbol_PassedToYahooUnchanged(
+        string ticker,
+        string expectedYahooSymbol)
+    {
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                expectedYahooSymbol, 100m, 99m, 1.01m, "GBp", "GBp", "REGULAR")));
+
+        var actionResult = await CreateController(yahooService: yahooService)
+            .GetPrice(ticker, StockExchanges.London, null);
+
+        Assert.IsType<OkObjectResult>(actionResult);
+        Assert.Equal(expectedYahooSymbol, yahooService.LastRequestedSymbol);
+    }
+
+    [Fact]
+    public async Task GetPrice_LondonAlias_ResolvesExchangeAndUsesYahoo()
+    {
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                "AZN.L", 10500m, 10300m, 1.94m, "GBp", "GBp", "REGULAR")));
+
+        var actionResult = await CreateController(yahooService: yahooService)
+            .GetPrice("AZN", "London", null);
+
+        Assert.IsType<OkObjectResult>(actionResult);
+        Assert.Equal("AZN.L", yahooService.LastRequestedSymbol);
+    }
+
+    [Fact]
+    public async Task GetPrice_London_YahooProviderError_ReturnsErrorStatus()
+    {
+        var controller = CreateController(
+            finnhubResult: FinnhubQuoteResult.Failure(StatusCodes.Status502BadGateway, "Should not be called"),
+            yahooResult: YahooQuoteResult.Failure(StatusCodes.Status502BadGateway, "Quote provider request failed."));
+
+        var actionResult = await controller.GetPrice("AZN", StockExchanges.London, null);
+
+        var result = Assert.IsType<ObjectResult>(actionResult);
+        Assert.Equal(StatusCodes.Status502BadGateway, result.StatusCode);
+        Assert.Equal("Quote provider request failed.", result.Value);
+    }
+
     private static StockPriceController CreateController(
         FinnhubQuoteResult? finnhubResult = null,
         YahooQuoteResult? yahooResult = null,

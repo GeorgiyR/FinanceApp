@@ -404,24 +404,26 @@ Recommended production deployment order:
 
 Rollback note: rolling back application binaries may leave `CatalogStockRefreshRuns`, `CatalogFundamentalsRefreshRuns`, and `CatalogMaintenanceLeases` unused; keeping them is safe and non-destructive.
 
-### Index constituents import sources (DJIA + NASDAQ-100 + S&P 500 + DAX)
+### Index constituents import sources (DJIA + NASDAQ-100 + S&P 500 + DAX + FTSE 100)
 
 - Supported index-constituent imports:
   - `DJIA` → `FinanceApp.API/Data/index-constituents/djia.curated.snapshot.json`
   - `NDX` → `FinanceApp.API/Data/index-constituents/nasdaq100.curated.snapshot.json`
   - `SPX` → `FinanceApp.API/Data/index-constituents/sp500.curated.snapshot.json`
   - `DAX` → `FinanceApp.API/Data/index-constituents/dax.curated.snapshot.json`
-- Not supported (return `422 Unsupported`): all other indices (EURO STOXX, FTSE, CAC, Nikkei, MSCI, etc.).
+  - `UKX` → `FinanceApp.API/Data/index-constituents/ftse100.curated.snapshot.json` (FTSE 100; the seeded index has `Code = "UKX"`, `NormalizedCode = "UKX"`, `ProviderSymbol = "^FTSE"`)
+- Not supported (return `422 Unsupported`): all other indices (EURO STOXX, CAC, Nikkei, MSCI, etc.).
 - Source attribution:
   - DJIA: `https://www.spglobal.com/spdji/en/indices/equity/dow-jones-industrial-average/`
   - NASDAQ-100: `https://www.nasdaq.com/market-activity/quotes/ndx-index`
   - S&P 500: `https://www.spglobal.com/spdji/en/indices/equity/sp-500/`
   - DAX: `https://www.dax-indices.com/index-details?isin=DE0008469008` (Deutsche Börse / STOXX Ltd.)
+  - FTSE 100: `https://www.londonstockexchange.com/en/indices/ftse-100/constituents` (FTSE Russell / London Stock Exchange Group; curated snapshot compiled from the English Wikipedia `FTSE 100 Index` constituents table, revision `2026-12-18T15:36:20Z`, which cites the LSE constituents page)
 - Snapshot metadata includes:
   - `asOfDate` (verified snapshot date),
   - source URL,
   - curated flag (UI shows **"Проверенный снимок"**, not live feed).
-- Current curated snapshot date for all four files in this repository: `2026-08-16`.
+- Current curated snapshot date: `2026-08-16` for DJIA, NASDAQ-100, S&P 500, and DAX; `2026-12-18T15:36:20Z` for FTSE 100.
 - S&P 500 note: the index contains 500 companies but **503 securities** in this snapshot, because
   Berkshire Hathaway (`BRK.A`/`BRK.B`), Brown-Forman (`BF.A`/`BF.B`), and Alphabet (`GOOGL`/`GOOG`)
   each have two share classes listed separately (500 companies + 3 extra class lines = 503). Class-share tickers that contain a dot (e.g. `BRK.B`) use the Yahoo Finance
@@ -438,24 +440,38 @@ Rollback note: rolling back application binaries may leave `CatalogStockRefreshR
   - No WKN values are stored; the existing data model does not include WKN without schema changes.
   - DAX is a **total-return index** (includes reinvested dividends). This is a data-quality note only; it does not affect constituent import.
   - Routing is by normalized canonical code `DAX` only; `DAX 40`, `Deutscher Aktienindex`, and `^GDAXI` are not accepted as routing keys.
+- FTSE 100 notes:
+  - FTSE 100 contains **100 constituents** as of the snapshot date (`2026-12-18T15:36:20Z`).
+  - All FTSE 100 stocks are listed on the London Stock Exchange (LSE); the exchange is stored as `LSE` (existing `StockExchanges.London` constant; `TryNormalize` accepts `LSE` and `London`).
+  - Provider symbols use the Yahoo Finance `.L` suffix convention (e.g. `AZN.L`, `SHEL.L`, `HSBA.L`); the internal `ticker` field keeps the bare LSE ticker (`AZN`).
+  - Routing is by normalized canonical code `UKX` only; `FTSE 100`, `FTSE`, `UKX.L`, and `^FTSE` are not accepted as routing keys.
+  - Class-share tickers with an inner dot use a hyphen before `.L` (`BT.A` → `BT-A.L`); trailing dots are trimmed (`RR.` → `RR.L`). `StockExchanges.ResolveProviderSymbol` is idempotent for already-resolved `.L` symbols.
+  - Each entry stores company name, exchange, ISIN, and sector; `wkn`/`industry` are optional and omitted when not reliably sourced.
+  - The provider validates the snapshot on every read: missing/malformed JSON, any count other than 100, duplicate tickers/ISINs/provider identities, non-LSE exchanges, malformed tickers/ISINs, or a `providerSymbol` that does not equal `StockExchanges.ResolveProviderSymbol(ticker, "LSE")` return `ProviderFailure`. On refresh failure or non-complete (`Partial`/`RateLimited`/`ProviderFailure`) results, existing stocks and open memberships are left untouched (no empty replacement, no silent closure).
+  - New FTSE stocks are imported as `CatalogOnly`; existing stocks (for example `AZN` already tracked) are reused without changing their `TrackingStatus`.
+  - Current quotes and price history for LSE use the existing Yahoo Finance branch (`YahooQuoteService` / `YahooRequestCoordinator`) with the resolved `.L` symbol; GBp prices are normalized by the existing quote conversion service.
+  - Trading sessions for LSE are defined additively in `TradingSessionCalendar` (`Europe/London`, 08:00–16:30 local time, UK bank-holiday calendar).
+  - Limitations: the snapshot is not a live corporate-actions feed and contains no WKN values; it must be updated manually when FTSE Russell announces quarterly reviews or intra-quarter changes.
 - Why curated snapshots:
   - No free/public stable structured runtime endpoint was available without keys/secrets and with
     clear production-safe usage constraints.
   - S&P 500 official component lists require a commercial data license from S&P Dow Jones Indices;
     the curated snapshot is used instead.
   - Deutsche Börse / STOXX Ltd. maintain the official DAX composition but do not expose a free machine-readable public API endpoint; the curated snapshot is used instead.
+  - FTSE Russell / London Stock Exchange maintain the official FTSE 100 composition, but the LSE constituents page renders its table client-side (AjaxPanel) and exposes no free, stable structured runtime endpoint; the curated snapshot is used instead.
 - Explicit non-goals:
-  - ETF holdings (`DIA`, `QQQ`, `SPY`, `EWG` or any other ETF) are **not** used as a substitute for official index constituents.
+  - ETF holdings (`DIA`, `QQQ`, `SPY`, `EWG`, `ISF` or any other ETF) are **not** used as a substitute for official index constituents.
   - `CatalogOnly` imports do **not** auto-enable quote/history/fundamentals tracking.
-  - This PR does not add MDAX, SDAX, TecDAX, EURO STOXX 50, FTSE 100, CAC 40, Nikkei, or MSCI support.
+  - This PR does not add MDAX, SDAX, TecDAX, EURO STOXX 50, CAC 40, Nikkei, or MSCI support.
 - Manual verification/update workflow:
   1. Verify current constituent lists from authoritative index-owner sources (see source URLs above).
   2. For DAX, visit `https://www.dax-indices.com/index-details?isin=DE0008469008` and confirm the 40 current components.
-  3. Update the relevant curated snapshot JSON with confirmed ticker/name/exchange (and ISIN only when
+  3. For FTSE 100, open `https://www.londonstockexchange.com/en/indices/ftse-100/constituents` in a browser, confirm the 100 current constituents, and update `ftse100.curated.snapshot.json`: keep the bare LSE ticker in `ticker`, the Yahoo `.L` symbol in `providerSymbol` (inner dots replaced by hyphens, e.g. `BT.A` → `BT-A.L`), unique tickers/ISINs, and set `asOfDate` to the verification timestamp. Optionally verify each `providerSymbol` against `https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d`.
+  4. Update the relevant curated snapshot JSON with confirmed ticker/name/exchange (and ISIN only when
      reliably sourced — set to `null` otherwise).
-  4. Update `asOfDate`, keep source URL attribution, and ensure identity uniqueness (`providerSymbol|exchange`).
-  5. Run backend/frontend tests and build.
-  6. Open a PR describing source provenance, as-of date, snapshot entry count, and any known caveats.
+  5. Update `asOfDate`, keep source URL attribution, and ensure identity uniqueness (`providerSymbol|exchange`).
+  6. Run backend/frontend tests and build.
+  7. Open a PR describing source provenance, as-of date, snapshot entry count, and any known caveats.
 
 ---
 

@@ -20,11 +20,13 @@ const exchangeLabelByValue: Record<StockExchange, string> = {
   NYSE: 'NYSE',
   NASDAQ: 'NASDAQ',
   Frankfurt: 'Frankfurt',
+  LSE: 'LSE',
 };
 export const exchangeOptions: { label: string; value: StockExchange }[] = [
   { label: exchangeLabelByValue.NYSE, value: 'NYSE' },
   { label: exchangeLabelByValue.NASDAQ, value: 'NASDAQ' },
   { label: exchangeLabelByValue.Frankfurt, value: 'Frankfurt' },
+  { label: exchangeLabelByValue.LSE, value: 'LSE' },
 ];
 export const IDENTITY_IMMUTABLE_HELPER =
   'Тикер и биржа определяют инструмент и не могут быть изменены. Для другого тикера или биржи создайте новую акцию.';

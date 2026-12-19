@@ -118,4 +118,77 @@ public class StockExchangesTests
         // An unrecognised exchange means TryNormalize fails; ticker is returned unchanged.
         Assert.Equal("AMZN", StockExchanges.ResolveProviderSymbol("AMZN", "UNKNOWN_EXCHANGE"));
     }
+
+    // ── London Stock Exchange (LSE) ────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("AZN", "AZN.L")]
+    [InlineData("III", "III.L")]
+    [InlineData("BT.A", "BT-A.L")]
+    [InlineData("RR.", "RR.L")]
+    public void ResolveProviderSymbol_LondonTicker_AppendsDotLWithYahooClassShareConvention(
+        string ticker,
+        string expected)
+    {
+        Assert.Equal(expected, StockExchanges.ResolveProviderSymbol(ticker, StockExchanges.London));
+        // The "London" alias normalizes to LSE and must resolve identically.
+        Assert.Equal(expected, StockExchanges.ResolveProviderSymbol(ticker, "London"));
+        Assert.Equal(expected, StockExchanges.ResolveProviderSymbol(ticker, "lse"));
+    }
+
+    [Theory]
+    [InlineData("AZN.L")]
+    [InlineData("BT-A.L")]
+    [InlineData("azn.l")]
+    public void ResolveProviderSymbol_LondonSymbolWithDotLSuffix_RemainsUnchanged(string symbol)
+    {
+        Assert.Equal(symbol, StockExchanges.ResolveProviderSymbol(symbol, StockExchanges.London));
+    }
+
+    [Fact]
+    public void ResolveProviderSymbol_London_IdempotentDoubleApplication()
+    {
+        var first = StockExchanges.ResolveProviderSymbol("BT.A", StockExchanges.London);
+        var second = StockExchanges.ResolveProviderSymbol(first, StockExchanges.London);
+        Assert.Equal("BT-A.L", first);
+        Assert.Equal(first, second);
+    }
+
+    [Theory]
+    [InlineData(" AZN ")]
+    [InlineData("  BT.A")]
+    [InlineData("RR.  ")]
+    public void ResolveProviderSymbol_LondonWhitespace_IsTrimmedBeforeResolution(string ticker)
+    {
+        var result = StockExchanges.ResolveProviderSymbol(ticker, StockExchanges.London);
+        Assert.EndsWith(".L", result);
+        Assert.DoesNotContain(" ", result);
+    }
+
+    [Theory]
+    [InlineData("LSE")]
+    [InlineData("lse")]
+    [InlineData("London")]
+    [InlineData(" london ")]
+    public void TryNormalize_LondonAliases_NormalizeToLse(string input)
+    {
+        Assert.True(StockExchanges.TryNormalize(input, out var normalized));
+        Assert.Equal(StockExchanges.London, normalized);
+    }
+
+    [Fact]
+    public void Supported_IncludesLondonStockExchange()
+    {
+        Assert.Contains(StockExchanges.London, StockExchanges.Supported);
+        Assert.Equal("LSE", StockExchanges.London);
+    }
+
+    [Fact]
+    public void ResolveProviderSymbol_LondonQuoteAndHistoryPathsYieldIdenticalSymbol()
+    {
+        Assert.Equal(
+            StockExchanges.ResolveProviderSymbol("BT.A", StockExchanges.London),
+            StockExchanges.ResolveProviderSymbol("BT.A", StockExchanges.London));
+        Assert.Equal("BT-A.L", StockExchanges.ResolveProviderSymbol("BT.A", StockExchanges.London));
+    }
 }

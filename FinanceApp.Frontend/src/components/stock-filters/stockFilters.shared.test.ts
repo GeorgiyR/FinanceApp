@@ -87,7 +87,15 @@ describe('shared stock advanced filters', () => {
     expect(normalizeExchangeFilterGroup('FRA')).toBe('fra');
     expect(normalizeExchangeFilterGroup('nyse')).toBe('us');
     expect(normalizeExchangeFilterGroup('NASDAQ')).toBe('us');
-    expect(normalizeExchangeFilterGroup('LSE')).toBeNull();
+    expect(normalizeExchangeFilterGroup('LSE')).toBe('lse');
+    expect(normalizeExchangeFilterGroup('london')).toBe('lse');
+
+    const lseFilters = normalizeAdvancedStockFilters({ exchanges: ['lse'] });
+    expect(matchesAdvancedStockFilters({ exchange: 'LSE' }, lseFilters)).toBe(true);
+    expect(matchesAdvancedStockFilters({ exchange: 'London' }, lseFilters)).toBe(true);
+    expect(matchesAdvancedStockFilters({ exchange: 'NYSE' }, lseFilters)).toBe(false);
+    expect(normalizeAdvancedStockFilters({ exchanges: ['lse', 'us', 'fra', 'lse'] }).exchanges)
+      .toEqual(['fra', 'us', 'lse']);
 
     const filters = normalizeAdvancedStockFilters({ exchanges: ['fra', 'us'], sectorIds: [2], industryIds: [20] });
     expect(matchesAdvancedStockFilters({ exchange: 'NYSE', sectorId: 2, industryId: 20 }, filters)).toBe(true);

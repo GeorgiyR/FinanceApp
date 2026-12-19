@@ -107,6 +107,7 @@
                     <h3>Биржа</h3>
                     <label><input type="checkbox" checked="@IsFrankfurtFilterSelected" @onchange="ToggleFrankfurtFilter" /> Frankfurt (FRA)</label>
                     <label><input type="checkbox" checked="@IsUsFilterSelected" @onchange="ToggleUsFilter" /> США (NYSE + NASDAQ)</label>
+                    <label><input type="checkbox" checked="@IsLondonFilterSelected" @onchange="ToggleLondonFilter" /> Лондон (LSE)</label>
                 </section>
                 <section class="tracked-filter-section">
                     <h3>Сектор</h3>
@@ -143,7 +144,7 @@
                 @if (!string.IsNullOrWhiteSpace(_stockEditError)) { <div class="portfolio-state-error" role="alert">@_stockEditError</div> }
                 <div class="stock-edit-grid">
                     <label class="login-field">Тикер<InputText @bind-Value="_stockEditForm.Ticker" disabled="@(_editingStock is not null && !_identityEditingEnabled)" /></label>
-                    <label class="login-field">Биржа<InputSelect @bind-Value="_stockEditForm.Exchange" disabled="@(_editingStock is not null && !_identityEditingEnabled)"><option value="Frankfurt">Frankfurt</option><option value="NASDAQ">NASDAQ</option><option value="NYSE">NYSE</option></InputSelect></label>
+                    <label class="login-field">Биржа<InputSelect @bind-Value="_stockEditForm.Exchange" disabled="@(_editingStock is not null && !_identityEditingEnabled)"><option value="Frankfurt">Frankfurt</option><option value="NASDAQ">NASDAQ</option><option value="NYSE">NYSE</option><option value="LSE">LSE (London)</option></InputSelect></label>
                     <label class="login-field">Название<InputText @bind-Value="_stockEditForm.Name" /></label>
                     <label class="login-field">Общее название<InputText @bind-Value="_stockEditForm.CommonName" /></label>
                     <label class="login-field">ISIN<InputText @bind-Value="_stockEditForm.Isin" /></label>
@@ -244,6 +245,7 @@
         ? "Автообновление…"
         : $"Автообновление через {_autoRefreshSecondsRemaining / 60:D2}:{_autoRefreshSecondsRemaining % 60:D2}";
     private bool IsUsFilterSelected => _filterDraft.Exchanges.Contains("us");
+    private bool IsLondonFilterSelected => _filterDraft.Exchanges.Contains("lse");
     private int _activeFilterCount => (_advancedFilters.Exchanges.Count > 0 ? 1 : 0)
         + (_advancedFilters.SectorIds.Count > 0 ? 1 : 0)
         + (_advancedFilters.IndustryIds.Count > 0 ? 1 : 0);
@@ -567,11 +569,12 @@
         var selected = string.Equals(args.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
         if (selected && !_filterDraft.Exchanges.Contains(exchange)) _filterDraft.Exchanges.Add(exchange);
         if (!selected) _filterDraft.Exchanges.Remove(exchange);
-        _filterDraft.Exchanges = [.. new[] { "fra", "us" }.Where(_filterDraft.Exchanges.Contains)];
+        _filterDraft.Exchanges = [.. new[] { "fra", "us", "lse" }.Where(_filterDraft.Exchanges.Contains)];
     }
 
     private void ToggleFrankfurtFilter(ChangeEventArgs args) => ToggleExchange("fra", args);
     private void ToggleUsFilter(ChangeEventArgs args) => ToggleExchange("us", args);
+    private void ToggleLondonFilter(ChangeEventArgs args) => ToggleExchange("lse", args);
 
     private void ToggleSector(int sectorId, ChangeEventArgs args)
     {
@@ -609,7 +612,7 @@
 
     private TrackedStockFiltersViewModel NormalizeFilters(TrackedStockFiltersViewModel filters)
     {
-        var exchanges = new[] { "fra", "us" }.Where(filters.Exchanges.Contains).ToList();
+        var exchanges = new[] { "fra", "us", "lse" }.Where(filters.Exchanges.Contains).ToList();
         var activeSectors = _sectors.Where(sector => !sector.IsArchived).Select(sector => sector.Id).ToHashSet();
         var sectors = filters.SectorIds.Where(activeSectors.Contains).Distinct().Order().ToList();
         var activeIndustries = _sectors.Where(sector => !sector.IsArchived && (sectors.Count == 0 || sectors.Contains(sector.Id)))
@@ -629,7 +632,8 @@
         if (_advancedFilters.Exchanges.Count > 0)
         {
             var group = stock.Exchange.Equals("Frankfurt", StringComparison.OrdinalIgnoreCase) ? "fra"
-                : stock.Exchange.Equals("NYSE", StringComparison.OrdinalIgnoreCase) || stock.Exchange.Equals("NASDAQ", StringComparison.OrdinalIgnoreCase) ? "us" : null;
+                : stock.Exchange.Equals("NYSE", StringComparison.OrdinalIgnoreCase) || stock.Exchange.Equals("NASDAQ", StringComparison.OrdinalIgnoreCase) ? "us"
+                : stock.Exchange.Equals("LSE", StringComparison.OrdinalIgnoreCase) || stock.Exchange.Equals("London", StringComparison.OrdinalIgnoreCase) ? "lse" : null;
             if (group is null || !_advancedFilters.Exchanges.Contains(group)) return false;
         }
         var industryId = stock.IndustryId ?? stock.Industry?.Id;
@@ -669,7 +673,7 @@
         _sortDirection = query.TryGetValue("tdir", out var direction) && direction == "asc" ? "asc" : "desc";
         _advancedFilters = new()
         {
-            Exchanges = ParseCsv(query, "texchanges").Where(value => value is "fra" or "us").Distinct().OrderBy(value => value == "fra" ? 0 : 1).ToList(),
+            Exchanges = ParseCsv(query, "texchanges").Where(value => value is "fra" or "us" or "lse").Distinct().OrderBy(value => value switch { "fra" => 0, "us" => 1, _ => 2 }).ToList(),
             SectorIds = ParseIds(query, "tsectors"),
             IndustryIds = ParseIds(query, "tindustries")
         };

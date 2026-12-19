@@ -1,13 +1,14 @@
 import React from 'react';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import { Button, Drawer, Select, Space, Tooltip, Typography } from 'antd';
-import type { AdvancedStockFilters } from './stockFilterModel';
+import type { AdvancedExchangeFilter, AdvancedStockFilters } from './stockFilterModel';
 
 const { Text } = Typography;
 
-export const ADVANCED_EXCHANGE_OPTIONS: Array<{ value: 'fra' | 'us'; label: string }> = [
+export const ADVANCED_EXCHANGE_OPTIONS: Array<{ value: AdvancedExchangeFilter; label: string }> = [
   { value: 'fra', label: 'Frankfurt (FRA)' },
   { value: 'us', label: 'США (NYSE + NASDAQ)' },
+  { value: 'lse', label: 'Лондон (LSE)' },
 ];
 
 type Option = { value: number; label: string };
