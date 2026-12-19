@@ -18,6 +18,7 @@ internal enum TradingHolidayCalendar
     None = 0,
     UsEquities = 1,
     GermanyXetra = 2,
+    UnitedKingdom = 3,
 }
 
 internal static class TradingSessionCalendar
@@ -37,6 +38,11 @@ internal static class TradingSessionCalendar
                 TimeSpan.FromHours(9),
                 TimeSpan.FromHours(17.5),
                 TradingHolidayCalendar.GermanyXetra),
+            StockExchanges.London => new TradingSessionSpec(
+                "Europe/London",
+                TimeSpan.FromHours(8),
+                TimeSpan.FromHours(16.5),
+                TradingHolidayCalendar.UnitedKingdom),
             StockExchanges.Nyse or StockExchanges.Nasdaq => new TradingSessionSpec(
                 "America/New_York",
                 TimeSpan.FromHours(9.5),
@@ -134,6 +140,7 @@ internal static class TradingSessionCalendar
         {
             TradingHolidayCalendar.UsEquities => IsUsEquitiesHoliday(date),
             TradingHolidayCalendar.GermanyXetra => IsGermanyXetraHoliday(date),
+            TradingHolidayCalendar.UnitedKingdom => IsUnitedKingdomHoliday(date),
             _ => false
         };
 
@@ -174,6 +181,58 @@ internal static class TradingSessionCalendar
             || date == new DateOnly(year, 5, 1) // Labour Day
             || date == new DateOnly(year, 12, 25)
             || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsUnitedKingdomHoliday(DateOnly date)
+    {
+        // England & Wales bank holidays (London Stock Exchange trading calendar).
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+        var observedNewYear = ObserveFixedHolidayForward(new DateOnly(year, 1, 1));
+        var earlyMayBankHoliday = NthWeekdayOfMonth(year, 5, DayOfWeek.Monday, 1);
+        var springBankHoliday = LastWeekdayOfMonth(year, 5, DayOfWeek.Monday);
+        var summerBankHoliday = LastWeekdayOfMonth(year, 8, DayOfWeek.Monday);
+        var (observedChristmas, observedBoxingDay) = GetUkChristmasAndBoxingDayObserved(year);
+
+        return date == observedNewYear
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == earlyMayBankHoliday
+            || date == springBankHoliday
+            || date == summerBankHoliday
+            || date == observedChristmas
+            || date == observedBoxingDay;
+    }
+
+    private static DateOnly ObserveFixedHolidayForward(DateOnly holiday)
+    {
+        var observed = holiday;
+        while (observed.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+        {
+            observed = observed.AddDays(1);
+        }
+
+        return observed;
+    }
+
+    private static (DateOnly Christmas, DateOnly BoxingDay) GetUkChristmasAndBoxingDayObserved(int year)
+    {
+        var christmas = new DateOnly(year, 12, 25);
+        var boxingDay = new DateOnly(year, 12, 26);
+
+        if (christmas.DayOfWeek == DayOfWeek.Sunday)
+        {
+            // Boxing Day (Monday) is observed on the day; Christmas substitute is Tuesday.
+            return (boxingDay.AddDays(1), boxingDay);
+        }
+
+        if (christmas.DayOfWeek == DayOfWeek.Saturday)
+        {
+            // Both holidays fall on the weekend; substitutes are Monday and Tuesday.
+            return (christmas.AddDays(2), christmas.AddDays(3));
+        }
+
+        return (christmas, boxingDay.DayOfWeek == DayOfWeek.Saturday ? boxingDay.AddDays(2) : boxingDay);
     }
 
     private static DateOnly ObserveFixedHoliday(DateOnly holiday)

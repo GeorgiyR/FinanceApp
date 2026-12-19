@@ -88,7 +88,7 @@ public sealed class StockQuoteFetchService : IStockQuoteFetchService
         decimal? rawDayHigh = null;
         decimal? rawDayLow = null;
 
-        if (normalizedExchange == StockExchanges.Frankfurt)
+        if (normalizedExchange is StockExchanges.Frankfurt or StockExchanges.London)
         {
             var quoteResult = await _yahooQuoteService.GetQuoteAsync(providerSymbol, cancellationToken);
             if (!quoteResult.IsSuccess || quoteResult.Quote is null)

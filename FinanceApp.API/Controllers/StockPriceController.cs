@@ -67,6 +67,7 @@ public class StockPriceController : ControllerBase
         // Resolve the provider symbol for the given exchange.
         // Bare Frankfurt tickers (no period) get ".F" appended so Yahoo returns the
         // correct Frankfurt-listed instrument rather than the US-market listing.
+        // LSE tickers get the Yahoo Finance ".L" suffix (e.g. AZN -> AZN.L, BT.A -> BT-A.L).
         var providerSymbol = StockExchanges.ResolveProviderSymbol(symbol, normalizedExchange);
 
         try
@@ -83,7 +84,7 @@ public class StockPriceController : ControllerBase
             decimal? rawDayHigh = null;
             decimal? rawDayLow = null;
 
-            if (normalizedExchange == StockExchanges.Frankfurt)
+            if (normalizedExchange is StockExchanges.Frankfurt or StockExchanges.London)
             {
                 var quoteResult = await _yahooQuoteService.GetQuoteAsync(providerSymbol, cancellationToken);
                 if (!quoteResult.IsSuccess || quoteResult.Quote is null)

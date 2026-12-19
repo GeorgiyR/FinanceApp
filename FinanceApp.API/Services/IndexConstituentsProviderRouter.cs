@@ -11,11 +11,13 @@ public sealed class IndexConstituentsProviderRouter : IIndexConstituentsProvider
     private const string Nasdaq100Code = "NDX";
     private const string Sp500Code = "SPX";
     private const string DaxCode = "DAX";
+    private const string Ftse100Code = "UKX";
 
     private readonly IDjiaIndexConstituentsProvider _djiaProvider;
     private readonly INasdaq100IndexConstituentsProvider _nasdaq100Provider;
     private readonly ISp500IndexConstituentsProvider _sp500Provider;
     private readonly IDaxIndexConstituentsProvider _daxProvider;
+    private readonly IFtse100IndexConstituentsProvider _ftse100Provider;
     private readonly IUnsupportedIndexConstituentsProvider _fallbackProvider;
 
     public IndexConstituentsProviderRouter(
@@ -23,12 +25,14 @@ public sealed class IndexConstituentsProviderRouter : IIndexConstituentsProvider
         INasdaq100IndexConstituentsProvider nasdaq100Provider,
         ISp500IndexConstituentsProvider sp500Provider,
         IDaxIndexConstituentsProvider daxProvider,
+        IFtse100IndexConstituentsProvider ftse100Provider,
         IUnsupportedIndexConstituentsProvider fallbackProvider)
     {
         _djiaProvider = djiaProvider;
         _nasdaq100Provider = nasdaq100Provider;
         _sp500Provider = sp500Provider;
         _daxProvider = daxProvider;
+        _ftse100Provider = ftse100Provider;
         _fallbackProvider = fallbackProvider;
     }
 
@@ -57,6 +61,11 @@ public sealed class IndexConstituentsProviderRouter : IIndexConstituentsProvider
         if (string.Equals(normalizedCode, DaxCode, StringComparison.Ordinal))
         {
             return _daxProvider.GetConstituentsAsync(index, cancellationToken);
+        }
+
+        if (string.Equals(normalizedCode, Ftse100Code, StringComparison.Ordinal))
+        {
+            return _ftse100Provider.GetConstituentsAsync(index, cancellationToken);
         }
 
         return _fallbackProvider.GetConstituentsAsync(index, cancellationToken);

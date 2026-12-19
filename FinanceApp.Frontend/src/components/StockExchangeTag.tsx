@@ -6,12 +6,14 @@ export const EXCHANGE_ABBREVIATION: Record<StockExchange, string> = {
   NYSE: 'NYSE',
   NASDAQ: 'NASDAQ',
   Frankfurt: 'FRA',
+  LSE: 'LSE',
 };
 
 export const EXCHANGE_FULL_NAME: Record<StockExchange, string> = {
   NYSE: 'NYSE',
   NASDAQ: 'NASDAQ',
   Frankfurt: 'Frankfurt',
+  LSE: 'London Stock Exchange',
 };
 
 type StockExchangeTagProps = {

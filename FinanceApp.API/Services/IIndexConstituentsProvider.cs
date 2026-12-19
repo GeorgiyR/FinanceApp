@@ -92,4 +92,6 @@ public interface ISp500IndexConstituentsProvider : IIndexConstituentsProvider;
 
 public interface IDaxIndexConstituentsProvider : IIndexConstituentsProvider;
 
+public interface IFtse100IndexConstituentsProvider : IIndexConstituentsProvider;
+
 public interface IUnsupportedIndexConstituentsProvider : IIndexConstituentsProvider;

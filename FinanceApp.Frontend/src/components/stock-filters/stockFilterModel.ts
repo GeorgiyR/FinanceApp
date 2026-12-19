@@ -1,4 +1,4 @@
-export type AdvancedExchangeFilter = 'fra' | 'us';
+export type AdvancedExchangeFilter = 'fra' | 'us' | 'lse';
 
 export interface AdvancedStockFilters {
   exchanges: AdvancedExchangeFilter[];
@@ -28,7 +28,7 @@ const uniqueNumbers = (values: readonly number[]): number[] => {
   return sortNumbers(result);
 };
 
-export const EXCHANGE_FILTER_ORDER: readonly AdvancedExchangeFilter[] = ['fra', 'us'];
+export const EXCHANGE_FILTER_ORDER: readonly AdvancedExchangeFilter[] = ['fra', 'us', 'lse'];
 
 const uniqueExchanges = (values: readonly AdvancedExchangeFilter[]): AdvancedExchangeFilter[] => {
   const allowed = new Set<AdvancedExchangeFilter>(EXCHANGE_FILTER_ORDER);

@@ -1,4 +1,4 @@
-export type StockExchange = 'NYSE' | 'NASDAQ' | 'Frankfurt';
+export type StockExchange = 'NYSE' | 'NASDAQ' | 'Frankfurt' | 'LSE';
 
 export interface User {
   id: number;

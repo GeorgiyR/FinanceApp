@@ -15,6 +15,10 @@ export const normalizeExchangeFilterGroup = (exchange: string | null | undefined
     return 'us';
   }
 
+  if (normalized === 'lse' || normalized === 'london') {
+    return 'lse';
+  }
+
   return null;
 };
 

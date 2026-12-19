@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace FinanceApp.Core.Tests;
@@ -17,7 +18,7 @@ public class IndexConstituentsProviderRouterTests
         var ndxProvider = CreateNasdaq100Provider();
         var spxProvider = CreateSp500Provider();
         var daxProvider = CreateDaxProvider();
-        var router = new IndexConstituentsProviderRouter(djiaProvider, ndxProvider, spxProvider, daxProvider, new YahooIndexConstituentsProvider());
+        var router = new IndexConstituentsProviderRouter(djiaProvider, ndxProvider, spxProvider, daxProvider, CreateFtse100Provider(), new YahooIndexConstituentsProvider());
         var dax = new MarketIndex { Id = 7, Code = " dax ", NormalizedCode = " DaX " };
 
         var result = await router.GetConstituentsAsync(dax);
@@ -33,7 +34,7 @@ public class IndexConstituentsProviderRouterTests
         var ndxProvider = CreateNasdaq100Provider();
         var spxProvider = CreateSp500Provider();
         var daxProvider = CreateDaxProvider();
-        var router = new IndexConstituentsProviderRouter(provider, ndxProvider, spxProvider, daxProvider, new YahooIndexConstituentsProvider());
+        var router = new IndexConstituentsProviderRouter(provider, ndxProvider, spxProvider, daxProvider, CreateFtse100Provider(), new YahooIndexConstituentsProvider());
         var djia = new MarketIndex { Id = 999, Code = "djia", NormalizedCode = "DJIA" };
 
         var result = await router.GetConstituentsAsync(djia);
@@ -49,7 +50,7 @@ public class IndexConstituentsProviderRouterTests
         var ndxProvider = CreateNasdaq100Provider();
         var spxProvider = CreateSp500Provider();
         var daxProvider = CreateDaxProvider();
-        var router = new IndexConstituentsProviderRouter(provider, ndxProvider, spxProvider, daxProvider, new YahooIndexConstituentsProvider());
+        var router = new IndexConstituentsProviderRouter(provider, ndxProvider, spxProvider, daxProvider, CreateFtse100Provider(), new YahooIndexConstituentsProvider());
         var unknown = new MarketIndex { Id = 1, Code = "MSCI", NormalizedCode = "MSCI" };
 
         var result = await router.GetConstituentsAsync(unknown);
@@ -65,7 +66,7 @@ public class IndexConstituentsProviderRouterTests
         var ndxProvider = CreateNasdaq100Provider();
         var spxProvider = CreateSp500Provider();
         var daxProvider = CreateDaxProvider();
-        var router = new IndexConstituentsProviderRouter(djiaProvider, ndxProvider, spxProvider, daxProvider, new YahooIndexConstituentsProvider());
+        var router = new IndexConstituentsProviderRouter(djiaProvider, ndxProvider, spxProvider, daxProvider, CreateFtse100Provider(), new YahooIndexConstituentsProvider());
         var ndx = new MarketIndex { Id = 4, Code = " ndx ", NormalizedCode = " nDx " };
 
         var result = await router.GetConstituentsAsync(ndx);
@@ -81,7 +82,7 @@ public class IndexConstituentsProviderRouterTests
         var ndxProvider = CreateNasdaq100Provider();
         var spxProvider = CreateSp500Provider();
         var daxProvider = CreateDaxProvider();
-        var router = new IndexConstituentsProviderRouter(djiaProvider, ndxProvider, spxProvider, daxProvider, new YahooIndexConstituentsProvider());
+        var router = new IndexConstituentsProviderRouter(djiaProvider, ndxProvider, spxProvider, daxProvider, CreateFtse100Provider(), new YahooIndexConstituentsProvider());
         var spx = new MarketIndex { Id = 5, Code = " spx ", NormalizedCode = " SpX " };
 
         var result = await router.GetConstituentsAsync(spx);
@@ -392,6 +393,245 @@ public class IndexConstituentsProviderRouterTests
     }
 
     [Fact]
+    public async Task Router_UsesFtse100Provider_ByCanonicalCode()
+    {
+        var router = new IndexConstituentsProviderRouter(
+            CreateDjiaProvider(), CreateNasdaq100Provider(), CreateSp500Provider(), CreateDaxProvider(),
+            CreateFtse100Provider(), new YahooIndexConstituentsProvider());
+        var ukx = new MarketIndex { Id = 6, Code = " ukx ", NormalizedCode = " uKx " };
+
+        var result = await router.GetConstituentsAsync(ukx);
+
+        Assert.Equal(IndexConstituentsStatus.Success, result.Status);
+        Assert.Equal(Ftse100ConstituentsProvider.CuratedProviderName, result.ProviderName);
+        Assert.True(result.IsCuratedSnapshot);
+        Assert.Equal(100, result.Constituents.Count);
+    }
+
+    [Fact]
+    public async Task Ftse100CuratedSnapshot_HasExpectedShape_AsOfAndUniqueConstituents()
+    {
+        var provider = CreateFtse100Provider();
+        var ukx = new MarketIndex { Code = "UKX", NormalizedCode = "UKX" };
+
+        var result = await provider.GetConstituentsAsync(ukx);
+
+        Assert.Equal(IndexConstituentsStatus.Success, result.Status);
+        Assert.True(result.IsCuratedSnapshot);
+        Assert.False(result.IsStale);
+        Assert.Equal(Ftse100ConstituentsProvider.CuratedProviderName, result.ProviderName);
+        Assert.NotNull(result.AsOfDate);
+        Assert.False(string.IsNullOrWhiteSpace(result.SourceUrl));
+        Assert.Equal(Ftse100ConstituentsProvider.ExpectedConstituentCount, result.Constituents.Count);
+        Assert.All(result.Constituents, c =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(c.Ticker));
+            Assert.False(string.IsNullOrWhiteSpace(c.CompanyName));
+            Assert.False(string.IsNullOrWhiteSpace(c.ProviderSymbol));
+            Assert.EndsWith(".L", c.ProviderSymbol);
+            Assert.True(StockExchanges.TryNormalize(c.ProviderExchange, out var exchange) && exchange == StockExchanges.London);
+            Assert.NotNull(c.Isin);
+            Assert.True(StockIdentifiers.IsValidIsin(c.Isin));
+        });
+        Assert.Equal(
+            100,
+            result.Constituents.Select(c => c.Ticker).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(
+            100,
+            result.Constituents.Select(c => c.Isin).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(
+            100,
+            result.Constituents
+                .Select(c => $"{c.ProviderSymbol}|{c.ProviderExchange}")
+                .Distinct(StringComparer.Ordinal)
+                .Count());
+    }
+
+    [Fact]
+    public async Task Ftse100CuratedSnapshot_HasRepresentativeLondonSymbols()
+    {
+        var provider = CreateFtse100Provider();
+        var ukx = new MarketIndex { Code = "UKX", NormalizedCode = "UKX" };
+
+        var result = await provider.GetConstituentsAsync(ukx);
+
+        Assert.Equal(IndexConstituentsStatus.Success, result.Status);
+        Assert.Contains(result.Constituents, c => c.Ticker == "AZN" && c.ProviderSymbol == "AZN.L");
+        Assert.Contains(result.Constituents, c => c.Ticker == "BT.A" && c.ProviderSymbol == "BT-A.L");
+        Assert.Contains(result.Constituents, c => c.Ticker == "RR" && c.ProviderSymbol == "RR.L");
+        Assert.Contains(result.Constituents, c => c.Ticker == "BATS" && c.ProviderSymbol == "BATS.L");
+        Assert.Contains(result.Constituents, c => c.Ticker == "SHEL" && c.ProviderSymbol == "SHEL.L");
+        Assert.Contains(result.Constituents, c => c.Ticker == "HSBA" && c.ProviderSymbol == "HSBA.L");
+        Assert.Contains(result.Constituents, c => c.Ticker == "ULVR" && c.ProviderSymbol == "ULVR.L");
+        Assert.Contains(result.Constituents, c => c.Ticker == "SDLF" && c.ProviderSymbol == "SDLF.L");
+    }
+
+    [Fact]
+    public async Task Ftse100Provider_MissingSnapshot_ReturnsProviderFailure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"financeapp-ftse100-missing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var provider = new Ftse100ConstituentsProvider(
+                new StubWebHostEnvironment { ContentRootPath = root },
+                NullLogger<Ftse100ConstituentsProvider>.Instance,
+                root);
+
+            var result = await provider.GetConstituentsAsync(new MarketIndex { Code = "UKX", NormalizedCode = "UKX" });
+
+            Assert.Equal(IndexConstituentsStatus.ProviderFailure, result.Status);
+            Assert.Empty(result.Constituents);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Ftse100Provider_IncompleteSnapshot_ReturnsProviderFailure()
+    {
+        var (provider, root) = await CreateFtse100ProviderWithMutatedSnapshotAsync(snapshot =>
+        {
+            snapshot["constituents"]!.AsArray().RemoveAt(99);
+        });
+
+        try
+        {
+            var result = await provider.GetConstituentsAsync(new MarketIndex { Code = "UKX", NormalizedCode = "UKX" });
+
+            Assert.Equal(IndexConstituentsStatus.ProviderFailure, result.Status);
+            Assert.Empty(result.Constituents);
+            Assert.Contains("100", result.Message);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Ftse100Provider_DuplicateTickerSnapshot_ReturnsProviderFailure()
+    {
+        var (provider, root) = await CreateFtse100ProviderWithMutatedSnapshotAsync(snapshot =>
+        {
+            var constituents = snapshot["constituents"]!.AsArray();
+            constituents[1]!.AsObject()["ticker"] = constituents[0]!.AsObject()["ticker"]!.GetValue<string>();
+        });
+
+        try
+        {
+            var result = await provider.GetConstituentsAsync(new MarketIndex { Code = "UKX", NormalizedCode = "UKX" });
+
+            Assert.Equal(IndexConstituentsStatus.ProviderFailure, result.Status);
+            Assert.Empty(result.Constituents);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Ftse100Provider_DuplicateIsinSnapshot_ReturnsProviderFailure()
+    {
+        var (provider, root) = await CreateFtse100ProviderWithMutatedSnapshotAsync(snapshot =>
+        {
+            var constituents = snapshot["constituents"]!.AsArray();
+            constituents[1]!.AsObject()["isin"] = constituents[0]!.AsObject()["isin"]!.GetValue<string>();
+        });
+
+        try
+        {
+            var result = await provider.GetConstituentsAsync(new MarketIndex { Code = "UKX", NormalizedCode = "UKX" });
+
+            Assert.Equal(IndexConstituentsStatus.ProviderFailure, result.Status);
+            Assert.Empty(result.Constituents);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("AZN")]        // missing .L suffix
+    [InlineData("BT.A.L")]     // unresolved class-share dot
+    [InlineData("AZN.US")]     // wrong exchange suffix
+    public async Task Ftse100Provider_MismatchedProviderSymbolSnapshot_ReturnsProviderFailure(string providerSymbol)
+    {
+        var (provider, root) = await CreateFtse100ProviderWithMutatedSnapshotAsync(snapshot =>
+        {
+            var constituents = snapshot["constituents"]!.AsArray();
+            var azn = constituents
+                .Select(x => x!.AsObject())
+                .First(x => x["ticker"]!.GetValue<string>() == "AZN");
+            azn["providerSymbol"] = providerSymbol;
+        });
+
+        try
+        {
+            var result = await provider.GetConstituentsAsync(new MarketIndex { Code = "UKX", NormalizedCode = "UKX" });
+
+            Assert.Equal(IndexConstituentsStatus.ProviderFailure, result.Status);
+            Assert.Empty(result.Constituents);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Ftse100Provider_NonLondonExchangeSnapshot_ReturnsProviderFailure()
+    {
+        var (provider, root) = await CreateFtse100ProviderWithMutatedSnapshotAsync(snapshot =>
+        {
+            snapshot["constituents"]!.AsArray()[0]!.AsObject()["exchange"] = StockExchanges.Nyse;
+        });
+
+        try
+        {
+            var result = await provider.GetConstituentsAsync(new MarketIndex { Code = "UKX", NormalizedCode = "UKX" });
+
+            Assert.Equal(IndexConstituentsStatus.ProviderFailure, result.Status);
+            Assert.Empty(result.Constituents);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Ftse100Provider_MalformedJsonSnapshot_ReturnsProviderFailure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"financeapp-ftse100-bad-json-{Guid.NewGuid():N}");
+        var snapshotDirectory = Path.Combine(root, "Data", "index-constituents");
+        Directory.CreateDirectory(snapshotDirectory);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(snapshotDirectory, "ftse100.curated.snapshot.json"),
+                "{ not valid json");
+            var provider = new Ftse100ConstituentsProvider(
+                new StubWebHostEnvironment { ContentRootPath = root },
+                NullLogger<Ftse100ConstituentsProvider>.Instance,
+                root);
+
+            var result = await provider.GetConstituentsAsync(new MarketIndex { Code = "UKX", NormalizedCode = "UKX" });
+
+            Assert.Equal(IndexConstituentsStatus.ProviderFailure, result.Status);
+            Assert.Empty(result.Constituents);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public async Task DjiProvider_PrefersAppBaseDirectorySnapshot_WhenBothLayoutsExist()
     {
         var baseDir = Path.Combine(Path.GetTempPath(), $"financeapp-djia-base-{Guid.NewGuid():N}");
@@ -471,6 +711,35 @@ public class IndexConstituentsProviderRouterTests
         return new DaxConstituentsProvider(
             new StubWebHostEnvironment { ContentRootPath = Path.Combine(FindRepositoryRoot(), "FinanceApp.API") },
             NullLogger<DaxConstituentsProvider>.Instance);
+    }
+
+    private static Ftse100ConstituentsProvider CreateFtse100Provider()
+    {
+        return new Ftse100ConstituentsProvider(
+            new StubWebHostEnvironment { ContentRootPath = Path.Combine(FindRepositoryRoot(), "FinanceApp.API") },
+            NullLogger<Ftse100ConstituentsProvider>.Instance);
+    }
+
+    private static async Task<(Ftse100ConstituentsProvider Provider, string Root)> CreateFtse100ProviderWithMutatedSnapshotAsync(
+        Action<JsonObject> mutate)
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"financeapp-ftse100-{Guid.NewGuid():N}");
+        var snapshotDirectory = Path.Combine(root, "Data", "index-constituents");
+        Directory.CreateDirectory(snapshotDirectory);
+
+        var sourcePath = Path.Combine(
+            FindRepositoryRoot(), "FinanceApp.API", "Data", "index-constituents", "ftse100.curated.snapshot.json");
+        var snapshot = JsonNode.Parse(await File.ReadAllTextAsync(sourcePath))!.AsObject();
+        mutate(snapshot);
+        await File.WriteAllTextAsync(
+            Path.Combine(snapshotDirectory, "ftse100.curated.snapshot.json"),
+            snapshot.ToJsonString());
+
+        var provider = new Ftse100ConstituentsProvider(
+            new StubWebHostEnvironment { ContentRootPath = root },
+            NullLogger<Ftse100ConstituentsProvider>.Instance,
+            root);
+        return (provider, root);
     }
 
     private static string FindRepositoryRoot()
