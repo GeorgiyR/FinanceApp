@@ -705,6 +705,9 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<StockMarketIndex>(entity =>
         {
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.CountryCode).HasMaxLength(2);
+            entity.Property(x => x.ProviderSupersector).HasMaxLength(100);
+            entity.Property(x => x.WeightPercent).HasPrecision(10, 4);
             entity.Property(x => x.ImportedAt)
                 .HasDefaultValueSql("UTC_TIMESTAMP(6)");
             entity.HasOne(x => x.Stock)

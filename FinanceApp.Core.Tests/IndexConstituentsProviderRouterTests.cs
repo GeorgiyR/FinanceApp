@@ -632,6 +632,47 @@ public class IndexConstituentsProviderRouterTests
     }
 
     [Fact]
+    public async Task Router_UsesStoxxEurope600Provider_ByCanonicalCode()
+    {
+        var router = new IndexConstituentsProviderRouter(
+            CreateDjiaProvider(),
+            CreateNasdaq100Provider(),
+            CreateSp500Provider(),
+            CreateDaxProvider(),
+            CreateFtse100Provider(),
+            new YahooIndexConstituentsProvider(),
+            CreateStoxxEurope600Provider());
+        var sxxp = new MarketIndex { Id = 10, Code = " sxxp ", NormalizedCode = " SXXP " };
+
+        var result = await router.GetConstituentsAsync(sxxp);
+
+        Assert.Equal(IndexConstituentsStatus.Success, result.Status);
+        Assert.Equal(StoxxEurope600ConstituentsProvider.CuratedProviderName, result.ProviderName);
+        Assert.True(result.IsCuratedSnapshot);
+        Assert.True(result.RequiresCompleteResult);
+        Assert.Equal(600, result.ExpectedConstituentCount);
+        Assert.Equal(600, result.Constituents.Count);
+    }
+
+    [Fact]
+    public async Task Router_WithoutStoxxProvider_LeavesSxxpOnUnsupportedFallback()
+    {
+        var router = new IndexConstituentsProviderRouter(
+            CreateDjiaProvider(),
+            CreateNasdaq100Provider(),
+            CreateSp500Provider(),
+            CreateDaxProvider(),
+            CreateFtse100Provider(),
+            new YahooIndexConstituentsProvider());
+        var sxxp = new MarketIndex { Id = 10, Code = "SXXP", NormalizedCode = "SXXP" };
+
+        var result = await router.GetConstituentsAsync(sxxp);
+
+        Assert.Equal(IndexConstituentsStatus.Unsupported, result.Status);
+        Assert.Equal("Yahoo Finance", result.ProviderName);
+    }
+
+    [Fact]
     public async Task DjiProvider_PrefersAppBaseDirectorySnapshot_WhenBothLayoutsExist()
     {
         var baseDir = Path.Combine(Path.GetTempPath(), $"financeapp-djia-base-{Guid.NewGuid():N}");
@@ -718,6 +759,15 @@ public class IndexConstituentsProviderRouterTests
         return new Ftse100ConstituentsProvider(
             new StubWebHostEnvironment { ContentRootPath = Path.Combine(FindRepositoryRoot(), "FinanceApp.API") },
             NullLogger<Ftse100ConstituentsProvider>.Instance);
+    }
+
+    private static StoxxEurope600ConstituentsProvider CreateStoxxEurope600Provider()
+    {
+        var root = Path.Combine(FindRepositoryRoot(), "FinanceApp.API");
+        return new StoxxEurope600ConstituentsProvider(
+            new StubWebHostEnvironment { ContentRootPath = root },
+            NullLogger<StoxxEurope600ConstituentsProvider>.Instance,
+            root);
     }
 
     private static async Task<(Ftse100ConstituentsProvider Provider, string Root)> CreateFtse100ProviderWithMutatedSnapshotAsync(

@@ -21,7 +21,13 @@ public sealed record IndexConstituentEntry(
     /// <summary>Provider-sector label when available.</summary>
     string? Sector = null,
     /// <summary>Provider-industry label when available.</summary>
-    string? Industry = null
+    string? Industry = null,
+    /// <summary>ISO 3166-1 alpha-2 country code when supplied by the source.</summary>
+    string? CountryCode = null,
+    /// <summary>Provider-specific supersector label (for example STOXX ICB) when available.</summary>
+    string? ProviderSupersector = null,
+    /// <summary>Index weight in percent when supplied by a licensed source.</summary>
+    decimal? WeightPercent = null
 );
 
 /// <summary>
@@ -58,7 +64,14 @@ public sealed record IndexConstituentsResult(
     /// <summary>True when source is a curated/versioned snapshot, not a live endpoint.</summary>
     bool IsCuratedSnapshot = false,
     /// <summary>True when data may be stale.</summary>
-    bool IsStale = false
+    bool IsStale = false,
+    /// <summary>
+    /// True when the caller must reject anything other than a complete, conflict-free result.
+    /// The STOXX Europe 600 provider uses this to preserve the last valid composition.
+    /// </summary>
+    bool RequiresCompleteResult = false,
+    /// <summary>Expected number of constituents for strict providers.</summary>
+    int? ExpectedConstituentCount = null
 )
 {
     public static IndexConstituentsResult Unsupported(string providerName, string? reason = null)
@@ -93,5 +106,7 @@ public interface ISp500IndexConstituentsProvider : IIndexConstituentsProvider;
 public interface IDaxIndexConstituentsProvider : IIndexConstituentsProvider;
 
 public interface IFtse100IndexConstituentsProvider : IIndexConstituentsProvider;
+
+public interface IStoxxEurope600IndexConstituentsProvider : IIndexConstituentsProvider;
 
 public interface IUnsupportedIndexConstituentsProvider : IIndexConstituentsProvider;

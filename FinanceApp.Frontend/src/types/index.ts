@@ -692,6 +692,9 @@ export interface IndexConstituentDto {
   exchange: StockExchange;
   isin?: string | null;
   wkn?: string | null;
+  countryCode?: string | null;
+  providerSupersector?: string | null;
+  weightPercent?: number | null;
   finanzenNetSlug?: string | null;
   currentPrice?: number | null;
   currentPriceChange?: number | null;
@@ -713,6 +716,7 @@ export interface IndexConstituentDto {
 export interface IndexConstituentsResponse {
   marketIndexId: number;
   indexName: string;
+  indexCode?: string | null;
   totalCount: number;
   source?: string | null;
   asOfDate?: string | null;
@@ -732,6 +736,7 @@ export interface IndexConstituentsRefreshResponse {
   sourceUrl?: string | null;
   isCuratedSnapshot?: boolean;
   isStale?: boolean;
+  applied?: boolean;
   added: number;
   updated: number;
   unchanged: number;

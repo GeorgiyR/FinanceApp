@@ -1,12 +1,34 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace FinanceApp.Core.Models;
 
-/// <summary>Helpers for normalizing and validating WKN and ISIN security identifiers.</summary>
+/// <summary>Helpers for normalizing and validating WKN, ISIN, and ISO country identifiers.</summary>
 public static class StockIdentifiers
 {
     private static readonly Regex WknPattern = new(@"^[A-Z0-9]{6}$", RegexOptions.Compiled);
     private static readonly Regex IsinPattern = new(@"^[A-Z]{2}[A-Z0-9]{10}$", RegexOptions.Compiled);
+    private static readonly Lazy<HashSet<string>> IsoCountryCodes = new(() =>
+    {
+        var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var culture in CultureInfo.GetCultures(CultureTypes.SpecificCultures))
+        {
+            try
+            {
+                var region = new RegionInfo(culture.Name);
+                if (region.TwoLetterISORegionName.Length == 2)
+                {
+                    codes.Add(region.TwoLetterISORegionName);
+                }
+            }
+            catch (ArgumentException)
+            {
+                // Skip cultures that do not map to a region.
+            }
+        }
+
+        return codes;
+    });
 
     /// <summary>
     /// Normalizes a WKN or ISIN value: trims whitespace, converts to uppercase.
@@ -27,4 +49,14 @@ public static class StockIdentifiers
     /// two uppercase letters (country prefix) followed by 10 uppercase alphanumeric characters.
     /// </summary>
     public static bool IsValidIsin(string isin) => IsinPattern.IsMatch(isin);
+
+    /// <summary>
+    /// Returns <c>true</c> when <paramref name="countryCode"/> is a two-letter ISO 3166-1 alpha-2 code.
+    /// Whitespace is trimmed and casing is ignored.
+    /// </summary>
+    public static bool IsValidCountryCode(string? countryCode)
+    {
+        var normalized = countryCode?.Trim();
+        return normalized is { Length: 2 } && IsoCountryCodes.Value.Contains(normalized);
+    }
 }

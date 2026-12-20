@@ -89,6 +89,9 @@ public sealed class IndexConstituentDto
     public string TrackingStatus { get; init; } = string.Empty;
     public string? Source { get; init; }
     public string? ProviderConstituentKey { get; init; }
+    public string? CountryCode { get; init; }
+    public string? ProviderSupersector { get; init; }
+    public decimal? WeightPercent { get; init; }
     public DateTime? EffectiveFrom { get; init; }
     public DateTime? EffectiveTo { get; init; }
     public DateTime? LastVerifiedAt { get; init; }
@@ -100,6 +103,7 @@ public sealed class IndexConstituentsResponse
 {
     public int MarketIndexId { get; init; }
     public string IndexName { get; init; } = string.Empty;
+    public string IndexCode { get; init; } = string.Empty;
     public int TotalCount { get; init; }
     public string? Source { get; init; }
     public DateTime? AsOfDate { get; init; }
@@ -121,6 +125,8 @@ public sealed class IndexConstituentsRefreshResponse
     public string? SourceUrl { get; init; }
     public bool IsCuratedSnapshot { get; init; }
     public bool IsStale { get; init; }
+    /// <summary>False when a strict provider result was rejected and no database changes were made.</summary>
+    public bool Applied { get; init; }
     public int Added { get; init; }
     public int Updated { get; init; }
     public int Unchanged { get; init; }

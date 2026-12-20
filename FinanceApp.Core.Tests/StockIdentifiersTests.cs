@@ -66,4 +66,35 @@ public class StockIdentifiersTests
     {
         Assert.False(StockIdentifiers.IsValidIsin(isin));
     }
+
+    // ── Country code validation ─────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("DE")]
+    [InlineData("FR")]
+    [InlineData("GB")]
+    [InlineData("US")]
+    [InlineData("CH")]
+    [InlineData("GR")]
+    [InlineData("IE")]
+    [InlineData("LU")]
+    [InlineData(" nl ")]
+    public void IsValidCountryCode_ValidIsoAlpha2_ReturnsTrue(string countryCode)
+    {
+        Assert.True(StockIdentifiers.IsValidCountryCode(countryCode));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("D")]
+    [InlineData("USA")]
+    [InlineData("12")]
+    [InlineData("ZZ")]
+    [InlineData("D1")]
+    public void IsValidCountryCode_InvalidValue_ReturnsFalse(string? countryCode)
+    {
+        Assert.False(StockIdentifiers.IsValidCountryCode(countryCode));
+    }
 }

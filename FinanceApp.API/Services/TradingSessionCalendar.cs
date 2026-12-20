@@ -19,6 +19,21 @@ internal enum TradingHolidayCalendar
     UsEquities = 1,
     GermanyXetra = 2,
     UnitedKingdom = 3,
+    FranceEuronext = 4,
+    NetherlandsEuronext = 5,
+    BelgiumEuronext = 6,
+    PortugalEuronext = 7,
+    ItalyBorsa = 8,
+    SpainBme = 9,
+    SwitzerlandSix = 10,
+    SwedenNasdaq = 11,
+    DenmarkNasdaq = 12,
+    NorwayOslo = 13,
+    FinlandNasdaq = 14,
+    AustriaWbag = 15,
+    PolandWse = 16,
+    GreeceAthex = 17,
+    IrelandEuronext = 18,
 }
 
 internal static class TradingSessionCalendar
@@ -43,6 +58,81 @@ internal static class TradingSessionCalendar
                 TimeSpan.FromHours(8),
                 TimeSpan.FromHours(16.5),
                 TradingHolidayCalendar.UnitedKingdom),
+            StockExchanges.Paris => new TradingSessionSpec(
+                "Europe/Paris",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.FranceEuronext),
+            StockExchanges.Amsterdam => new TradingSessionSpec(
+                "Europe/Amsterdam",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.NetherlandsEuronext),
+            StockExchanges.Brussels => new TradingSessionSpec(
+                "Europe/Brussels",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.BelgiumEuronext),
+            StockExchanges.Lisbon => new TradingSessionSpec(
+                "Europe/Lisbon",
+                TimeSpan.FromHours(8),
+                TimeSpan.FromHours(16.5),
+                TradingHolidayCalendar.PortugalEuronext),
+            StockExchanges.Milan => new TradingSessionSpec(
+                "Europe/Rome",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.ItalyBorsa),
+            StockExchanges.Madrid => new TradingSessionSpec(
+                "Europe/Madrid",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.SpainBme),
+            StockExchanges.Zurich => new TradingSessionSpec(
+                "Europe/Zurich",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.SwitzerlandSix),
+            StockExchanges.Stockholm => new TradingSessionSpec(
+                "Europe/Stockholm",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.SwedenNasdaq),
+            StockExchanges.Copenhagen => new TradingSessionSpec(
+                "Europe/Copenhagen",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17),
+                TradingHolidayCalendar.DenmarkNasdaq),
+            StockExchanges.Oslo => new TradingSessionSpec(
+                "Europe/Oslo",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(16.5),
+                TradingHolidayCalendar.NorwayOslo),
+            StockExchanges.Helsinki => new TradingSessionSpec(
+                "Europe/Helsinki",
+                TimeSpan.FromHours(10),
+                TimeSpan.FromHours(18.5),
+                TradingHolidayCalendar.FinlandNasdaq),
+            StockExchanges.Vienna => new TradingSessionSpec(
+                "Europe/Vienna",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17.5),
+                TradingHolidayCalendar.AustriaWbag),
+            StockExchanges.Warsaw => new TradingSessionSpec(
+                "Europe/Warsaw",
+                TimeSpan.FromHours(9),
+                TimeSpan.FromHours(17),
+                TradingHolidayCalendar.PolandWse),
+            StockExchanges.Athens => new TradingSessionSpec(
+                "Europe/Athens",
+                new TimeSpan(10, 15, 0),
+                new TimeSpan(17, 20, 0),
+                TradingHolidayCalendar.GreeceAthex),
+            StockExchanges.Dublin => new TradingSessionSpec(
+                "Europe/Dublin",
+                TimeSpan.FromHours(8),
+                TimeSpan.FromHours(16.5),
+                TradingHolidayCalendar.IrelandEuronext),
             StockExchanges.Nyse or StockExchanges.Nasdaq => new TradingSessionSpec(
                 "America/New_York",
                 TimeSpan.FromHours(9.5),
@@ -141,6 +231,21 @@ internal static class TradingSessionCalendar
             TradingHolidayCalendar.UsEquities => IsUsEquitiesHoliday(date),
             TradingHolidayCalendar.GermanyXetra => IsGermanyXetraHoliday(date),
             TradingHolidayCalendar.UnitedKingdom => IsUnitedKingdomHoliday(date),
+            TradingHolidayCalendar.FranceEuronext => IsFranceHoliday(date),
+            TradingHolidayCalendar.NetherlandsEuronext => IsNetherlandsHoliday(date),
+            TradingHolidayCalendar.BelgiumEuronext => IsBelgiumHoliday(date),
+            TradingHolidayCalendar.PortugalEuronext => IsPortugalHoliday(date),
+            TradingHolidayCalendar.ItalyBorsa => IsItalyHoliday(date),
+            TradingHolidayCalendar.SpainBme => IsSpainHoliday(date),
+            TradingHolidayCalendar.SwitzerlandSix => IsSwitzerlandHoliday(date),
+            TradingHolidayCalendar.SwedenNasdaq => IsSwedenHoliday(date),
+            TradingHolidayCalendar.DenmarkNasdaq => IsDenmarkHoliday(date),
+            TradingHolidayCalendar.NorwayOslo => IsNorwayHoliday(date),
+            TradingHolidayCalendar.FinlandNasdaq => IsFinlandHoliday(date),
+            TradingHolidayCalendar.AustriaWbag => IsAustriaHoliday(date),
+            TradingHolidayCalendar.PolandWse => IsPolandHoliday(date),
+            TradingHolidayCalendar.GreeceAthex => IsGreeceHoliday(date),
+            TradingHolidayCalendar.IrelandEuronext => IsIrelandHoliday(date),
             _ => false
         };
 
@@ -202,6 +307,307 @@ internal static class TradingSessionCalendar
             || date == summerBankHoliday
             || date == observedChristmas
             || date == observedBoxingDay;
+    }
+
+    private static bool IsFranceHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == new DateOnly(year, 5, 8)
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == easterSunday.AddDays(50) // Whit Monday
+            || date == new DateOnly(year, 7, 14)
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 11, 1)
+            || date == new DateOnly(year, 11, 11)
+            || date == new DateOnly(year, 12, 25);
+    }
+
+    private static bool IsNetherlandsHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+        var kingsDay = new DateOnly(year, 4, 27);
+        if (kingsDay.DayOfWeek == DayOfWeek.Sunday)
+        {
+            kingsDay = new DateOnly(year, 4, 26);
+        }
+
+        return date == new DateOnly(year, 1, 1)
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == kingsDay
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == easterSunday.AddDays(50) // Whit Monday
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsBelgiumHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == easterSunday.AddDays(50) // Whit Monday
+            || date == new DateOnly(year, 7, 21)
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 11, 1)
+            || date == new DateOnly(year, 11, 11)
+            || date == new DateOnly(year, 12, 25);
+    }
+
+    private static bool IsPortugalHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == new DateOnly(year, 4, 25)
+            || date == new DateOnly(year, 5, 1)
+            || date == easterSunday.AddDays(60) // Corpus Christi
+            || date == new DateOnly(year, 6, 10)
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 10, 5)
+            || date == new DateOnly(year, 11, 1)
+            || date == new DateOnly(year, 12, 1)
+            || date == new DateOnly(year, 12, 8)
+            || date == new DateOnly(year, 12, 25);
+    }
+
+    private static bool IsItalyHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 6)
+            || date == easterSunday.AddDays(1) // Easter Monday
+            || date == new DateOnly(year, 4, 25)
+            || date == new DateOnly(year, 5, 1)
+            || date == new DateOnly(year, 6, 2)
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 11, 1)
+            || date == new DateOnly(year, 12, 8)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsSpainHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 6)
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == new DateOnly(year, 5, 1)
+            || date == new DateOnly(year, 5, 2) // Comunidad de Madrid
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 10, 12)
+            || date == new DateOnly(year, 11, 1)
+            || date == new DateOnly(year, 11, 9) // Almudena
+            || date == new DateOnly(year, 12, 6)
+            || date == new DateOnly(year, 12, 8)
+            || date == new DateOnly(year, 12, 25);
+    }
+
+    private static bool IsSwitzerlandHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 2) // Berchtoldstag (Zurich/SIX)
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == easterSunday.AddDays(50) // Whit Monday
+            || date == new DateOnly(year, 8, 1) // Swiss National Day
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsSwedenHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+        var midsummerEve = FridayBetween(year, 6, 19, 25);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 6)
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == new DateOnly(year, 6, 6)
+            || date == midsummerEve
+            || date == new DateOnly(year, 12, 24)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26)
+            || date == new DateOnly(year, 12, 31);
+    }
+
+    private static bool IsDenmarkHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == easterSunday.AddDays(-3) // Maundy Thursday
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == easterSunday.AddDays(50) // Whit Monday
+            || date == new DateOnly(year, 12, 24)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26)
+            || date == new DateOnly(year, 12, 31);
+    }
+
+    private static bool IsNorwayHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == easterSunday.AddDays(-3) // Maundy Thursday
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == new DateOnly(year, 5, 17)
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == easterSunday.AddDays(50) // Whit Monday
+            || date == new DateOnly(year, 12, 24)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26)
+            || date == new DateOnly(year, 12, 31);
+    }
+
+    private static bool IsFinlandHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+        var midsummerEve = FridayBetween(year, 6, 19, 25);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 6)
+            || date == easterSunday.AddDays(-2) // Good Friday
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == midsummerEve
+            || date == new DateOnly(year, 12, 6) // Independence Day
+            || date == new DateOnly(year, 12, 24)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsAustriaHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 6)
+            || date == easterSunday.AddDays(-2) // Good Friday (Wiener Börse)
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == easterSunday.AddDays(39) // Ascension
+            || date == easterSunday.AddDays(50) // Whit Monday
+            || date == easterSunday.AddDays(60) // Corpus Christi
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 10, 26)
+            || date == new DateOnly(year, 11, 1)
+            || date == new DateOnly(year, 12, 8)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsPolandHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 6)
+            || date == easterSunday.AddDays(1)  // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == new DateOnly(year, 5, 3)
+            || date == easterSunday.AddDays(60) // Corpus Christi
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 11, 1)
+            || date == new DateOnly(year, 11, 11)
+            || date == new DateOnly(year, 12, 24)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsGreeceHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+
+        return date == new DateOnly(year, 1, 1)
+            || date == new DateOnly(year, 1, 6)
+            || date == easterSunday.AddDays(-48) // Clean Monday
+            || date == new DateOnly(year, 3, 25)
+            || date == easterSunday.AddDays(-2)  // Good Friday
+            || date == easterSunday.AddDays(1)   // Easter Monday
+            || date == new DateOnly(year, 5, 1)
+            || date == easterSunday.AddDays(50)  // Whit Monday
+            || date == new DateOnly(year, 8, 15)
+            || date == new DateOnly(year, 10, 28)
+            || date == new DateOnly(year, 12, 25)
+            || date == new DateOnly(year, 12, 26);
+    }
+
+    private static bool IsIrelandHoliday(DateOnly date)
+    {
+        var year = date.Year;
+        var easterSunday = CalculateEasterSunday(year);
+        var observedNewYear = ObserveFixedHolidayForward(new DateOnly(year, 1, 1));
+        var observedStPatrick = ObserveFixedHolidayForward(new DateOnly(year, 3, 17));
+        var easterMonday = easterSunday.AddDays(1);
+        var mayDay = NthWeekdayOfMonth(year, 5, DayOfWeek.Monday, 1);
+        var juneBankHoliday = NthWeekdayOfMonth(year, 6, DayOfWeek.Monday, 1);
+        var augustBankHoliday = NthWeekdayOfMonth(year, 8, DayOfWeek.Monday, 1);
+        var octoberBankHoliday = LastWeekdayOfMonth(year, 10, DayOfWeek.Monday);
+        var (observedChristmas, observedStStephens) = GetUkChristmasAndBoxingDayObserved(year);
+
+        return date == observedNewYear
+            || date == observedStPatrick
+            || date == easterMonday
+            || date == mayDay
+            || date == juneBankHoliday
+            || date == augustBankHoliday
+            || date == octoberBankHoliday
+            || date == observedChristmas
+            || date == observedStStephens;
+    }
+
+    private static DateOnly FridayBetween(int year, int month, int startDay, int endDay)
+    {
+        for (var day = startDay; day <= endDay; day++)
+        {
+            var candidate = new DateOnly(year, month, day);
+            if (candidate.DayOfWeek == DayOfWeek.Friday)
+            {
+                return candidate;
+            }
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(startDay));
     }
 
     private static DateOnly ObserveFixedHolidayForward(DateOnly holiday)

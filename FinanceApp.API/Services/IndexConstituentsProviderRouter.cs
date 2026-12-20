@@ -12,12 +12,14 @@ public sealed class IndexConstituentsProviderRouter : IIndexConstituentsProvider
     private const string Sp500Code = "SPX";
     private const string DaxCode = "DAX";
     private const string Ftse100Code = "UKX";
+    private const string StoxxEurope600Code = "SXXP";
 
     private readonly IDjiaIndexConstituentsProvider _djiaProvider;
     private readonly INasdaq100IndexConstituentsProvider _nasdaq100Provider;
     private readonly ISp500IndexConstituentsProvider _sp500Provider;
     private readonly IDaxIndexConstituentsProvider _daxProvider;
     private readonly IFtse100IndexConstituentsProvider _ftse100Provider;
+    private readonly IStoxxEurope600IndexConstituentsProvider? _stoxxEurope600Provider;
     private readonly IUnsupportedIndexConstituentsProvider _fallbackProvider;
 
     public IndexConstituentsProviderRouter(
@@ -26,7 +28,8 @@ public sealed class IndexConstituentsProviderRouter : IIndexConstituentsProvider
         ISp500IndexConstituentsProvider sp500Provider,
         IDaxIndexConstituentsProvider daxProvider,
         IFtse100IndexConstituentsProvider ftse100Provider,
-        IUnsupportedIndexConstituentsProvider fallbackProvider)
+        IUnsupportedIndexConstituentsProvider fallbackProvider,
+        IStoxxEurope600IndexConstituentsProvider? stoxxEurope600Provider = null)
     {
         _djiaProvider = djiaProvider;
         _nasdaq100Provider = nasdaq100Provider;
@@ -34,6 +37,7 @@ public sealed class IndexConstituentsProviderRouter : IIndexConstituentsProvider
         _daxProvider = daxProvider;
         _ftse100Provider = ftse100Provider;
         _fallbackProvider = fallbackProvider;
+        _stoxxEurope600Provider = stoxxEurope600Provider;
     }
 
     public string ProviderName => "Index constituents router";
@@ -66,6 +70,12 @@ public sealed class IndexConstituentsProviderRouter : IIndexConstituentsProvider
         if (string.Equals(normalizedCode, Ftse100Code, StringComparison.Ordinal))
         {
             return _ftse100Provider.GetConstituentsAsync(index, cancellationToken);
+        }
+
+        if (string.Equals(normalizedCode, StoxxEurope600Code, StringComparison.Ordinal)
+            && _stoxxEurope600Provider is not null)
+        {
+            return _stoxxEurope600Provider.GetConstituentsAsync(index, cancellationToken);
         }
 
         return _fallbackProvider.GetConstituentsAsync(index, cancellationToken);

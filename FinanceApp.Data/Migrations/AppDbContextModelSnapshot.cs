@@ -1777,6 +1777,10 @@ namespace FinanceApp.Data.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("CountryCode")
+                        .HasMaxLength(2)
+                        .HasColumnType("varchar(2)");
+
                     b.Property<DateTime?>("EffectiveFrom")
                         .HasColumnType("datetime(6)");
 
@@ -1798,12 +1802,20 @@ namespace FinanceApp.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
 
+                    b.Property<string>("ProviderSupersector")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
                     b.Property<string>("Source")
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
 
                     b.Property<int>("StockId")
                         .HasColumnType("int");
+
+                    b.Property<decimal?>("WeightPercent")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("decimal(10,4)");
 
                     b.HasKey("Id");
 

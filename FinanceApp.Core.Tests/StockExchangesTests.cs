@@ -191,4 +191,59 @@ public class StockExchangesTests
             StockExchanges.ResolveProviderSymbol("BT.A", StockExchanges.London));
         Assert.Equal("BT-A.L", StockExchanges.ResolveProviderSymbol("BT.A", StockExchanges.London));
     }
+
+    // ── Continuing European venues ─────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(StockExchanges.Frankfurt, "FRA", ".F", "SAP", "SAP.F")]
+    [InlineData(StockExchanges.London, "London", ".L", "AZN", "AZN.L")]
+    [InlineData(StockExchanges.Paris, "EPA", ".PA", "MC", "MC.PA")]
+    [InlineData(StockExchanges.Amsterdam, "AMS", ".AS", "ASML", "ASML.AS")]
+    [InlineData(StockExchanges.Brussels, "BRU", ".BR", "UCB", "UCB.BR")]
+    [InlineData(StockExchanges.Lisbon, "LIS", ".LS", "EDP", "EDP.LS")]
+    [InlineData(StockExchanges.Milan, "BIT", ".MI", "ENI", "ENI.MI")]
+    [InlineData(StockExchanges.Madrid, "BME", ".MC", "SAN", "SAN.MC")]
+    [InlineData(StockExchanges.Zurich, "SIX", ".SW", "NESN", "NESN.SW")]
+    [InlineData(StockExchanges.Stockholm, "STO", ".ST", "VOLV-B", "VOLV-B.ST")]
+    [InlineData(StockExchanges.Copenhagen, "CPH", ".CO", "NOVO-B", "NOVO-B.CO")]
+    [InlineData(StockExchanges.Oslo, "OSL", ".OL", "EQNR", "EQNR.OL")]
+    [InlineData(StockExchanges.Helsinki, "HEL", ".HE", "NOKIA", "NOKIA.HE")]
+    [InlineData(StockExchanges.Vienna, "VIE", ".VI", "OMV", "OMV.VI")]
+    [InlineData(StockExchanges.Warsaw, "WSE", ".WA", "PKN", "PKN.WA")]
+    [InlineData(StockExchanges.Athens, "ATH", ".AT", "OTE", "OTE.AT")]
+    [InlineData(StockExchanges.Dublin, "ISE", ".IR", "CRH", "CRH.IR")]
+    public void EuropeanExchange_IsSupported_WithAliasSuffixAndSymbolResolution(
+        string exchange,
+        string alias,
+        string expectedSuffix,
+        string ticker,
+        string expectedSymbol)
+    {
+        Assert.Contains(exchange, StockExchanges.Supported);
+        Assert.True(StockExchanges.TryNormalize(exchange.ToLowerInvariant(), out var normalized));
+        Assert.Equal(exchange, normalized);
+        Assert.True(StockExchanges.TryNormalize(alias, out var aliased));
+        Assert.Equal(exchange, aliased);
+        Assert.Equal(expectedSuffix, StockExchanges.GetYahooSuffix(exchange));
+        Assert.True(StockExchanges.UsesYahooQuotes(exchange));
+        Assert.Equal(expectedSymbol, StockExchanges.ResolveProviderSymbol(ticker, exchange));
+        Assert.Equal(expectedSymbol, StockExchanges.ResolveProviderSymbol($" {ticker} ", alias));
+        Assert.Equal(expectedSymbol, StockExchanges.ResolveProviderSymbol(expectedSymbol, exchange));
+    }
+
+    [Theory]
+    [InlineData(StockExchanges.Nyse)]
+    [InlineData(StockExchanges.Nasdaq)]
+    public void UsExchange_DoesNotUseYahooQuotes(string exchange)
+    {
+        Assert.False(StockExchanges.UsesYahooQuotes(exchange));
+        Assert.Null(StockExchanges.GetYahooSuffix(exchange));
+    }
+
+    [Fact]
+    public void UsesYahooQuotes_UnknownExchange_ReturnsFalse()
+    {
+        Assert.False(StockExchanges.UsesYahooQuotes("UNKNOWN_EXCHANGE"));
+        Assert.False(StockExchanges.UsesYahooQuotes(null));
+    }
 }

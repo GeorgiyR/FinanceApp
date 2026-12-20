@@ -92,11 +92,21 @@
                     <tr>
                         <th>@L.T("table.ticker")</th>
                         <th>@L.T("table.name")</th>
+                        @if (IsStoxxEurope600)
+                        {
+                            <th>Страна</th>
+                            <th>STOXX Supersector</th>
+                            <th class="numeric">Вес</th>
+                        }
                         <th class="numeric">@L.T("table.price")</th>
                         <th class="numeric">@L.T("table.change")</th>
                         <th class="numeric">@L.T("table.percent")</th>
                         <th class="numeric">@L.T("table.growth")</th>
                         <th>@L.T("table.apiPrice")</th>
+                        @if (IsStoxxEurope600)
+                        {
+                            <th>Валюта котировки</th>
+                        }
                         <th>@L.T("table.time")</th>
                         <th class="actions-heading">@L.T("table.actions")</th>
                     </tr>
@@ -125,6 +135,12 @@
                                     <span class="index-constituent-classification">@(string.Join(" · ", new[] { constituent.Sector, constituent.Industry }.Where(value => !string.IsNullOrWhiteSpace(value))))</span>
                                 </div>
                             </td>
+                            @if (IsStoxxEurope600)
+                            {
+                                <td>@(string.IsNullOrWhiteSpace(constituent.CountryCode) ? "—" : constituent.CountryCode)</td>
+                                <td>@(string.IsNullOrWhiteSpace(constituent.ProviderSupersector) ? "—" : constituent.ProviderSupersector)</td>
+                                <td class="numeric">@FormatWeight(constituent.WeightPercent)</td>
+                            }
                             <td class="numeric">@FormatMoney(snapshot.Price)</td>
                             <td class="numeric"><span class="@(change is null ? "" : change >= 0 ? "positive" : "negative")">@FormatMoney(change, signed: true)</span></td>
                             <td class="numeric"><span class="@(percent is null ? "" : percent >= 0 ? "positive" : "negative")">@FormatPercent(percent)</span></td>
@@ -169,6 +185,13 @@
                                     <span>—</span>
                                 }
                             </td>
+                            @if (IsStoxxEurope600)
+                            {
+                                var liveQuoteCurrency = _liveQuotes.TryGetValue(constituent.StockId, out var currencyQuote)
+                                    ? currencyQuote.Currency ?? currencyQuote.NormalizedQuoteCurrency
+                                    : null;
+                                <td title="@(string.IsNullOrWhiteSpace(liveQuoteCurrency) ? "Обновите цену для получения валюты котировки" : $"Валюта исходной котировки: {liveQuoteCurrency}")">@(string.IsNullOrWhiteSpace(liveQuoteCurrency) ? "—" : liveQuoteCurrency)</td>
+                            }
                             <td>@FormatDateTime(snapshot.Timestamp)</td>
                             <td>
                                 <div class="index-constituent-actions">
@@ -187,7 +210,7 @@
                         </tr>
                         @if (expanded)
                         {
-                            <tr id="index-constituent-history-@constituent.StockId" class="position-history-row"><td colspan="9"><StockHistoryPanel Stock="ToHistoryStock(constituent)" /></td></tr>
+                            <tr id="index-constituent-history-@constituent.StockId" class="position-history-row"><td colspan="@ColumnCount"><StockHistoryPanel Stock="ToHistoryStock(constituent)" /></td></tr>
                         }
                     }
                 </tbody>
@@ -294,9 +317,13 @@
     private int? _quoteLoadingId;
     private int? _expandedStockId;
     private string? _source;
+    private string? _indexCode;
     private DateTime? _asOfDate;
     private bool _isCuratedSnapshot;
     private bool _sourceIsStale;
+
+    private bool IsStoxxEurope600 => string.Equals(_indexCode, "SXXP", StringComparison.OrdinalIgnoreCase);
+    private int ColumnCount => IsStoxxEurope600 ? 13 : 9;
 
     private bool _batchHistoryRefreshing;
     private bool _batchQuoteRefreshing;
@@ -366,6 +393,7 @@
         _liveQuotes.Clear();
         _performanceError = null;
         _performanceByStockId.Clear();
+        _indexCode = null;
         await LoadConstituentsAsync();
         if (_sortMode != "name") await LoadPerformanceAsync(_sortMode);
     }
@@ -396,6 +424,7 @@
             _constituents.Clear();
             if (data?.Constituents is not null) _constituents.AddRange(data.Constituents);
             _source = data?.Source;
+            _indexCode = data?.IndexCode;
             _asOfDate = data?.AsOfDate;
             _isCuratedSnapshot = data?.IsCuratedSnapshot == true;
             _sourceIsStale = data?.IsStale == true;
@@ -497,6 +526,15 @@
             if (result is null)
             {
                 _infoNotice = $"Ошибка обновления состава (HTTP {(int)response.StatusCode}).";
+                return;
+            }
+
+            if (result.Applied == false)
+            {
+                _infoNotice = string.IsNullOrWhiteSpace(result.ProviderMessage)
+                    ? "Состав не обновлён: провайдер вернул неполный или конфликтующий результат."
+                    : result.ProviderMessage;
+                _infoNoticeLevel = "warning";
                 return;
             }
 
@@ -635,7 +673,10 @@
             var slug = string.IsNullOrWhiteSpace(constituent.FinanzenNetSlug)
                 ? string.Empty
                 : $"&finanzenNetSlug={Uri.EscapeDataString(constituent.FinanzenNetSlug)}";
-            using var quoteResponse = await client.GetAsync($"StockPrice/{Uri.EscapeDataString(constituent.Ticker)}?exchange={Uri.EscapeDataString(constituent.Exchange)}{slug}");
+            var providerSymbol = string.IsNullOrWhiteSpace(constituent.ProviderSymbol)
+                ? string.Empty
+                : $"&providerSymbol={Uri.EscapeDataString(constituent.ProviderSymbol)}";
+            using var quoteResponse = await client.GetAsync($"StockPrice/{Uri.EscapeDataString(constituent.Ticker)}?exchange={Uri.EscapeDataString(constituent.Exchange)}{slug}{providerSymbol}");
             if (!quoteResponse.IsSuccessStatusCode)
             {
                 _infoNotice = $"Ошибка получения цены для {constituent.Ticker}";
@@ -981,6 +1022,9 @@
     private static string FormatPerformance(decimal? value) =>
         value is null ? "—" : $"{(value.Value > 0m ? "+" : string.Empty)}{value.Value.ToString("N2", RussianCulture)} %";
 
+    private static string FormatWeight(decimal? value) =>
+        value is null ? "—" : $"{value.Value.ToString("N2", RussianCulture)} %";
+
     private static string FormatDateTime(DateTime? value) =>
         value is null ? "—" : value.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm", RussianCulture);
 
@@ -1027,6 +1071,7 @@
     {
         public int MarketIndexId { get; set; }
         public string? IndexName { get; set; }
+        public string? IndexCode { get; set; }
         public int TotalCount { get; set; }
         public string? Source { get; set; }
         public DateTime? AsOfDate { get; set; }
@@ -1050,6 +1095,9 @@
         public string Exchange { get; set; } = string.Empty;
         public string? Isin { get; set; }
         public string? Wkn { get; set; }
+        public string? CountryCode { get; set; }
+        public string? ProviderSupersector { get; set; }
+        public decimal? WeightPercent { get; set; }
         public string? FinanzenNetSlug { get; set; }
         public decimal? CurrentPrice { get; set; }
         public decimal? CurrentPriceChange { get; set; }
@@ -1072,6 +1120,7 @@
         public DateTime? AsOfDate { get; set; }
         public bool IsCuratedSnapshot { get; set; }
         public bool IsStale { get; set; }
+        public bool? Applied { get; set; }
         public int Added { get; set; }
         public int Updated { get; set; }
         public int Unchanged { get; set; }
