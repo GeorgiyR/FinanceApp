@@ -448,6 +448,7 @@ public sealed class IndexConstituentsBatchQuoteRefreshJobService
             stock.Ticker,
             stock.Exchange ?? string.Empty,
             stock.FinanzenNetSlug,
+            stock.ProviderSymbol,
             cancellationToken);
     }
 

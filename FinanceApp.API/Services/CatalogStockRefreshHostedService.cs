@@ -545,7 +545,7 @@ public sealed class CatalogStockRefreshHostedService : BackgroundService, ICatal
                 s.Id > lastProcessedStockId &&
                 (s.TrackingStatus == StockTrackingStatus.Tracked || s.TrackingStatus == StockTrackingStatus.CatalogOnly))
             .OrderBy(s => s.Id)
-            .Select(s => new RefreshStockCandidate(s.Id, s.Ticker, s.Exchange, s.FinanzenNetSlug))
+            .Select(s => new RefreshStockCandidate(s.Id, s.Ticker, s.Exchange, s.FinanzenNetSlug, s.ProviderSymbol))
             .Take(_options.BatchSize)
             .ToListAsync(cancellationToken);
     }
@@ -669,7 +669,7 @@ public sealed class CatalogStockRefreshHostedService : BackgroundService, ICatal
         var stock = await db.Stocks
             .AsNoTracking()
             .Where(s => s.Id == stockId && (s.TrackingStatus == StockTrackingStatus.Tracked || s.TrackingStatus == StockTrackingStatus.CatalogOnly))
-            .Select(s => new RefreshStockCandidate(s.Id, s.Ticker, s.Exchange, s.FinanzenNetSlug))
+            .Select(s => new RefreshStockCandidate(s.Id, s.Ticker, s.Exchange, s.FinanzenNetSlug, s.ProviderSymbol))
             .FirstOrDefaultAsync(cancellationToken);
         return stock.StockId == 0 ? null : stock;
     }
@@ -678,7 +678,12 @@ public sealed class CatalogStockRefreshHostedService : BackgroundService, ICatal
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var quoteFetchService = scope.ServiceProvider.GetRequiredService<IStockQuoteFetchService>();
-        var fetchResult = await quoteFetchService.FetchAsync(stock.Ticker, stock.Exchange, stock.FinanzenNetSlug, cancellationToken);
+        var fetchResult = await quoteFetchService.FetchAsync(
+            stock.Ticker,
+            stock.Exchange,
+            stock.FinanzenNetSlug,
+            stock.ProviderSymbol,
+            cancellationToken);
 
         if (fetchResult.IsRateLimited)
         {
@@ -1241,7 +1246,7 @@ public sealed class CatalogStockRefreshHostedService : BackgroundService, ICatal
             FailureSummary = run.FailureSummary
         };
 
-    private readonly record struct RefreshStockCandidate(int StockId, string Ticker, string Exchange, string? FinanzenNetSlug);
+    private readonly record struct RefreshStockCandidate(int StockId, string Ticker, string Exchange, string? FinanzenNetSlug, string? ProviderSymbol);
     private readonly record struct StockProcessResult(TimeSpan QuoteCooldownDelay, TimeSpan HistoryCooldownDelay)
     {
         public static StockProcessResult None => new(TimeSpan.Zero, TimeSpan.Zero);

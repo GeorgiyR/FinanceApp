@@ -327,13 +327,148 @@ public class StockPriceControllerTests
         Assert.Equal("Quote provider request failed.", result.Value);
     }
 
+    // ── European venue provider-symbol and routing tests ──────────────────────
+
+    [Theory]
+    [InlineData(StockExchanges.Paris, "MC", "MC.PA")]
+    [InlineData(StockExchanges.Amsterdam, "ASML", "ASML.AS")]
+    [InlineData(StockExchanges.Brussels, "UCB", "UCB.BR")]
+    [InlineData(StockExchanges.Lisbon, "EDP", "EDP.LS")]
+    [InlineData(StockExchanges.Milan, "ENI", "ENI.MI")]
+    [InlineData(StockExchanges.Madrid, "SAN", "SAN.MC")]
+    [InlineData(StockExchanges.Zurich, "NESN", "NESN.SW")]
+    [InlineData(StockExchanges.Stockholm, "VOLV-B", "VOLV-B.ST")]
+    [InlineData(StockExchanges.Copenhagen, "NOVO-B", "NOVO-B.CO")]
+    [InlineData(StockExchanges.Oslo, "EQNR", "EQNR.OL")]
+    [InlineData(StockExchanges.Helsinki, "NOKIA", "NOKIA.HE")]
+    [InlineData(StockExchanges.Vienna, "OMV", "OMV.VI")]
+    [InlineData(StockExchanges.Warsaw, "PKN", "PKN.WA")]
+    [InlineData(StockExchanges.Athens, "OTE", "OTE.AT")]
+    [InlineData(StockExchanges.Dublin, "CRH", "CRH.IR")]
+    public async Task GetPrice_EuropeanExchange_RoutesYahooWithResolvedSymbolAndNotFinnhub(
+        string exchange,
+        string ticker,
+        string expectedYahooSymbol)
+    {
+        var finnhubService = new TrackingFinnhubQuoteService(
+            FinnhubQuoteResult.Failure(StatusCodes.Status502BadGateway, "Should not be called"));
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                expectedYahooSymbol, 50m, 49m, 2.04m, "EUR", "EUR", "REGULAR")));
+
+        var actionResult = await CreateController(
+            finnhubService: finnhubService,
+            yahooService: yahooService).GetPrice(ticker, exchange, null);
+
+        var ok = Assert.IsType<OkObjectResult>(actionResult);
+        var response = Assert.IsType<StockQuoteResponse>(ok.Value);
+        Assert.Equal(0, finnhubService.CallCount);
+        Assert.Equal(expectedYahooSymbol, yahooService.LastRequestedSymbol);
+        Assert.Equal(expectedYahooSymbol, response.Symbol);
+        Assert.Equal("EUR", response.Currency);
+    }
+
+    [Fact]
+    public async Task GetPrice_Frankfurt_ProviderSymbolQueryParam_OverridesInferredDotF()
+    {
+        var finnhubService = new TrackingFinnhubQuoteService(
+            FinnhubQuoteResult.Failure(StatusCodes.Status502BadGateway, "Should not be called"));
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                "SAP.DE", 200m, 190m, 5.26m, "EUR", "EUR", "REGULAR")));
+
+        var actionResult = await CreateController(
+            finnhubService: finnhubService,
+            yahooService: yahooService).GetPrice("SAP", StockExchanges.Frankfurt, null, " SAP.DE ");
+
+        var ok = Assert.IsType<OkObjectResult>(actionResult);
+        var response = Assert.IsType<StockQuoteResponse>(ok.Value);
+        Assert.Equal(0, finnhubService.CallCount);
+        Assert.Equal("SAP.DE", yahooService.LastRequestedSymbol);
+        Assert.Equal("SAP.DE", response.Symbol);
+        Assert.Equal("EUR", response.Currency);
+        Assert.Equal(200m, response.RawCurrentPrice);
+        Assert.Equal(200m, response.CurrentPriceEur);
+    }
+
+    [Fact]
+    public async Task GetPrice_Amsterdam_ProviderSymbolQueryParam_ReturnsQuoteCurrencySeparateFromEur()
+    {
+        var finnhubService = new TrackingFinnhubQuoteService(
+            FinnhubQuoteResult.Failure(StatusCodes.Status502BadGateway, "Should not be called"));
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                "MT.AS", 30m, 29m, 3.45m, "EUR", "EUR", "REGULAR")));
+
+        var actionResult = await CreateController(
+            finnhubService: finnhubService,
+            yahooService: yahooService).GetPrice("MT", StockExchanges.Amsterdam, null, "MT.AS");
+
+        var ok = Assert.IsType<OkObjectResult>(actionResult);
+        var response = Assert.IsType<StockQuoteResponse>(ok.Value);
+        Assert.Equal("MT.AS", yahooService.LastRequestedSymbol);
+        Assert.Equal("MT.AS", response.Symbol);
+        Assert.Equal("EUR", response.Currency);
+        Assert.Equal("EUR", response.NormalizedQuoteCurrency);
+        Assert.Equal(30m, response.NormalizedCurrentPrice);
+        Assert.Equal(30m, response.CurrentPriceEur);
+    }
+
+    [Fact]
+    public async Task GetPrice_Zurich_PreservesChfCurrencyAndConvertsToEur()
+    {
+        var exchangeRate = new StubExchangeRateService(("USD", 0.91m), ("CHF", 1.05m));
+        var yahooService = new CapturingYahooQuoteService(
+            YahooQuoteResult.Success(new YahooQuoteData(
+                "NESN.SW", 100m, 98m, 2.04m, "CHF", "CHF", "REGULAR")));
+
+        var actionResult = await CreateController(
+            yahooService: yahooService,
+            exchangeRateService: exchangeRate).GetPrice("NESN", StockExchanges.Zurich, null, "NESN.SW");
+
+        var ok = Assert.IsType<OkObjectResult>(actionResult);
+        var response = Assert.IsType<StockQuoteResponse>(ok.Value);
+        Assert.Equal("NESN.SW", yahooService.LastRequestedSymbol);
+        Assert.Equal("CHF", response.Currency);
+        Assert.Equal("CHF", response.NormalizedQuoteCurrency);
+        Assert.Equal(1m, response.QuoteUnitMultiplier);
+        Assert.Equal(100m, response.RawCurrentPrice);
+        Assert.Equal(100m, response.NormalizedCurrentPrice);
+        Assert.Equal(105m, response.CurrentPriceEur);
+        Assert.Equal(1.05m, response.RateToEur);
+    }
+
+    [Theory]
+    [InlineData("BAD SYMBOL")]
+    [InlineData("MT.AS!")]
+    [InlineData("MT/AS")]
+    [InlineData("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567")]
+    public async Task GetPrice_InvalidProviderSymbolQueryParam_ReturnsBadRequestWithoutCallingProviders(
+        string providerSymbol)
+    {
+        var finnhubService = new TrackingFinnhubQuoteService(
+            FinnhubQuoteResult.Failure(StatusCodes.Status502BadGateway, "Should not be called"));
+        var yahooService = new TrackingYahooQuoteService(
+            YahooQuoteResult.Failure(StatusCodes.Status502BadGateway, "Should not be called"));
+
+        var actionResult = await CreateController(
+            finnhubService: finnhubService,
+            yahooService: yahooService).GetPrice("MT", StockExchanges.Amsterdam, null, providerSymbol);
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(actionResult);
+        Assert.Equal("Invalid provider symbol", badRequest.Value);
+        Assert.Equal(0, finnhubService.CallCount);
+        Assert.Equal(0, yahooService.CallCount);
+    }
+
     private static StockPriceController CreateController(
         FinnhubQuoteResult? finnhubResult = null,
         YahooQuoteResult? yahooResult = null,
         IFinnhubQuoteService? finnhubService = null,
-        IYahooQuoteService? yahooService = null)
+        IYahooQuoteService? yahooService = null,
+        IExchangeRateService? exchangeRateService = null)
     {
-        var exchangeRate = new StubExchangeRateService(("USD", 0.91m));
+        var exchangeRate = exchangeRateService ?? new StubExchangeRateService(("USD", 0.91m));
         return new StockPriceController(
             finnhubService ?? new StubFinnhubQuoteService(
                 finnhubResult ?? FinnhubQuoteResult.Failure(StatusCodes.Status502BadGateway, "not configured")),

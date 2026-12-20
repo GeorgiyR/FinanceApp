@@ -6,8 +6,130 @@ public static class StockExchanges
     public const string Nasdaq = "NASDAQ";
     public const string Frankfurt = "Frankfurt";
     public const string London = "LSE";
+    public const string Paris = "Paris";
+    public const string Amsterdam = "Amsterdam";
+    public const string Brussels = "Brussels";
+    public const string Lisbon = "Lisbon";
+    public const string Milan = "Milan";
+    public const string Madrid = "Madrid";
+    public const string Zurich = "Zurich";
+    public const string Stockholm = "Stockholm";
+    public const string Copenhagen = "Copenhagen";
+    public const string Oslo = "Oslo";
+    public const string Helsinki = "Helsinki";
+    public const string Vienna = "Vienna";
+    public const string Warsaw = "Warsaw";
+    public const string Athens = "Athens";
+    public const string Dublin = "Dublin";
 
-    public static IReadOnlyList<string> Supported { get; } = new[] { Nyse, Nasdaq, Frankfurt, London };
+    public static IReadOnlyList<string> Supported { get; } = new[]
+    {
+        Nyse,
+        Nasdaq,
+        Frankfurt,
+        London,
+        Paris,
+        Amsterdam,
+        Brussels,
+        Lisbon,
+        Milan,
+        Madrid,
+        Zurich,
+        Stockholm,
+        Copenhagen,
+        Oslo,
+        Helsinki,
+        Vienna,
+        Warsaw,
+        Athens,
+        Dublin,
+    };
+
+    private static readonly Dictionary<string, string> ExchangeAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["London"] = London,
+        ["London Stock Exchange"] = London,
+        ["FRA"] = Frankfurt,
+        ["Xetra"] = Frankfurt,
+        ["Frankfurt Stock Exchange"] = Frankfurt,
+        ["EPA"] = Paris,
+        ["PAR"] = Paris,
+        ["Euronext Paris"] = Paris,
+        ["Paris Stock Exchange"] = Paris,
+        ["AMS"] = Amsterdam,
+        ["Euronext Amsterdam"] = Amsterdam,
+        ["BRU"] = Brussels,
+        ["EBS"] = Brussels,
+        ["Euronext Brussels"] = Brussels,
+        ["Lisbon Stock Exchange"] = Lisbon,
+        ["LIS"] = Lisbon,
+        ["Euronext Lisbon"] = Lisbon,
+        ["BIT"] = Milan,
+        ["MIL"] = Milan,
+        ["Borsa Italiana"] = Milan,
+        ["Milan Stock Exchange"] = Milan,
+        ["BME"] = Madrid,
+        ["MAD"] = Madrid,
+        ["Bolsa de Madrid"] = Madrid,
+        ["Madrid Stock Exchange"] = Madrid,
+        ["SIX"] = Zurich,
+        ["SIX Swiss Exchange"] = Zurich,
+        ["SWX"] = Zurich,
+        ["ZRH"] = Zurich,
+        ["STO"] = Stockholm,
+        ["Nasdaq Stockholm"] = Stockholm,
+        ["Stockholmsbörsen"] = Stockholm,
+        ["Stockholmsborsen"] = Stockholm,
+        ["CPH"] = Copenhagen,
+        ["Nasdaq Copenhagen"] = Copenhagen,
+        ["OMX Copenhagen"] = Copenhagen,
+        ["OL"] = Oslo,
+        ["OSL"] = Oslo,
+        ["Oslo Børs"] = Oslo,
+        ["Oslo Bors"] = Oslo,
+        ["Euronext Oslo"] = Oslo,
+        ["HEL"] = Helsinki,
+        ["HEX"] = Helsinki,
+        ["Nasdaq Helsinki"] = Helsinki,
+        ["VIE"] = Vienna,
+        ["WBAG"] = Vienna,
+        ["Wiener Börse"] = Vienna,
+        ["Wiener Boerse"] = Vienna,
+        ["Vienna Stock Exchange"] = Vienna,
+        ["WSE"] = Warsaw,
+        ["WAR"] = Warsaw,
+        ["GPW"] = Warsaw,
+        ["Warsaw Stock Exchange"] = Warsaw,
+        ["ATH"] = Athens,
+        ["ATHEX"] = Athens,
+        ["Athens Exchange"] = Athens,
+        ["Euronext Athens"] = Athens,
+        ["ISE"] = Dublin,
+        ["DUB"] = Dublin,
+        ["Euronext Dublin"] = Dublin,
+        ["Irish Stock Exchange"] = Dublin,
+    };
+
+    private static readonly Dictionary<string, string> YahooSuffixes = new(StringComparer.Ordinal)
+    {
+        [Frankfurt] = ".F",
+        [London] = ".L",
+        [Paris] = ".PA",
+        [Amsterdam] = ".AS",
+        [Brussels] = ".BR",
+        [Lisbon] = ".LS",
+        [Milan] = ".MI",
+        [Madrid] = ".MC",
+        [Zurich] = ".SW",
+        [Stockholm] = ".ST",
+        [Copenhagen] = ".CO",
+        [Oslo] = ".OL",
+        [Helsinki] = ".HE",
+        [Vienna] = ".VI",
+        [Warsaw] = ".WA",
+        [Athens] = ".AT",
+        [Dublin] = ".IR",
+    };
 
     public static bool TryNormalize(string? value, out string normalized)
     {
@@ -19,34 +141,38 @@ public static class StockExchanges
             return true;
         }
 
-        if (string.Equals(trimmedValue, Nyse, StringComparison.OrdinalIgnoreCase))
+        foreach (var supported in Supported)
         {
-            normalized = Nyse;
-            return true;
+            if (string.Equals(trimmedValue, supported, StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = supported;
+                return true;
+            }
         }
 
-        if (string.Equals(trimmedValue, Nasdaq, StringComparison.OrdinalIgnoreCase))
+        if (ExchangeAliases.TryGetValue(trimmedValue, out var alias))
         {
-            normalized = Nasdaq;
-            return true;
-        }
-
-        if (string.Equals(trimmedValue, Frankfurt, StringComparison.OrdinalIgnoreCase))
-        {
-            normalized = Frankfurt;
-            return true;
-        }
-
-        if (string.Equals(trimmedValue, London, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(trimmedValue, "London", StringComparison.OrdinalIgnoreCase))
-        {
-            normalized = London;
+            normalized = alias;
             return true;
         }
 
         normalized = string.Empty;
         return false;
     }
+
+    public static string? GetYahooSuffix(string? exchange)
+    {
+        if (!TryNormalize(exchange, out var normalizedExchange))
+        {
+            return null;
+        }
+
+        return YahooSuffixes.TryGetValue(normalizedExchange, out var suffix) ? suffix : null;
+    }
+
+    public static bool UsesYahooQuotes(string? exchange)
+        => TryNormalize(exchange, out var normalizedExchange)
+           && GetYahooSuffix(normalizedExchange) is not null;
 
     public static string InferFromTicker(string? ticker)
         => ticker?.Trim().EndsWith(".F", StringComparison.OrdinalIgnoreCase) == true
@@ -99,7 +225,18 @@ public static class StockExchanges
                 return t;
             }
 
-            return lseBaseTicker.Replace('.', '-') + ".L";
+            return lseBaseTicker.Replace('.', '-').Replace(' ', '-') + ".L";
+        }
+
+        if (YahooSuffixes.TryGetValue(normalizedExchange, out var suffix))
+        {
+            if (t.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || t.Contains('.'))
+            {
+                return t;
+            }
+
+            var baseTicker = t.TrimEnd('.').Replace(' ', '-');
+            return baseTicker.Length == 0 ? t : baseTicker + suffix;
         }
 
         return t;

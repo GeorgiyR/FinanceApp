@@ -205,6 +205,43 @@ public class IndexConstituentsBatchQuoteRefreshJobServiceTests
         Assert.Equal(StockTrackingStatus.Tracked, trk!.TrackingStatus);
     }
 
+    [Fact]
+    public async Task BatchJob_PassesStoredProviderSymbolToQuoteFetchService()
+    {
+        string? capturedTicker = null;
+        string? capturedExchange = null;
+        string? capturedProviderSymbol = null;
+        using var harness = await BatchQuoteHarness.CreateAsync((ticker, exchange, providerSymbol, _) =>
+        {
+            capturedTicker = ticker;
+            capturedExchange = exchange;
+            capturedProviderSymbol = providerSymbol;
+            return Task.FromResult(FetchSuccessResult(1m));
+        },
+        options: new IndexConstituentsBatchQuoteRefreshJobOptions
+        {
+            DelayBetweenRequests = TimeSpan.Zero,
+            DelayBetweenBatches = TimeSpan.Zero,
+        });
+        await harness.SeedAsync(
+            1,
+            8035,
+            "SAP",
+            StockExchanges.Frankfurt,
+            StockTrackingStatus.CatalogOnly,
+            providerSymbol: "SAP.DE");
+        await harness.JobService.StartAsync(CancellationToken.None);
+
+        var enqueued = harness.JobService.Enqueue(1);
+        var terminal = await harness.WaitForTerminalStateAsync(1, enqueued.Job!.JobId);
+
+        Assert.Equal(IndexConstituentsBatchQuoteRefreshJobState.Succeeded, terminal.State);
+        Assert.Equal(1, terminal.Succeeded);
+        Assert.Equal("SAP", capturedTicker);
+        Assert.Equal(StockExchanges.Frankfurt, capturedExchange);
+        Assert.Equal("SAP.DE", capturedProviderSymbol);
+    }
+
     // ──────────────────────────────────────────────────────────────────────
     //  Quote persistence logic
     // ──────────────────────────────────────────────────────────────────────
@@ -755,7 +792,7 @@ public class IndexConstituentsBatchQuoteRefreshJobServiceTests
         public IndexConstituentsBatchQuoteRefreshJobService JobService { get; }
 
         public static async Task<BatchQuoteHarness> CreateAsync(
-            Func<string, string, CancellationToken, Task<StockQuoteFetchResult>> fetchHandler,
+            Func<string, string, string?, CancellationToken, Task<StockQuoteFetchResult>> fetchHandler,
             IndexConstituentsBatchQuoteRefreshJobOptions? options = null,
             Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
         {
@@ -784,6 +821,15 @@ public class IndexConstituentsBatchQuoteRefreshJobServiceTests
         }
 
         public static Task<BatchQuoteHarness> CreateAsync(
+            Func<string, string, CancellationToken, Task<StockQuoteFetchResult>> fetchHandler,
+            IndexConstituentsBatchQuoteRefreshJobOptions? options = null,
+            Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
+            => CreateAsync(
+                (ticker, exchange, _, ct) => fetchHandler(ticker, exchange, ct),
+                options,
+                delayAsync);
+
+        public static Task<BatchQuoteHarness> CreateAsync(
             Func<string, CancellationToken, Task<StockQuoteFetchResult>> fetchHandler)
             => CreateAsync((ticker, _, ct) => fetchHandler(ticker, ct), null, null);
 
@@ -807,7 +853,8 @@ public class IndexConstituentsBatchQuoteRefreshJobServiceTests
             bool archived = false,
             bool formerMember = false,
             DateTime? existingPriceAt = null,
-            decimal existingPrice = 0m)
+            decimal existingPrice = 0m,
+            string? providerSymbol = null)
         {
             await using var scope = Services.CreateAsyncScope();
             var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -831,6 +878,7 @@ public class IndexConstituentsBatchQuoteRefreshJobServiceTests
                     Name = ticker,
                     CommonName = ticker,
                     Exchange = exchange,
+                    ProviderSymbol = providerSymbol,
                     TrackingStatus = status,
                     CurrentPrice = existingPrice,
                     CurrentPriceAt = existingPriceAt,
@@ -887,13 +935,18 @@ public class IndexConstituentsBatchQuoteRefreshJobServiceTests
     }
 
     private sealed class DelegatingQuoteService(
-        Func<string, string, CancellationToken, Task<StockQuoteFetchResult>> handler)
+        Func<string, string, string?, CancellationToken, Task<StockQuoteFetchResult>> handler)
         : IStockQuoteFetchService
     {
         public Task<StockQuoteFetchResult> FetchAsync(
             string ticker, string exchange, string? finanzenNetSlug,
             CancellationToken cancellationToken = default)
-            => handler(ticker, exchange, cancellationToken);
+            => handler(ticker, exchange, null, cancellationToken);
+
+        public Task<StockQuoteFetchResult> FetchAsync(
+            string ticker, string exchange, string? finanzenNetSlug, string? providerSymbol,
+            CancellationToken cancellationToken = default)
+            => handler(ticker, exchange, providerSymbol, cancellationToken);
     }
 
     private sealed class NullMarketIndexHistoryService : IMarketIndexHistoryService

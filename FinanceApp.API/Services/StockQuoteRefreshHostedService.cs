@@ -326,7 +326,7 @@ public sealed class StockQuoteRefreshHostedService : BackgroundService
                 || portfolioStockIds.Contains(x.Id)
                 || (x.Isin != null && relevantIsins.Contains(x.Isin)))
             .OrderBy(x => x.Id)
-            .Select(x => new StockQuoteRefreshCandidate(x.Id, x.Ticker, x.Exchange, x.FinanzenNetSlug))
+            .Select(x => new StockQuoteRefreshCandidate(x.Id, x.Ticker, x.Exchange, x.FinanzenNetSlug, x.ProviderSymbol))
             .ToListAsync(cancellationToken);
     }
 
@@ -395,6 +395,7 @@ public sealed class StockQuoteRefreshHostedService : BackgroundService
                     candidate.Ticker,
                     candidate.Exchange ?? string.Empty,
                     candidate.FinanzenNetSlug,
+                    candidate.ProviderSymbol,
                     cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -536,7 +537,8 @@ public sealed class StockQuoteRefreshHostedService : BackgroundService
         int StockId,
         string Ticker,
         string? Exchange,
-        string? FinanzenNetSlug);
+        string? FinanzenNetSlug,
+        string? ProviderSymbol);
 
     private readonly record struct StockQuoteRefreshStockOutcome(
         bool Applied = false,

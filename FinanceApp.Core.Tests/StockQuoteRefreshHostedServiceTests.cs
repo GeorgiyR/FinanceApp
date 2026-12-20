@@ -322,6 +322,24 @@ public class StockQuoteRefreshHostedServiceTests
         Assert.Equal(1, history.AllStocksCallCount);
     }
 
+    [Fact]
+    public async Task Cycle_PassesStoredProviderSymbolToQuoteFetchService()
+    {
+        await using var harness = await QuoteRefreshHarness.CreateAsync();
+        await harness.SeedStockAsync(
+            51,
+            "SAP",
+            StockTrackingStatus.Tracked,
+            exchange: StockExchanges.Frankfurt,
+            providerSymbol: "SAP.DE");
+
+        var result = await harness.Service.RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(1, result.SuccessfullyApplied);
+        Assert.Equal(new[] { "SAP" }, harness.QuoteService.Calls.ToArray());
+        Assert.Equal(new[] { "SAP.DE" }, harness.QuoteService.ProviderSymbols.ToArray());
+    }
+
     private sealed class RecordingHistoryService : IStockHistoryService
     {
         public bool AllStocksCalled { get; private set; }
@@ -423,7 +441,9 @@ public class StockQuoteRefreshHostedServiceTests
             decimal currentPrice = 1m,
             DateTime? currentPriceAt = null,
             bool currentPriceIsDelayed = false,
-            string? delayWarning = null)
+            string? delayWarning = null,
+            string? exchange = null,
+            string? providerSymbol = null)
         {
             await using var scope = Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -432,7 +452,8 @@ public class StockQuoteRefreshHostedServiceTests
                 Id = stockId,
                 Ticker = ticker,
                 Name = ticker,
-                Exchange = StockExchanges.Nyse,
+                Exchange = exchange ?? StockExchanges.Nyse,
+                ProviderSymbol = providerSymbol,
                 TrackingStatus = trackingStatus,
                 CurrentPrice = currentPrice,
                 CurrentPriceAt = currentPriceAt,
@@ -511,16 +532,26 @@ public class StockQuoteRefreshHostedServiceTests
             = (ticker, exchange, slug, ct) => Task.FromResult(QuoteRefreshHarness.SuccessQuote(ticker, exchange, slug, ct));
 
         public List<string> Calls { get; } = new();
+        public List<string?> ProviderSymbols { get; } = new();
+
+        public Task<StockQuoteFetchResult> FetchAsync(
+            string ticker,
+            string exchange,
+            string? finanzenNetSlug,
+            CancellationToken cancellationToken = default)
+            => FetchAsync(ticker, exchange, finanzenNetSlug, null, cancellationToken);
 
         public async Task<StockQuoteFetchResult> FetchAsync(
             string ticker,
             string exchange,
             string? finanzenNetSlug,
+            string? providerSymbol,
             CancellationToken cancellationToken = default)
         {
             lock (_sync)
             {
                 Calls.Add(ticker);
+                ProviderSymbols.Add(providerSymbol);
             }
 
             _called.TrySetResult();

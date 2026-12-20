@@ -2443,6 +2443,492 @@ public class MarketIndicesControllerTests
         Assert.Equal(1, await context.StockMarketIndices.CountAsync());
     }
 
+    [Fact]
+    public async Task RefreshConstituents_StoxxEurope600_ImportsAll600CatalogOnly_PersistsFields_AndIsIdempotent()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var oldDate = new DateTime(2026, 1, 15, 0, 0, 0, DateTimeKind.Utc);
+        context.Stocks.Add(new Stock
+        {
+            Id = 62001,
+            Ticker = "MT",
+            Name = "ArcelorMittal",
+            CommonName = "ArcelorMittal",
+            Exchange = StockExchanges.Amsterdam,
+            ProviderSymbol = "MT.AS",
+            Isin = "LU1598757687",
+            Wkn = "123456",
+            TrackingStatus = StockTrackingStatus.Tracked,
+            UpdatedAt = oldDate
+        });
+        context.StockMarketIndices.AddRange(
+            new StockMarketIndex
+            {
+                StockId = 62001,
+                MarketIndexId = stoxx.Id,
+                Source = "Legacy STOXX Source",
+                ProviderConstituentKey = "MT.AS",
+                EffectiveFrom = oldDate,
+                ImportedAt = oldDate,
+                LastVerifiedAt = oldDate
+            },
+            new StockMarketIndex
+            {
+                StockId = 62001,
+                MarketIndexId = 1,
+                Source = "Other Index Source",
+                ProviderConstituentKey = "MT.AS",
+                EffectiveFrom = oldDate,
+                ImportedAt = oldDate
+            });
+        await context.SaveChangesAsync();
+
+        var provider = CreateStoxxEurope600Provider();
+        var controller = CreateController(context, provider: provider);
+
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var ok = Assert.IsType<OkObjectResult>(refresh.Result);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(ok.Value);
+
+        Assert.Equal("Success", payload.ProviderStatus);
+        Assert.True(payload.Applied);
+        Assert.Equal(StoxxEurope600ConstituentsProvider.CuratedProviderName, payload.ProviderName);
+        Assert.Equal("https://stoxx.com/index/sxxp/?components=true", payload.SourceUrl);
+        Assert.Equal(new DateTime(2026, 12, 19, 0, 0, 0, DateTimeKind.Utc), payload.AsOfDate);
+        Assert.True(payload.IsCuratedSnapshot);
+        Assert.False(payload.IsStale);
+        Assert.Equal(599, payload.Added);
+        Assert.Equal(1, payload.Updated);
+        Assert.Equal(0, payload.Unchanged);
+        Assert.Equal(0, payload.Closed);
+        Assert.Equal(0, payload.Conflicts);
+
+        Assert.Equal(600, await context.Stocks.CountAsync());
+        Assert.Equal(599, await context.Stocks.CountAsync(x => x.TrackingStatus == StockTrackingStatus.CatalogOnly));
+        Assert.Equal(1, await context.Stocks.CountAsync(x => x.TrackingStatus == StockTrackingStatus.Tracked));
+        Assert.Equal(600, await context.StockMarketIndices.CountAsync(x => x.MarketIndexId == stoxx.Id && x.EffectiveTo == null));
+        Assert.Equal(600, await context.StockMarketIndices.CountAsync(x => x.MarketIndexId == stoxx.Id));
+
+        var mt = await context.Stocks.AsNoTracking().SingleAsync(x => x.Id == 62001);
+        Assert.Equal(StockTrackingStatus.Tracked, mt.TrackingStatus);
+        Assert.Equal("123456", mt.Wkn);
+        Assert.Equal("LU1598757687", mt.Isin);
+        Assert.Equal(StockExchanges.Amsterdam, mt.Exchange);
+        Assert.Equal("MT.AS", mt.ProviderSymbol);
+
+        var mtMembership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(x => x.StockId == 62001 && x.MarketIndexId == stoxx.Id);
+        Assert.Null(mtMembership.EffectiveTo);
+        Assert.Equal(oldDate, mtMembership.EffectiveFrom);
+        Assert.Equal(oldDate, mtMembership.ImportedAt);
+        Assert.Equal(new DateTime(2026, 12, 19, 0, 0, 0, DateTimeKind.Utc), mtMembership.LastVerifiedAt);
+        Assert.Equal(StoxxEurope600ConstituentsProvider.CuratedProviderName, mtMembership.Source);
+        Assert.Equal("MT.AS", mtMembership.ProviderConstituentKey);
+        Assert.Equal("FR", mtMembership.CountryCode);
+        Assert.Equal("Basic Resources", mtMembership.ProviderSupersector);
+        Assert.Null(mtMembership.WeightPercent);
+
+        var otherMembership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(x => x.StockId == 62001 && x.MarketIndexId == 1);
+        Assert.Null(otherMembership.EffectiveTo);
+        Assert.Equal("Other Index Source", otherMembership.Source);
+        Assert.Null(otherMembership.CountryCode);
+        Assert.Null(otherMembership.ProviderSupersector);
+        Assert.Null(otherMembership.WeightPercent);
+
+        var constituentsResult = await controller.GetConstituents(stoxx.Id);
+        var constituentsOk = Assert.IsType<OkObjectResult>(constituentsResult.Result);
+        var constituents = Assert.IsType<IndexConstituentsResponse>(constituentsOk.Value);
+        Assert.Equal("SXXP", constituents.IndexCode);
+        Assert.Equal(600, constituents.TotalCount);
+        var mtDto = Assert.Single(constituents.Constituents, x => x.StockId == 62001);
+        Assert.Equal("MT.AS", mtDto.ProviderSymbol);
+        Assert.Equal("FR", mtDto.CountryCode);
+        Assert.Equal("Basic Resources", mtDto.ProviderSupersector);
+        Assert.Null(mtDto.WeightPercent);
+
+        var secondRefresh = await controller.RefreshConstituents(stoxx.Id);
+        var secondOk = Assert.IsType<OkObjectResult>(secondRefresh.Result);
+        var second = Assert.IsType<IndexConstituentsRefreshResponse>(secondOk.Value);
+        Assert.Equal("Success", second.ProviderStatus);
+        Assert.True(second.Applied);
+        Assert.Equal(0, second.Added);
+        Assert.Equal(0, second.Updated);
+        Assert.Equal(600, second.Unchanged);
+        Assert.Equal(0, second.Closed);
+        Assert.Equal(0, second.Conflicts);
+        Assert.Equal(600, await context.Stocks.CountAsync());
+        Assert.Equal(600, await context.StockMarketIndices.CountAsync(x => x.MarketIndexId == stoxx.Id));
+        Assert.Equal(601, await context.StockMarketIndices.CountAsync());
+        Assert.Equal(StockTrackingStatus.Tracked, (await context.Stocks.AsNoTracking().SingleAsync(x => x.Id == 62001)).TrackingStatus);
+
+        var otherMembershipAfter = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(x => x.StockId == 62001 && x.MarketIndexId == 1);
+        Assert.Null(otherMembershipAfter.EffectiveTo);
+        Assert.Equal("Other Index Source", otherMembershipAfter.Source);
+    }
+
+    [Fact]
+    public async Task RefreshConstituents_StoxxEurope600_PartialResult_Returns422WithoutApplying()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        SeedExistingStoxxMembership(context, stoxx.Id, now);
+        await context.SaveChangesAsync();
+
+        var provider = new StaticIndexConstituentsProvider(new IndexConstituentsResult(
+            IndexConstituentsStatus.Partial,
+            StoxxEurope600ConstituentsProvider.CuratedProviderName,
+            now.AddDays(1),
+            [CreateValidStoxxEntry(0)],
+            Message: "partial response",
+            RequiresCompleteResult: true,
+            ExpectedConstituentCount: 600));
+        var controller = CreateController(context, provider: provider);
+
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var result = Assert.IsType<UnprocessableEntityObjectResult>(refresh.Result);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, result.StatusCode);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(result.Value);
+        Assert.False(payload.Applied);
+        Assert.Equal("Partial", payload.ProviderStatus);
+        Assert.Equal(0, payload.Added);
+        Assert.Equal(0, payload.Closed);
+        Assert.Contains("не применён", payload.ProviderMessage);
+
+        await AssertExistingStoxxUntouchedAsync(context, stoxx.Id, now);
+    }
+
+    [Theory]
+    [InlineData(IndexConstituentsStatus.RateLimited, StatusCodes.Status429TooManyRequests)]
+    [InlineData(IndexConstituentsStatus.ProviderFailure, StatusCodes.Status502BadGateway)]
+    public async Task RefreshConstituents_StoxxEurope600_NonSuccessStatus_DoesNotApply(
+        IndexConstituentsStatus providerStatus,
+        int expectedHttpStatus)
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        SeedExistingStoxxMembership(context, stoxx.Id, now);
+        await context.SaveChangesAsync();
+
+        var provider = new StaticIndexConstituentsProvider(new IndexConstituentsResult(
+            providerStatus,
+            StoxxEurope600ConstituentsProvider.CuratedProviderName,
+            now.AddDays(1),
+            [],
+            Message: "provider unavailable",
+            RequiresCompleteResult: true,
+            ExpectedConstituentCount: 600));
+        var controller = CreateController(context, provider: provider);
+
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var result = Assert.IsType<ObjectResult>(refresh.Result);
+        Assert.Equal(expectedHttpStatus, result.StatusCode);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(result.Value);
+        Assert.False(payload.Applied);
+        Assert.Equal(providerStatus.ToString(), payload.ProviderStatus);
+        Assert.Equal(0, payload.Added);
+        Assert.Equal(0, payload.Closed);
+
+        await AssertExistingStoxxUntouchedAsync(context, stoxx.Id, now);
+    }
+
+    [Theory]
+    [InlineData("incomplete")]
+    [InlineData("duplicate-ticker-exchange")]
+    [InlineData("duplicate-isin")]
+    [InlineData("duplicate-provider-symbol")]
+    [InlineData("empty-provider-symbol")]
+    [InlineData("null-provider-symbol")]
+    [InlineData("bad-provider-suffix")]
+    [InlineData("invalid-provider-symbol-format")]
+    [InlineData("missing-isin")]
+    [InlineData("invalid-isin")]
+    [InlineData("invalid-wkn")]
+    [InlineData("missing-country")]
+    [InlineData("invalid-country")]
+    [InlineData("missing-supersector")]
+    [InlineData("negative-weight")]
+    [InlineData("over-weight")]
+    [InlineData("invalid-ticker")]
+    [InlineData("empty-company-name")]
+    [InlineData("unsupported-exchange")]
+    [InlineData("missing-exchange")]
+    public async Task RefreshConstituents_StoxxEurope600_InvalidCompleteResult_Returns422WithoutApplying(string scenario)
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        SeedExistingStoxxMembership(context, stoxx.Id, now);
+        await context.SaveChangesAsync();
+
+        var entries = CreateValidStoxxEntries(600);
+        switch (scenario)
+        {
+            case "incomplete":
+                entries.RemoveAt(entries.Count - 1);
+                break;
+            case "duplicate-ticker-exchange":
+                entries[1] = entries[1] with { Ticker = entries[0].Ticker };
+                break;
+            case "duplicate-isin":
+                entries[1] = entries[1] with { Isin = entries[0].Isin };
+                break;
+            case "duplicate-provider-symbol":
+                entries[1] = entries[1] with { ProviderSymbol = entries[0].ProviderSymbol };
+                break;
+            case "empty-provider-symbol":
+                entries[1] = entries[1] with { ProviderSymbol = string.Empty };
+                break;
+            case "null-provider-symbol":
+                entries[1] = entries[1] with { ProviderSymbol = null! };
+                break;
+            case "bad-provider-suffix":
+                entries[1] = entries[1] with { ProviderSymbol = "T0001.L" };
+                break;
+            case "invalid-provider-symbol-format":
+                entries[1] = entries[1] with { ProviderSymbol = "T0001.PA!" };
+                break;
+            case "missing-isin":
+                entries[1] = entries[1] with { Isin = null };
+                break;
+            case "invalid-isin":
+                entries[1] = entries[1] with { Isin = "FR123" };
+                break;
+            case "invalid-wkn":
+                entries[1] = entries[1] with { Wkn = "ABC" };
+                break;
+            case "missing-country":
+                entries[1] = entries[1] with { CountryCode = null };
+                break;
+            case "invalid-country":
+                entries[1] = entries[1] with { CountryCode = "ZZ" };
+                break;
+            case "missing-supersector":
+                entries[1] = entries[1] with { ProviderSupersector = null };
+                break;
+            case "negative-weight":
+                entries[1] = entries[1] with { WeightPercent = -0.01m };
+                break;
+            case "over-weight":
+                entries[1] = entries[1] with { WeightPercent = 100.01m };
+                break;
+            case "invalid-ticker":
+                entries[1] = entries[1] with { Ticker = "BAD!" };
+                break;
+            case "empty-company-name":
+                entries[1] = entries[1] with { CompanyName = " " };
+                break;
+            case "unsupported-exchange":
+                entries[1] = entries[1] with { ProviderExchange = "Tokyo" };
+                break;
+            case "missing-exchange":
+                entries[1] = entries[1] with { ProviderExchange = string.Empty };
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Unknown STOXX validation scenario.");
+        }
+
+        var provider = new StaticIndexConstituentsProvider(new IndexConstituentsResult(
+            IndexConstituentsStatus.Success,
+            StoxxEurope600ConstituentsProvider.CuratedProviderName,
+            now.AddDays(1),
+            entries,
+            AsOfDate: new DateTime(2026, 12, 19, 0, 0, 0, DateTimeKind.Utc),
+            RequiresCompleteResult: true,
+            ExpectedConstituentCount: 600));
+        var controller = CreateController(context, provider: provider);
+
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var result = Assert.IsType<UnprocessableEntityObjectResult>(refresh.Result);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, result.StatusCode);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(result.Value);
+        Assert.False(payload.Applied);
+        Assert.Equal(0, payload.Added);
+        Assert.Equal(0, payload.Updated);
+        Assert.Equal(0, payload.Closed);
+        if (scenario != "incomplete")
+        {
+            Assert.Equal(1, payload.Conflicts);
+        }
+        Assert.Contains("не применён", payload.ProviderMessage);
+
+        await AssertExistingStoxxUntouchedAsync(context, stoxx.Id, now);
+    }
+
+    [Fact]
+    public async Task RefreshConstituents_MissingOptionalFields_DoNotOverwriteExistingStoxxValues()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        SeedExistingStoxxMembership(context, stoxx.Id, now);
+        await context.SaveChangesAsync();
+
+        var provider = new StaticIndexConstituentsProvider(new IndexConstituentsResult(
+            IndexConstituentsStatus.Success,
+            "Previous STOXX Source",
+            now.AddDays(1),
+            [
+                new IndexConstituentEntry(
+                    ProviderSymbol: "MT.AS",
+                    Ticker: "MT",
+                    CompanyName: "ArcelorMittal",
+                    ProviderExchange: StockExchanges.Amsterdam,
+                    Isin: null,
+                    Wkn: null,
+                    Sector: null,
+                    Industry: null,
+                    CountryCode: null,
+                    ProviderSupersector: null,
+                    WeightPercent: null)
+            ],
+            AsOfDate: now.AddDays(1),
+            RequiresCompleteResult: false));
+        var controller = CreateController(context, provider: provider);
+
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var ok = Assert.IsType<OkObjectResult>(refresh.Result);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(ok.Value);
+        Assert.True(payload.Applied);
+        Assert.Equal(0, payload.Added);
+        Assert.Equal(1, payload.Unchanged);
+        Assert.Equal(0, payload.Closed);
+        Assert.Equal(0, payload.Conflicts);
+
+        var stock = await context.Stocks.AsNoTracking().SingleAsync(x => x.Id == 63001);
+        Assert.Equal("MT", stock.Ticker);
+        Assert.Equal("ArcelorMittal", stock.Name);
+        Assert.Equal(StockExchanges.Amsterdam, stock.Exchange);
+        Assert.Equal("MT.AS", stock.ProviderSymbol);
+        Assert.Equal("LU1598757687", stock.Isin);
+        Assert.Equal("123456", stock.Wkn);
+        Assert.Equal(StockTrackingStatus.Tracked, stock.TrackingStatus);
+
+        var membership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(x => x.StockId == 63001 && x.MarketIndexId == stoxx.Id);
+        Assert.Null(membership.EffectiveTo);
+        Assert.Equal("Previous STOXX Source", membership.Source);
+        Assert.Equal("MT.AS", membership.ProviderConstituentKey);
+        Assert.Equal("FR", membership.CountryCode);
+        Assert.Equal("Banks", membership.ProviderSupersector);
+        Assert.Equal(5m, membership.WeightPercent);
+        Assert.Equal(now.AddDays(-30), membership.EffectiveFrom);
+        Assert.Equal(now.AddDays(-30), membership.ImportedAt);
+        Assert.Equal(now.AddDays(1), membership.LastVerifiedAt);
+
+        var otherMembership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(x => x.StockId == 63001 && x.MarketIndexId == 1);
+        Assert.Null(otherMembership.EffectiveTo);
+        Assert.Equal("Other Index Source", otherMembership.Source);
+        Assert.Null(otherMembership.CountryCode);
+        Assert.Null(otherMembership.ProviderSupersector);
+        Assert.Null(otherMembership.WeightPercent);
+    }
+
+    private static StoxxEurope600ConstituentsProvider CreateStoxxEurope600Provider()
+    {
+        var root = Path.Combine(FindRepositoryRoot(), "FinanceApp.API");
+        return new StoxxEurope600ConstituentsProvider(
+            new StubWebHostEnvironment { ContentRootPath = root },
+            NullLogger<StoxxEurope600ConstituentsProvider>.Instance,
+            root);
+    }
+
+    private static void SeedExistingStoxxMembership(AppDbContext context, int stoxxIndexId, DateTime now)
+    {
+        context.Stocks.Add(new Stock
+        {
+            Id = 63001,
+            Ticker = "MT",
+            Name = "ArcelorMittal",
+            CommonName = "ArcelorMittal",
+            Exchange = StockExchanges.Amsterdam,
+            ProviderSymbol = "MT.AS",
+            Isin = "LU1598757687",
+            Wkn = "123456",
+            TrackingStatus = StockTrackingStatus.Tracked,
+            UpdatedAt = now.AddDays(-5)
+        });
+        context.StockMarketIndices.AddRange(
+            new StockMarketIndex
+            {
+                StockId = 63001,
+                MarketIndexId = stoxxIndexId,
+                Source = "Previous STOXX Source",
+                ProviderConstituentKey = "MT.AS",
+                CountryCode = "FR",
+                ProviderSupersector = "Banks",
+                WeightPercent = 5m,
+                EffectiveFrom = now.AddDays(-30),
+                ImportedAt = now.AddDays(-30),
+                LastVerifiedAt = now.AddDays(-5)
+            },
+            new StockMarketIndex
+            {
+                StockId = 63001,
+                MarketIndexId = 1,
+                Source = "Other Index Source",
+                ProviderConstituentKey = "MT.AS",
+                EffectiveFrom = now.AddDays(-30),
+                ImportedAt = now.AddDays(-30)
+            });
+    }
+
+    private static async Task AssertExistingStoxxUntouchedAsync(AppDbContext context, int stoxxIndexId, DateTime now)
+    {
+        Assert.Equal(1, await context.Stocks.CountAsync());
+        Assert.Equal(2, await context.StockMarketIndices.CountAsync());
+
+        var stock = await context.Stocks.AsNoTracking().SingleAsync(x => x.Id == 63001);
+        Assert.Equal("MT", stock.Ticker);
+        Assert.Equal("ArcelorMittal", stock.Name);
+        Assert.Equal(StockExchanges.Amsterdam, stock.Exchange);
+        Assert.Equal("MT.AS", stock.ProviderSymbol);
+        Assert.Equal("LU1598757687", stock.Isin);
+        Assert.Equal("123456", stock.Wkn);
+        Assert.Equal(StockTrackingStatus.Tracked, stock.TrackingStatus);
+
+        var membership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(x => x.StockId == 63001 && x.MarketIndexId == stoxxIndexId);
+        Assert.Null(membership.EffectiveTo);
+        Assert.Equal("Previous STOXX Source", membership.Source);
+        Assert.Equal("MT.AS", membership.ProviderConstituentKey);
+        Assert.Equal("FR", membership.CountryCode);
+        Assert.Equal("Banks", membership.ProviderSupersector);
+        Assert.Equal(5m, membership.WeightPercent);
+        Assert.Equal(now.AddDays(-30), membership.EffectiveFrom);
+        Assert.Equal(now.AddDays(-30), membership.ImportedAt);
+        Assert.Equal(now.AddDays(-5), membership.LastVerifiedAt);
+
+        var otherMembership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(x => x.StockId == 63001 && x.MarketIndexId == 1);
+        Assert.Null(otherMembership.EffectiveTo);
+        Assert.Equal("Other Index Source", otherMembership.Source);
+        Assert.Null(otherMembership.CountryCode);
+        Assert.Null(otherMembership.ProviderSupersector);
+        Assert.Null(otherMembership.WeightPercent);
+    }
+
+    private static IndexConstituentEntry CreateValidStoxxEntry(int index) => new(
+        ProviderSymbol: $"T{index:0000}.PA",
+        Ticker: $"T{index:0000}",
+        CompanyName: $"STOXX Test Company {index}",
+        ProviderExchange: StockExchanges.Paris,
+        Isin: $"FR{index:0000000000}",
+        Wkn: null,
+        Sector: null,
+        Industry: null,
+        CountryCode: "FR",
+        ProviderSupersector: "Banks",
+        WeightPercent: null);
+
+    private static List<IndexConstituentEntry> CreateValidStoxxEntries(int count)
+        => Enumerable.Range(0, count).Select(CreateValidStoxxEntry).ToList();
+
     private static void SeedExistingFtseMembership(AppDbContext context, DateTime now)
     {
         context.Stocks.Add(new Stock

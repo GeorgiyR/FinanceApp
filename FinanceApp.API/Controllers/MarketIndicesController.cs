@@ -18,6 +18,8 @@ public class MarketIndicesController : ControllerBase
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, SemaphoreSlim> RefreshLocks = new();
     private static readonly ConcurrentDictionary<int, SemaphoreSlim> BatchHistoryRefreshLocks = new();
+    private static readonly System.Text.RegularExpressions.Regex StrictConstituentTickerPattern =
+        new(@"^[A-Z0-9][A-Z0-9 .\-]{0,19}$", System.Text.RegularExpressions.RegexOptions.Compiled);
     private const int MaxBatchResultDetails = 200;
 
     private readonly AppDbContext _context;
@@ -383,6 +385,9 @@ public class MarketIndicesController : ControllerBase
             IsTrackedByUser = trackedIds.Contains(x.StockId),
             Source = x.Source,
             ProviderConstituentKey = x.ProviderConstituentKey,
+            CountryCode = x.CountryCode,
+            ProviderSupersector = x.ProviderSupersector,
+            WeightPercent = x.WeightPercent,
             EffectiveFrom = x.EffectiveFrom,
             EffectiveTo = x.EffectiveTo,
             LastVerifiedAt = x.LastVerifiedAt,
@@ -398,6 +403,7 @@ public class MarketIndicesController : ControllerBase
         {
             MarketIndexId = id,
             IndexName = marketIndex.Name,
+            IndexCode = marketIndex.Code,
             TotalCount = dtos.Count,
             Source = latestMembership?.Source,
             AsOfDate = latestMembership?.LastVerifiedAt,
@@ -540,11 +546,25 @@ public class MarketIndicesController : ControllerBase
                 return StatusCode(StatusCodes.Status502BadGateway, CreateRefreshResponse(id, providerResult));
             }
 
+            if (providerResult.Status == IndexConstituentsStatus.Partial
+                && providerResult.RequiresCompleteResult)
+            {
+                return UnprocessableEntity(CreateRefreshResponse(
+                    id,
+                    providerResult,
+                    applied: false,
+                    message: "Состав не применён: провайдер вернул неполный результат."));
+            }
+
+            var requiresCompleteResult = providerResult.RequiresCompleteResult;
             var now = providerResult.FetchedAt;
             int added = 0, updated = 0, unchanged = 0, closed = 0, conflicts = 0;
 
-            var normalizedConstituents = new List<(string Ticker, string ProviderSymbol, string CompanyName, string Exchange, string? Isin, string? Wkn, string? Sector, string? Industry)>();
+            var normalizedConstituents = new List<(string Ticker, string ProviderSymbol, string CompanyName, string Exchange, string? Isin, string? Wkn, string? Sector, string? Industry, string? CountryCode, string? ProviderSupersector, decimal? WeightPercent)>();
             var sourceIdentities = new HashSet<string>(StringComparer.Ordinal);
+            var strictTickerExchangeKeys = new HashSet<string>(StringComparer.Ordinal);
+            var strictIsins = new HashSet<string>(StringComparer.Ordinal);
+            var strictProviderSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var constituent in providerResult.Constituents)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -557,11 +577,26 @@ public class MarketIndicesController : ControllerBase
                 var normalizedWkn = StockIdentifiers.Normalize(constituent.Wkn);
                 var normalizedSector = NormalizeConstituentClassification(constituent.Sector);
                 var normalizedIndustry = NormalizeConstituentClassification(constituent.Industry);
+                var normalizedCountryCode = StockIdentifiers.Normalize(constituent.CountryCode);
+                var normalizedProviderSupersector = NormalizeConstituentClassification(constituent.ProviderSupersector);
+                var weightPercent = constituent.WeightPercent;
 
                 if (string.IsNullOrWhiteSpace(ticker)
                     || string.IsNullOrWhiteSpace(companyName)
                     || string.IsNullOrWhiteSpace(exchangeRaw)
                     || !StockExchanges.TryNormalize(exchangeRaw, out var normalizedExchange))
+                {
+                    conflicts++;
+                    continue;
+                }
+
+                if (requiresCompleteResult && !StrictConstituentTickerPattern.IsMatch(ticker))
+                {
+                    conflicts++;
+                    continue;
+                }
+
+                if (requiresCompleteResult && normalizedIsin is null)
                 {
                     conflicts++;
                     continue;
@@ -578,11 +613,65 @@ public class MarketIndicesController : ControllerBase
                     continue;
                 }
 
+                if (normalizedCountryCode is not null && !StockIdentifiers.IsValidCountryCode(normalizedCountryCode))
+                {
+                    conflicts++;
+                    continue;
+                }
+
+                if (requiresCompleteResult
+                    && (normalizedCountryCode is null || normalizedProviderSupersector is null))
+                {
+                    conflicts++;
+                    continue;
+                }
+
+                if (weightPercent is < 0m or > 100m)
+                {
+                    conflicts++;
+                    continue;
+                }
+
+                if (requiresCompleteResult && string.IsNullOrWhiteSpace(providerSymbol))
+                {
+                    conflicts++;
+                    continue;
+                }
+
                 providerSymbol ??= StockExchanges.ResolveProviderSymbol(ticker, normalizedExchange);
                 if (string.IsNullOrWhiteSpace(providerSymbol))
                 {
                     conflicts++;
                     continue;
+                }
+
+                if (requiresCompleteResult)
+                {
+                    if (!MarketIndexHistoryService.IsValidProviderSymbol(providerSymbol))
+                    {
+                        conflicts++;
+                        continue;
+                    }
+
+                    var expectedSuffix = StockExchanges.GetYahooSuffix(normalizedExchange);
+                    var hasExpectedSuffix = string.Equals(normalizedExchange, StockExchanges.Frankfurt, StringComparison.Ordinal)
+                        ? providerSymbol.EndsWith(".DE", StringComparison.OrdinalIgnoreCase)
+                          || providerSymbol.EndsWith(".F", StringComparison.OrdinalIgnoreCase)
+                        : expectedSuffix is not null
+                          && providerSymbol.EndsWith(expectedSuffix, StringComparison.OrdinalIgnoreCase);
+                    if (!hasExpectedSuffix)
+                    {
+                        conflicts++;
+                        continue;
+                    }
+
+                    if (!strictTickerExchangeKeys.Add($"{ticker}|{normalizedExchange}")
+                        || (normalizedIsin is not null && !strictIsins.Add(normalizedIsin))
+                        || !strictProviderSymbols.Add(providerSymbol))
+                    {
+                        conflicts++;
+                        continue;
+                    }
                 }
 
                 var sourceIdentity = $"{providerSymbol}|{normalizedExchange}";
@@ -592,7 +681,34 @@ public class MarketIndicesController : ControllerBase
                     continue;
                 }
 
-                normalizedConstituents.Add((ticker, providerSymbol, companyName, normalizedExchange, normalizedIsin, normalizedWkn, normalizedSector, normalizedIndustry));
+                normalizedConstituents.Add((
+                    ticker,
+                    providerSymbol,
+                    companyName,
+                    normalizedExchange,
+                    normalizedIsin,
+                    normalizedWkn,
+                    normalizedSector,
+                    normalizedIndustry,
+                    normalizedCountryCode,
+                    normalizedProviderSupersector,
+                    weightPercent));
+            }
+
+            if (requiresCompleteResult
+                && (conflicts > 0
+                    || (providerResult.ExpectedConstituentCount is int expectedCount
+                        && normalizedConstituents.Count != expectedCount)))
+            {
+                var expectedText = providerResult.ExpectedConstituentCount is int expected
+                    ? $" Ожидается {expected}, получено {normalizedConstituents.Count}."
+                    : string.Empty;
+                return UnprocessableEntity(CreateRefreshResponse(
+                    id,
+                    providerResult,
+                    applied: false,
+                    conflicts: conflicts,
+                    message: $"Состав не применён: результат неполный или содержит конфликты.{expectedText}"));
             }
 
             var effectiveStatus = providerResult.Status;
@@ -660,7 +776,23 @@ public class MarketIndicesController : ControllerBase
                 .GroupBy(s => $"{s.Ticker}|{s.Exchange}")
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
+            var membershipsByStock = new Dictionary<Stock, StockMarketIndex>(ReferenceEqualityComparer.Instance);
+            var membershipsByStockId = new Dictionary<int, StockMarketIndex>();
+            foreach (var membership in existingMemberships)
+            {
+                if (membership.Stock is not null)
+                {
+                    membershipsByStock[membership.Stock] = membership;
+                }
+
+                if (membership.StockId != 0)
+                {
+                    membershipsByStockId[membership.StockId] = membership;
+                }
+            }
+
             var seenStocks = new HashSet<Stock>(ReferenceEqualityComparer.Instance);
+            var seenStockIds = new HashSet<int>();
             var stocksToEnrich = new HashSet<Stock>(ReferenceEqualityComparer.Instance);
             try
             {
@@ -762,7 +894,12 @@ public class MarketIndicesController : ControllerBase
                         }
                     }
 
-                    var membership = existingMemberships.FirstOrDefault(m => ReferenceEquals(m.Stock, stock) || (stock.Id != 0 && m.StockId == stock.Id));
+                    if (!membershipsByStock.TryGetValue(stock, out var membership)
+                        && stock.Id != 0)
+                    {
+                        membershipsByStockId.TryGetValue(stock.Id, out membership);
+                    }
+
                     if (membership is null)
                     {
                         membership = new StockMarketIndex
@@ -771,12 +908,20 @@ public class MarketIndicesController : ControllerBase
                             MarketIndexId = id,
                             Source = providerResult.ProviderName,
                             ProviderConstituentKey = constituent.ProviderSymbol,
+                            CountryCode = constituent.CountryCode,
+                            ProviderSupersector = constituent.ProviderSupersector,
+                            WeightPercent = constituent.WeightPercent,
                             EffectiveFrom = now,
                             ImportedAt = now,
                             LastVerifiedAt = providerResult.AsOfDate ?? now,
                         };
                         _context.StockMarketIndices.Add(membership);
                         existingMemberships.Add(membership);
+                        membershipsByStock[stock] = membership;
+                        if (stock.Id != 0)
+                        {
+                            membershipsByStockId[stock.Id] = membership;
+                        }
                         added++;
                     }
                     else
@@ -792,6 +937,24 @@ public class MarketIndicesController : ControllerBase
                             membership.ProviderConstituentKey = constituent.ProviderSymbol;
                             membershipChanged = true;
                         }
+                        if (!string.IsNullOrWhiteSpace(constituent.CountryCode)
+                            && !string.Equals(membership.CountryCode, constituent.CountryCode, StringComparison.OrdinalIgnoreCase))
+                        {
+                            membership.CountryCode = constituent.CountryCode;
+                            membershipChanged = true;
+                        }
+                        if (!string.IsNullOrWhiteSpace(constituent.ProviderSupersector)
+                            && !string.Equals(membership.ProviderSupersector, constituent.ProviderSupersector, StringComparison.Ordinal))
+                        {
+                            membership.ProviderSupersector = constituent.ProviderSupersector;
+                            membershipChanged = true;
+                        }
+                        if (constituent.WeightPercent is decimal weightPercent
+                            && membership.WeightPercent != weightPercent)
+                        {
+                            membership.WeightPercent = weightPercent;
+                            membershipChanged = true;
+                        }
                         membership.LastVerifiedAt = providerResult.AsOfDate ?? now;
                         if (membershipChanged)
                         {
@@ -804,12 +967,18 @@ public class MarketIndicesController : ControllerBase
                     }
 
                     seenStocks.Add(stock);
+                    if (stock.Id != 0)
+                    {
+                        seenStockIds.Add(stock.Id);
+                    }
                 }
 
                 if (canCloseMissingMemberships)
                 {
                     foreach (var membership in existingMemberships
-                        .Where(m => m.EffectiveTo == null && !seenStocks.Contains(m.Stock)))
+                        .Where(m => m.EffectiveTo == null
+                                    && !seenStocks.Contains(m.Stock)
+                                    && (m.StockId == 0 || !seenStockIds.Contains(m.StockId))))
                     {
                         membership.EffectiveTo = now;
                         closed++;
@@ -937,6 +1106,7 @@ public class MarketIndicesController : ControllerBase
                 SourceUrl = providerResult.SourceUrl,
                 IsCuratedSnapshot = providerResult.IsCuratedSnapshot,
                 IsStale = providerResult.IsStale || effectiveStatus == IndexConstituentsStatus.Partial,
+                Applied = true,
                 Added = added,
                 Updated = updated,
                 Unchanged = unchanged,
@@ -1356,24 +1526,38 @@ public class MarketIndicesController : ControllerBase
         };
     }
 
-    private static IndexConstituentsRefreshResponse CreateRefreshResponse(int marketIndexId, IndexConstituentsResult providerResult)
-        => new()
+    private static IndexConstituentsRefreshResponse CreateRefreshResponse(
+        int marketIndexId,
+        IndexConstituentsResult providerResult,
+        bool applied = false,
+        int conflicts = 0,
+        string? message = null)
+    {
+        var providerMessage = string.IsNullOrWhiteSpace(message)
+            ? providerResult.Message
+            : string.IsNullOrWhiteSpace(providerResult.Message)
+                ? message
+                : $"{providerResult.Message} {message}";
+
+        return new IndexConstituentsRefreshResponse
         {
             MarketIndexId = marketIndexId,
             ProviderStatus = providerResult.Status.ToString(),
             ProviderName = providerResult.ProviderName,
-            ProviderMessage = providerResult.Message,
+            ProviderMessage = providerMessage,
             FetchedAt = providerResult.FetchedAt,
             AsOfDate = providerResult.AsOfDate,
             SourceUrl = providerResult.SourceUrl,
             IsCuratedSnapshot = providerResult.IsCuratedSnapshot,
             IsStale = providerResult.IsStale,
+            Applied = applied,
             Added = 0,
             Updated = 0,
             Unchanged = 0,
             Closed = 0,
-            Conflicts = 0,
+            Conflicts = conflicts,
         };
+    }
 
     private async Task<MarketIndexDto> LoadMarketIndexAsync(int id)
     {

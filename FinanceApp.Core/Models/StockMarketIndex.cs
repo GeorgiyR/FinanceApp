@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace FinanceApp.Core.Models;
 
@@ -29,6 +30,18 @@ public class StockMarketIndex
 
     /// <summary>Last time this membership was verified by a provider snapshot.</summary>
     public DateTime? LastVerifiedAt { get; set; }
+
+    /// <summary>ISO 3166-1 alpha-2 country code reported by the constituent provider (e.g. "DE").</summary>
+    [MaxLength(2)]
+    public string? CountryCode { get; set; }
+
+    /// <summary>Provider-specific supersector label (e.g. STOXX ICB "Banks").</summary>
+    [MaxLength(100)]
+    public string? ProviderSupersector { get; set; }
+
+    /// <summary>Index weight in percent when supplied by a licensed source; otherwise null.</summary>
+    [Column(TypeName = "decimal(10,4)")]
+    public decimal? WeightPercent { get; set; }
 
     /// <summary>When this row was first imported/created.</summary>
     public DateTime ImportedAt { get; set; } = DateTime.UtcNow;

@@ -39,6 +39,19 @@ public interface IStockQuoteFetchService
         string exchange,
         string? finanzenNetSlug,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Fetches a current quote, preferring a stored provider-specific symbol (for example
+    /// a verified Yahoo Finance European exchange suffix) over the ticker resolver hint.
+    /// The default implementation keeps legacy fakes/callers source-compatible.
+    /// </summary>
+    Task<StockQuoteFetchResult> FetchAsync(
+        string ticker,
+        string exchange,
+        string? finanzenNetSlug,
+        string? providerSymbol,
+        CancellationToken cancellationToken = default)
+        => FetchAsync(ticker, exchange, finanzenNetSlug, cancellationToken);
 }
 
 public sealed class StockQuoteFetchService : IStockQuoteFetchService
@@ -63,10 +76,18 @@ public sealed class StockQuoteFetchService : IStockQuoteFetchService
         _logger = logger;
     }
 
+    public Task<StockQuoteFetchResult> FetchAsync(
+        string ticker,
+        string exchange,
+        string? finanzenNetSlug,
+        CancellationToken cancellationToken = default)
+        => FetchAsync(ticker, exchange, finanzenNetSlug, null, cancellationToken);
+
     public async Task<StockQuoteFetchResult> FetchAsync(
         string ticker,
         string exchange,
         string? finanzenNetSlug,
+        string? providerSymbol,
         CancellationToken cancellationToken = default)
     {
         if (!StockExchanges.TryNormalize(exchange, out var normalizedExchange))
@@ -74,7 +95,9 @@ public sealed class StockQuoteFetchService : IStockQuoteFetchService
             return StockQuoteFetchResult.Failure(StatusCodes.Status400BadRequest, "Unsupported exchange.");
         }
 
-        var providerSymbol = StockExchanges.ResolveProviderSymbol(ticker, normalizedExchange);
+        var resolvedProviderSymbol = string.IsNullOrWhiteSpace(providerSymbol)
+            ? StockExchanges.ResolveProviderSymbol(ticker, normalizedExchange)
+            : providerSymbol.Trim();
 
         string? currency;
         string? estimateCurrency;
@@ -88,9 +111,9 @@ public sealed class StockQuoteFetchService : IStockQuoteFetchService
         decimal? rawDayHigh = null;
         decimal? rawDayLow = null;
 
-        if (normalizedExchange is StockExchanges.Frankfurt or StockExchanges.London)
+        if (StockExchanges.UsesYahooQuotes(normalizedExchange))
         {
-            var quoteResult = await _yahooQuoteService.GetQuoteAsync(providerSymbol, cancellationToken);
+            var quoteResult = await _yahooQuoteService.GetQuoteAsync(resolvedProviderSymbol, cancellationToken);
             if (!quoteResult.IsSuccess || quoteResult.Quote is null)
             {
                 if (quoteResult.StatusCode == StatusCodes.Status429TooManyRequests)
@@ -185,7 +208,7 @@ public sealed class StockQuoteFetchService : IStockQuoteFetchService
             cancellationToken);
 
         var response = _stockQuoteConversionService.BuildQuoteResponse(
-            providerSymbol,
+            resolvedProviderSymbol,
             currentPrice,
             previousClose,
             percentChange,

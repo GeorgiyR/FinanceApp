@@ -77,6 +77,34 @@ public class CatalogStockRefreshHostedServiceTests
     }
 
     [Fact]
+    public async Task Run_PassesStoredProviderSymbolToQuoteFetchService()
+    {
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 8, 19, 20, 40, 0, TimeSpan.Zero));
+        var quote = new RecordingQuoteService();
+        var history = new RecordingHistoryService();
+        await using var harness = await Harness.CreateAsync(clock, quote, history, options: new CatalogStockRefreshJobOptions
+        {
+            InterRequestDelay = TimeSpan.Zero,
+            RetryLimit = 0
+        });
+        await harness.SeedStockAsync(
+            10,
+            "SAP",
+            StockExchanges.Frankfurt,
+            StockTrackingStatus.CatalogOnly,
+            providerSymbol: "SAP.DE");
+
+        await harness.Service.TriggerRunAsync(
+            DateOnly.FromDateTime(new DateTime(2026, 8, 19)),
+            clock.GetUtcNow().UtcDateTime,
+            "test");
+
+        var request = Assert.Single(quote.FetchRequests);
+        Assert.Equal("SAP", request.Ticker);
+        Assert.Equal("SAP.DE", request.ProviderSymbol);
+    }
+
+    [Fact]
     public async Task Run_InvalidMetadata_IsSkipped_AndFollowingStocksContinue()
     {
         var clock = new FixedTimeProvider(new DateTimeOffset(2026, 8, 19, 20, 40, 0, TimeSpan.Zero));
@@ -925,7 +953,12 @@ public class CatalogStockRefreshHostedServiceTests
             await db.SaveChangesAsync();
         }
 
-        public async Task SeedStockAsync(int stockId, string ticker, string exchange, StockTrackingStatus trackingStatus)
+        public async Task SeedStockAsync(
+            int stockId,
+            string ticker,
+            string exchange,
+            StockTrackingStatus trackingStatus,
+            string? providerSymbol = null)
         {
             await using var scope = Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -936,6 +969,7 @@ public class CatalogStockRefreshHostedServiceTests
                 Name = ticker == string.Empty ? $"Stock {stockId}" : ticker,
                 CommonName = ticker == string.Empty ? $"Stock {stockId}" : ticker,
                 Exchange = exchange,
+                ProviderSymbol = providerSymbol,
                 TrackingStatus = trackingStatus,
                 UpdatedAt = Clock.GetUtcNow().UtcDateTime
             });
@@ -951,6 +985,7 @@ public class CatalogStockRefreshHostedServiceTests
     private sealed class RecordingQuoteService : IStockQuoteFetchService
     {
         public List<int> ProcessedIds { get; } = [];
+        public List<(string Ticker, string? ProviderSymbol)> FetchRequests { get; } = [];
         public Func<string, StockQuoteResponse>? QuoteFactory { get; set; }
         public Action<string>? OnFetch { get; set; }
 
@@ -959,7 +994,16 @@ public class CatalogStockRefreshHostedServiceTests
             string exchange,
             string? finanzenNetSlug,
             CancellationToken cancellationToken = default)
+            => FetchAsync(ticker, exchange, finanzenNetSlug, null, cancellationToken);
+
+        public Task<StockQuoteFetchResult> FetchAsync(
+            string ticker,
+            string exchange,
+            string? finanzenNetSlug,
+            string? providerSymbol,
+            CancellationToken cancellationToken = default)
         {
+            FetchRequests.Add((ticker, providerSymbol));
             OnFetch?.Invoke(ticker);
 
             if (ticker.Length > 1 && ticker.StartsWith('T') && int.TryParse(ticker[1..], out var id))

@@ -49,6 +49,7 @@ public class StockPriceController : ControllerBase
         string symbol,
         [FromQuery] string? exchange,
         [FromQuery] string? finanzenNetSlug,
+        [FromQuery] string? providerSymbol = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(symbol) || !System.Text.RegularExpressions.Regex.IsMatch(symbol, @"^[A-Za-z0-9.\-]{1,20}$"))
@@ -64,11 +65,20 @@ public class StockPriceController : ControllerBase
             return BadRequest("Invalid finanzen.net slug. Only lowercase letters, digits, hyphens, and underscores are allowed.");
         }
 
-        // Resolve the provider symbol for the given exchange.
-        // Bare Frankfurt tickers (no period) get ".F" appended so Yahoo returns the
-        // correct Frankfurt-listed instrument rather than the US-market listing.
-        // LSE tickers get the Yahoo Finance ".L" suffix (e.g. AZN -> AZN.L, BT.A -> BT-A.L).
-        var providerSymbol = StockExchanges.ResolveProviderSymbol(symbol, normalizedExchange);
+        string? validatedProviderSymbol = null;
+        if (!string.IsNullOrWhiteSpace(providerSymbol))
+        {
+            validatedProviderSymbol = providerSymbol.Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(validatedProviderSymbol, @"^[A-Za-z0-9.\-]{1,32}$"))
+                return BadRequest("Invalid provider symbol");
+        }
+
+        // Prefer the stored provider symbol when supplied (for example STOXX European listings
+        // whose verified Yahoo Finance suffix cannot be inferred from the ticker alone).
+        // Otherwise resolve: bare Frankfurt tickers get ".F"; LSE tickers get ".L" with
+        // class-share dots converted to hyphens (BT.A -> BT-A.L).
+        var resolvedProviderSymbol = validatedProviderSymbol
+            ?? StockExchanges.ResolveProviderSymbol(symbol, normalizedExchange);
 
         try
         {
@@ -84,9 +94,9 @@ public class StockPriceController : ControllerBase
             decimal? rawDayHigh = null;
             decimal? rawDayLow = null;
 
-            if (normalizedExchange is StockExchanges.Frankfurt or StockExchanges.London)
+            if (StockExchanges.UsesYahooQuotes(normalizedExchange))
             {
-                var quoteResult = await _yahooQuoteService.GetQuoteAsync(providerSymbol, cancellationToken);
+                var quoteResult = await _yahooQuoteService.GetQuoteAsync(resolvedProviderSymbol, cancellationToken);
                 if (!quoteResult.IsSuccess || quoteResult.Quote is null)
                 {
                     return StatusCode(quoteResult.StatusCode, quoteResult.ErrorMessage ?? "Could not fetch current quote.");
@@ -200,7 +210,7 @@ public class StockPriceController : ControllerBase
             //}
 
             return Ok(_stockQuoteConversionService.BuildQuoteResponse(
-                providerSymbol,
+                resolvedProviderSymbol,
                 currentPrice,
                 previousClose,
                 percentChange,
