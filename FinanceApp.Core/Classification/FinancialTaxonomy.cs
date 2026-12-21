@@ -370,11 +370,28 @@ public static class FinancialTaxonomy
         // Legacy FinanceApp industry aliases. "Med" is intentionally not mapped globally:
         // it is ambiguous and needs per-company review in the data normalization workflow.
         Add("Oil", "Energy", "Oil & Gas");
+        Add("Bank", "Financials", "Banks");
         Add("Banken", "Financials", "Banks");
+        Add("Versicherung", "Financials", "Insurance");
         Add("Gold", "Materials", "Mining and Metals");
         Add("Wolfram", "Materials", "Mining and Metals");
         Add("Silber", "Materials", "Mining and Metals");
         Add("Uran", "Materials", "Mining and Metals");
+
+        // Legacy FinanceApp technology industry labels (mixed German/English labels stored
+        // by earlier imports). Ambiguous labels such as "Onkologie, Genomforschung und
+        // Diagnostik" and "Internet & Digital Platforms" remain intentionally unmapped
+        // and require per-company review instead of guessing a canonical industry.
+        Add("Informationssicherheit", "Information Technology", "Software and Computer Services");
+        Add("data-center networking", "Information Technology", "Technology Hardware and Equipment");
+        Add("Software Development", "Information Technology", "Software and Computer Services");
+        Add("IT Services & Consulting", "Information Technology", "Software and Computer Services");
+        Add("Cloud Computing", "Information Technology", "Software and Computer Services");
+        Add("Data Management & Analytics", "Information Technology", "Software and Computer Services");
+        Add("Artificial Intelligence & Machine Learning", "Information Technology", "Software and Computer Services");
+        Add("Enterprise Software / ERP", "Information Technology", "Software and Computer Services");
+        Add("IT Outsourcing", "Information Technology", "Software and Computer Services");
+        Add("Hardware & Computer Systems", "Information Technology", "Technology Hardware and Equipment");
 
         // FTSE 100 / ICB source labels (stored in the snapshot's "sector" field at industry level).
         Add("Aerospace and Defense", "Industrials", "Aerospace and Defense");

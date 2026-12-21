@@ -33,9 +33,14 @@ The SQL scripts embed the same 11 sectors and 36-industry canonical list so the 
 migration can be run independently of deployed application code. Contract tests check
 that the scripts stay synchronized with `FinancialTaxonomy`.
 
-### Intentionally unmapped legacy label and per-stock exceptions
+### Intentionally unmapped legacy labels and per-stock exceptions
 
 - `Med` is intentionally **not** mapped globally to a sector/industry.
+- `Onkologie, Genomforschung und Diagnostik` and `Internet & Digital Platforms` are
+  intentionally **not** mapped globally because they are ambiguous across canonical
+  industries. An unreferenced legacy industry row is archived as unresolved; if any
+  stock/mapping still references it, preview reports a review blocker and apply is
+  blocked until the company is classified explicitly.
 - Operator-reviewed per-stock exceptions are validated by
   `(Ticker, Exchange, expected ISIN)` in `02-apply-normalization.sql`:
   - `FCX | NYSE | US35671D8570` -> Materials / Mining and Metals
@@ -44,10 +49,23 @@ that the scripts stay synchronized with `FinancialTaxonomy`.
   label (for example another `Med` stock) is reported under `ReviewRequiredCount` by
   `01-audit-preview.sql`; apply is blocked while unresolved review items exist. Resolve
   each such company explicitly and re-run preview before applying.
-- Legacy labels `Gold`, `Wolfram`, `Silber`, `Uran` (materials mining legacy) and `Oil`
-  map to canonical Materials / Mining and Metals or Energy / Oil & Gas as defined in the
-  shared label map. `Banken` maps to Financials / Banks and existing `Banken` industry
-  rows are archived after stock/mapping reassignment.
+- Legacy labels `Gold`, `Wolfram`, `Silber`, `Uran` (materials mining legacy), `Oil`
+  (energy), `Bank`/`Banken` (banks) and `Versicherung` (insurance) map to canonical
+  sector/industry targets as defined in the shared label map.
+- Legacy technology labels `Informationssicherheit`, `Software Development`,
+  `IT Services & Consulting`, `Cloud Computing`, `Data Management & Analytics`,
+  `Artificial Intelligence & Machine Learning`, `Enterprise Software / ERP` and
+  `IT Outsourcing` map to Information Technology / Software and Computer Services;
+  `data-center networking` and `Hardware & Computer Systems` map to Information
+  Technology / Technology Hardware and Equipment.
+- Legacy top-level sector rows that are named like canonical industries (for example
+  `Aerospace and Defense`, `Banks`, `Beverages`, `Closed End Investments`, `Media`,
+  `Software and Computer Services`) are treated as sector aliases: stocks attached
+  directly to such a sector row are reassigned to the matching canonical
+  sector + canonical industry, and the legacy sector row is archived after all stocks
+  move. Legacy industry names stored under a canonical sector are treated the same way.
+  Stocks on an already canonical sector row with no industry keep `IndustryId = NULL`
+  (no industry is invented, including `Real Estate`).
 
 ## Scope and non-scope
 
@@ -141,6 +159,18 @@ Do not weaken the preview/apply guards or edit data between preview and apply. I
 data changes after preview, rerun `01-audit-preview.sql`, review the new output and repeat
 the preview checksum/count handoff.
 
+## Why the production menu still shows legacy names
+
+The "Секторы и отрасли" screen reads active `Sectors`/`Industries` rows from the API
+(default `GET /api/Sectors` hides `IsArchived = 1` rows). The code changes on this
+branch and the SQL migration are separate from production data: a code deployment does
+not rewrite existing rows, and `01`/`02` have not been executed against production.
+Until both the application update is deployed and the guarded migration is reviewed,
+approved and applied on production, production will keep showing the legacy list
+(including industry names stored as top-level sectors and old industry labels). After
+normalization, the 45 observed legacy sector rows become 11 active canonical sectors
+plus archived legacy rows that are hidden by default.
+
 ## Local dry-run evidence (not production)
 
 Validated on a local clone database (`FinanceApp_classification_test` cloned from local
@@ -160,9 +190,47 @@ Validated on a local clone database (`FinanceApp_classification_test` cloned fro
 - Rollback restored the original rows/classification and rerunning preview reproduced
   the original `CandidateCount = 31` and checksum above.
 
+### Synthetic production-list simulation
+
+A temporary synthetic MySQL database was built from the observed production menu list
+(45 legacy sector rows with direct stocks, 21 legacy industries including the German and
+IT labels, 683 stocks, plus 3 metadata mappings to legacy labels to exercise mapping
+reassignment). It is not production data and was dropped after validation.
+
+- Exact observed-list preview: `CandidateCount = 232`,
+  `CandidateChecksum = 3be4fa8f8a76a863da822e192baf68f6a15be11f78f4b5f6f971cd2cd5091428`,
+  `StockReassignCount = 142`, `MappingReassignCount = 3`, `SectorActionCount = 34`,
+  `IndustryActionCount = 53`, `ReviewRequiredCount = 3`, `SectorRowCount = 45`,
+  `IndustryRowCount = 21`, `StockRowCount = 683`, `MappingRowCount = 3`.
+  The 3 blockers are the three stocks under
+  `Onkologie, Genomforschung und Diagnostik` (intentionally unmapped). All 34 top-level
+  industry-name sectors and 142 stock classifications (101 stocks on legacy top-level
+  sectors + 41 stocks on legacy industry rows, including FCX/FPMB) were planned for
+  canonical reassignment; no stock was planned to move to `SectorId = NULL`.
+- Running `02-apply-normalization.sql` with that preview was refused:
+  `BLOCKED: unresolved review items exist. Resolve them and rerun preview before apply.`
+- After pre-resolving the three synthetic oncology stocks to canonical Health Care
+  (sector-only) in a copy, preview was `CandidateCount = 233`,
+  `CandidateChecksum = 2761533f744fbe613bee5d4472a2526958724f9545465728ce1a572331cad975`,
+  `StockReassignCount = 142`, `MappingReassignCount = 3`, `SectorActionCount = 34`,
+  `IndustryActionCount = 54`, `ReviewRequiredCount = 0`, `SectorRowCount = 45`,
+  `IndustryRowCount = 21`, `StockRowCount = 683`, `MappingRowCount = 3`.
+- Apply succeeded inside one transaction (`ObservedCandidateCount = 233`): 33 canonical
+  industries created, 21 legacy industries archived, 34 legacy sectors archived,
+  142 stocks and 3 mappings reassigned. Post-apply: 11 active sectors, 33 active
+  canonical industries, 34 archived sectors, 21 archived industries; `03` verify showed
+  all 18 checks `PASS`; preview returned `CandidateCount = 0` and empty SHA-256
+  `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+- Rollback with expected rows 233 restored 3 mappings, 142 stocks, deleted 33 created
+  industries and restored 21 archived industries / 34 archived sectors; preview after
+  rollback reproduced `CandidateCount = 233` and the original checksum above.
+
 Production preview counts/checksum are unknown until the owner runs
-`01-audit-preview.sql` on the production database. Do not assume the local clone counts
-apply to production.
+`01-audit-preview.sql` on the production database. Do not assume the local clone or
+synthetic counts apply to production. The production preview is expected to report
+review blockers if the observed `Onkologie, Genomforschung und Diagnostik` stocks (or
+any other unresolved legacy label) still reference non-canonical industries; resolve
+those companies explicitly before apply.
 
 ## Files
 

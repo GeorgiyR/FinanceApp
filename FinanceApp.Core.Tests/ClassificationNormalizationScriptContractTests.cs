@@ -61,6 +61,43 @@ public class ClassificationNormalizationScriptContractTests
     }
 
     [Fact]
+    public void Preview_MapsLegacyTopLevelSectorRowsAndProductionIndustryLabels()
+    {
+        var preview = Read("scripts/normalize-classification/01-audit-preview.sql");
+
+        foreach (var mapping in new[]
+        {
+            "('BANK', 'Financials', 'Banks')",
+            "('VERSICHERUNG', 'Financials', 'Insurance')",
+            "('INFORMATIONSSICHERHEIT', 'Information Technology', 'Software and Computer Services')",
+            "('DATA-CENTER NETWORKING', 'Information Technology', 'Technology Hardware and Equipment')",
+            "('SOFTWARE DEVELOPMENT', 'Information Technology', 'Software and Computer Services')",
+            "('IT SERVICES & CONSULTING', 'Information Technology', 'Software and Computer Services')",
+            "('CLOUD COMPUTING', 'Information Technology', 'Software and Computer Services')",
+            "('DATA MANAGEMENT & ANALYTICS', 'Information Technology', 'Software and Computer Services')",
+            "('ARTIFICIAL INTELLIGENCE & MACHINE LEARNING', 'Information Technology', 'Software and Computer Services')",
+            "('ENTERPRISE SOFTWARE / ERP', 'Information Technology', 'Software and Computer Services')",
+            "('IT OUTSOURCING', 'Information Technology', 'Software and Computer Services')",
+            "('HARDWARE & COMPUTER SYSTEMS', 'Information Technology', 'Technology Hardware and Equipment')",
+        })
+        {
+            Assert.Contains(mapping, preview);
+        }
+
+        // Ambiguous production labels must stay unresolved for block-review instead of guessing.
+        Assert.DoesNotContain("'ONKOLOGIE, GENOMFORSCHUNG UND DIAGNOSTIK'", preview);
+        Assert.DoesNotContain("'INTERNET & DIGITAL PLATFORMS'", preview);
+
+        // Legacy top-level sector rows (industry-name sectors) with direct stocks must resolve
+        // to canonical sector and industry, while canonical sector-only stocks stay sector-only.
+        Assert.Contains("MatchedCanonicalIndustry VARCHAR(200) NULL", preview);
+        Assert.Contains("WHEN src.OldIndustryId IS NOT NULL THEN src.OldIndustryTargetSector", preview);
+        Assert.Contains("WHEN src.OldSectorId IS NOT NULL AND src.OldSectorRole = 'ALIAS' THEN src.OldSectorIndustryTarget", preview);
+        Assert.Contains("LEFT JOIN tmp_sector_survivor ss\n  ON ss.CanonicalSector = sp.TargetSector", preview.Replace("\r\n", "\n"));
+        Assert.Contains("WHEN sp.TargetIndustry IS NULL THEN CASE WHEN sp.OldIndustryId IS NOT NULL THEN 1 ELSE 0 END", preview);
+    }
+
+    [Fact]
     public void ApplyAndRollback_UseSignalAbort_AndNoDivideByZeroGuards()
     {
         var apply = Read("scripts/normalize-classification/02-apply-normalization.sql");

@@ -85,9 +85,41 @@ public class FinancialTaxonomyTests
                 FinancialTaxonomy.Resolve(alias));
         }
 
-        // Ambiguous legacy label must not be mapped globally.
+        // Ambiguous legacy labels must not be mapped globally.
         Assert.Equal(ClassificationResolution.Unresolved, FinancialTaxonomy.Resolve("Med"));
         Assert.Equal(ClassificationResolution.Unresolved, FinancialTaxonomy.ResolveIndustry("Med"));
+        Assert.Equal(ClassificationResolution.Unresolved, FinancialTaxonomy.Resolve("Onkologie, Genomforschung und Diagnostik"));
+        Assert.Equal(ClassificationResolution.Unresolved, FinancialTaxonomy.ResolveIndustry("Onkologie, Genomforschung und Diagnostik"));
+        Assert.Equal(ClassificationResolution.Unresolved, FinancialTaxonomy.Resolve("Internet & Digital Platforms"));
+        Assert.Equal(ClassificationResolution.Unresolved, FinancialTaxonomy.ResolveIndustry("Internet & Digital Platforms"));
+    }
+
+    [Fact]
+    public void LegacyProductionLabels_ResolveToCanonicalSectorAndIndustry()
+    {
+        var expected = new Dictionary<string, ClassificationResolution>(StringComparer.Ordinal)
+        {
+            ["Bank"] = new("Financials", "Banks"),
+            ["Versicherung"] = new("Financials", "Insurance"),
+            ["Informationssicherheit"] = new("Information Technology", "Software and Computer Services"),
+            ["data-center networking"] = new("Information Technology", "Technology Hardware and Equipment"),
+            ["Software Development"] = new("Information Technology", "Software and Computer Services"),
+            ["IT Services & Consulting"] = new("Information Technology", "Software and Computer Services"),
+            ["Cloud Computing"] = new("Information Technology", "Software and Computer Services"),
+            ["Data Management & Analytics"] = new("Information Technology", "Software and Computer Services"),
+            ["Artificial Intelligence & Machine Learning"] = new("Information Technology", "Software and Computer Services"),
+            ["Enterprise Software / ERP"] = new("Information Technology", "Software and Computer Services"),
+            ["IT Outsourcing"] = new("Information Technology", "Software and Computer Services"),
+            ["Hardware & Computer Systems"] = new("Information Technology", "Technology Hardware and Equipment"),
+        };
+
+        foreach (var (label, resolution) in expected)
+        {
+            Assert.Equal(resolution, FinancialTaxonomy.Resolve(label));
+            Assert.Equal(resolution, FinancialTaxonomy.ResolveIndustry(label));
+            Assert.True(FinancialTaxonomy.IsCanonicalSector(resolution.Sector));
+            Assert.True(FinancialTaxonomy.IsCanonicalIndustry(resolution.Sector, resolution.Industry));
+        }
     }
 
     [Theory]
