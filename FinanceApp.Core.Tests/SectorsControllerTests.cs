@@ -163,7 +163,7 @@ public class SectorsControllerTests
         var controller = CreateController(context);
         var updateResult = await controller.UpdateSector(sector.Id, new UpsertSectorRequest
         {
-            Name = "Utilities Updated",
+            Name = "Utilities",
             SortOrder = 5
         });
 
@@ -189,7 +189,7 @@ public class SectorsControllerTests
         var controller = CreateController(context);
         var updateResult = await controller.UpdateIndustry(sector.Id, industry.Id, new UpsertIndustryRequest
         {
-            Name = "Oil & Gas Updated",
+            Name = "Oil & Gas",
             SortOrder = 10
         });
 
@@ -240,6 +240,178 @@ public class SectorsControllerTests
 
         var conflict = Assert.IsType<ConflictObjectResult>(result);
         Assert.Equal("Нельзя удалить сектор, к которому напрямую привязаны акции.", conflict.Value);
+    }
+
+    [Fact]
+    public async Task CreateSector_NonCanonicalName_ReturnsBadRequest()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var controller = CreateController(context);
+
+        var result = await controller.CreateSector(new UpsertSectorRequest
+        {
+            Name = "Technology",
+            SortOrder = 1
+        });
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Contains("канонической классификации", badRequest.Value?.ToString());
+        Assert.Empty(await context.Sectors.ToListAsync());
+    }
+
+    [Fact]
+    public async Task CreateSector_CanonicalName_StoresCanonicalCasing()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var controller = CreateController(context);
+
+        var result = await controller.CreateSector(new UpsertSectorRequest
+        {
+            Name = "information technology",
+            SortOrder = 1
+        });
+
+        var created = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status201Created, created.StatusCode);
+        var dto = Assert.IsType<SectorTreeItemDto>(created.Value);
+        Assert.Equal("Information Technology", dto.Name);
+        Assert.Equal("INFORMATION TECHNOLOGY", dto.NormalizedName);
+    }
+
+    [Fact]
+    public async Task CreateSector_AllElevenCanonicalSectors_Accepted()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var controller = CreateController(context);
+
+        foreach (var sectorName in FinanceApp.Core.Classification.FinancialTaxonomy.CanonicalSectors)
+        {
+            var result = await controller.CreateSector(new UpsertSectorRequest
+            {
+                Name = sectorName,
+                SortOrder = 1
+            });
+
+            var created = Assert.IsType<ObjectResult>(result.Result);
+            Assert.Equal(StatusCodes.Status201Created, created.StatusCode);
+            var dto = Assert.IsType<SectorTreeItemDto>(created.Value);
+            Assert.Equal(sectorName, dto.Name);
+        }
+
+        Assert.Equal(11, await context.Sectors.CountAsync());
+    }
+
+    [Fact]
+    public async Task CreateIndustry_CanonicalName_StoresCanonicalCasing()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var sector = CreateSector(9017, "Energy", DateTime.UtcNow);
+        context.Sectors.Add(sector);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var result = await controller.CreateIndustry(sector.Id, new UpsertIndustryRequest
+        {
+            Name = "oil & gas",
+            SortOrder = 1
+        });
+
+        var created = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status201Created, created.StatusCode);
+        var dto = Assert.IsType<IndustryTreeItemDto>(created.Value);
+        Assert.Equal("Oil & Gas", dto.Name);
+        Assert.Equal("OIL & GAS", dto.NormalizedName);
+    }
+
+    [Fact]
+    public async Task UpdateSector_NonCanonicalName_ReturnsBadRequest()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var sector = CreateSector(9012, "Utilities", DateTime.UtcNow);
+        context.Sectors.Add(sector);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var result = await controller.UpdateSector(sector.Id, new UpsertSectorRequest
+        {
+            Name = "Utilities Updated",
+            SortOrder = 5
+        });
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Contains("канонической классификации", badRequest.Value?.ToString());
+        Assert.Equal("Utilities", (await context.Sectors.AsNoTracking().SingleAsync(x => x.Id == sector.Id)).Name);
+    }
+
+    [Fact]
+    public async Task CreateIndustry_NonCanonicalOrWrongSector_ReturnsBadRequest()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var sector = CreateSector(9013, "Energy", DateTime.UtcNow);
+        context.Sectors.Add(sector);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var wrongSector = await controller.CreateIndustry(sector.Id, new UpsertIndustryRequest
+        {
+            Name = "Banks",
+            SortOrder = 1
+        });
+        var unknown = await controller.CreateIndustry(sector.Id, new UpsertIndustryRequest
+        {
+            Name = "Made Up Industry",
+            SortOrder = 1
+        });
+
+        Assert.IsType<BadRequestObjectResult>(wrongSector.Result);
+        Assert.IsType<BadRequestObjectResult>(unknown.Result);
+        Assert.Empty(await context.Industries.ToListAsync());
+    }
+
+    [Fact]
+    public async Task UpdateIndustry_NonCanonicalName_ReturnsBadRequest()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var now = DateTime.UtcNow;
+        var sector = CreateSector(9014, "Energy", now);
+        var industry = CreateIndustry(9214, sector.Id, "Oil & Gas", now);
+        context.Sectors.Add(sector);
+        context.Industries.Add(industry);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var result = await controller.UpdateIndustry(sector.Id, industry.Id, new UpsertIndustryRequest
+        {
+            Name = "Oil & Gas Updated",
+            SortOrder = 2
+        });
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Equal("Oil & Gas", (await context.Industries.AsNoTracking().SingleAsync(x => x.Id == industry.Id)).Name);
+    }
+
+    [Fact]
+    public async Task MoveIndustry_NonCanonicalTargetOrWrongSector_ReturnsBadRequest()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var now = DateTime.UtcNow;
+        var financials = CreateSector(9015, "Financials", now);
+        var energy = CreateSector(9016, "Energy", now);
+        var banks = CreateIndustry(9215, financials.Id, "Banks", now);
+        context.Sectors.AddRange(financials, energy);
+        context.Industries.Add(banks);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var wrongSector = await controller.MoveIndustry(financials.Id, banks.Id, new MoveIndustryRequest
+        {
+            TargetSectorId = energy.Id
+        });
+
+        Assert.IsType<BadRequestObjectResult>(wrongSector.Result);
+        var movedIndustry = await context.Industries.AsNoTracking().SingleAsync(x => x.Id == banks.Id);
+        Assert.Equal(financials.Id, movedIndustry.SectorId);
+        Assert.Equal("Banks", movedIndustry.Name);
     }
 
     private static SectorTreeItemDto FindSector(ActionResult<IEnumerable<SectorTreeItemDto>> result, int sectorId)
@@ -311,6 +483,17 @@ public class SectorsControllerTests
 
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlite(connection)
+            .Options;
+
+        var context = new AppDbContext(options);
+        await context.Database.EnsureCreatedAsync();
+        return context;
+    }
+
+    private static async Task<AppDbContext> CreateInMemoryContextAsync()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"FinanceAppSectorsTests-{Guid.NewGuid():N}")
             .Options;
 
         var context = new AppDbContext(options);

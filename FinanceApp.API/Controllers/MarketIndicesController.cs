@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Collections.Concurrent;
 using FinanceApp.API.Models;
 using FinanceApp.API.Services;
+using FinanceApp.Core.Classification;
 using FinanceApp.Core.Models;
 using FinanceApp.Data.Data;
 using Microsoft.AspNetCore.Authorization;
@@ -575,8 +576,12 @@ public class MarketIndicesController : ControllerBase
                 var providerSymbol = constituent.ProviderSymbol?.Trim();
                 var normalizedIsin = StockIdentifiers.Normalize(constituent.Isin);
                 var normalizedWkn = StockIdentifiers.Normalize(constituent.Wkn);
-                var normalizedSector = NormalizeConstituentClassification(constituent.Sector);
-                var normalizedIndustry = NormalizeConstituentClassification(constituent.Industry);
+                var classification = FinancialTaxonomy.Resolve(
+                    constituent.Sector,
+                    constituent.Industry,
+                    constituent.ProviderSupersector);
+                var normalizedSector = classification.Sector;
+                var normalizedIndustry = classification.Industry;
                 var normalizedCountryCode = StockIdentifiers.Normalize(constituent.CountryCode);
                 var normalizedProviderSupersector = NormalizeConstituentClassification(constituent.ProviderSupersector);
                 var weightPercent = constituent.WeightPercent;
@@ -749,6 +754,34 @@ public class MarketIndicesController : ControllerBase
                         .ToHashSet(StringComparer.OrdinalIgnoreCase),
                     StringComparer.Ordinal);
 
+            var importedIndustryByIsin = normalizedConstituents
+                .Where(c => c.Isin is not null && c.Sector is not null)
+                .GroupBy(c => c.Isin!, StringComparer.Ordinal)
+                .ToDictionary(
+                    g => g.Key,
+                    g =>
+                    {
+                        var sectorKeysForGroup = g.Select(c => Normalize(c.Sector!))
+                            .Where(x => x.Length > 0)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToArray();
+                        var industryKeysForGroup = g.Select(c => c.Industry is null ? null : Normalize(c.Industry))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToArray();
+                        return sectorKeysForGroup.Length == 1
+                               && industryKeysForGroup.Length == 1
+                               && industryKeysForGroup[0] is { Length: > 0 } industryKey
+                            ? industryKey
+                            : null;
+                    },
+                    StringComparer.Ordinal);
+
+            var industryKeys = normalizedConstituents
+                .Where(c => c.Industry is not null)
+                .Select(c => Normalize(c.Industry!))
+                .Where(x => x.Length > 0)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             var sectorsByNormalizedName = await _context.Sectors
                 .Where(x => sectorKeys.Contains(x.NormalizedName))
                 .ToDictionaryAsync(x => x.NormalizedName, x => x, StringComparer.OrdinalIgnoreCase, cancellationToken);
@@ -757,10 +790,31 @@ public class MarketIndicesController : ControllerBase
                 .ToDictionary(x => x.Id, x => x);
 
             var existingStocks = await _context.Stocks
+                .Include(s => s.Sector)
+                .Include(s => s.Industry)
                 .Where(s =>
                     (s.ProviderSymbol != null && allProviderSymbols.Contains(s.ProviderSymbol)) ||
                     allTickers.Contains(s.Ticker))
                 .ToListAsync(cancellationToken);
+
+            var industriesByKey = new Dictionary<string, Industry>(StringComparer.OrdinalIgnoreCase);
+            if (sectorKeys.Count > 0 && industryKeys.Count > 0)
+            {
+                var candidateIndustries = await _context.Industries
+                    .Include(x => x.Sector)
+                    .Where(x => industryKeys.Contains(x.NormalizedName))
+                    .ToListAsync(cancellationToken);
+                foreach (var industry in candidateIndustries)
+                {
+                    var industrySectorKey = Normalize(industry.Sector?.NormalizedName);
+                    if (industrySectorKey.Length == 0 || !sectorKeys.Contains(industrySectorKey))
+                    {
+                        continue;
+                    }
+
+                    industriesByKey.TryAdd($"{industrySectorKey}|{Normalize(industry.NormalizedName)}", industry);
+                }
+            }
 
             var industrySectorMap = await _context.Industries
                 .AsNoTracking()
@@ -801,22 +855,48 @@ public class MarketIndicesController : ControllerBase
                     cancellationToken.ThrowIfCancellationRequested();
 
                     Sector? resolvedSector = null;
-                    if (!string.IsNullOrWhiteSpace(constituent.Sector))
+                    string? resolvedSectorKey = null;
+                    if (!string.IsNullOrWhiteSpace(constituent.Sector)
+                        && FinancialTaxonomy.TryGetCanonicalSector(constituent.Sector, out var canonicalSectorName))
                     {
-                        var sectorKey = Normalize(constituent.Sector)!;
-                        if (!sectorsByNormalizedName.TryGetValue(sectorKey, out resolvedSector))
+                        resolvedSectorKey = Normalize(canonicalSectorName);
+                        if (!sectorsByNormalizedName.TryGetValue(resolvedSectorKey, out resolvedSector))
                         {
                             resolvedSector = new Sector
                             {
-                                Name = constituent.Sector!,
-                                NormalizedName = sectorKey,
+                                Name = canonicalSectorName,
+                                NormalizedName = resolvedSectorKey,
                                 SortOrder = 0,
                                 IsArchived = false,
                                 CreatedAtUtc = now,
                                 UpdatedAtUtc = now
                             };
                             _context.Sectors.Add(resolvedSector);
-                            sectorsByNormalizedName[sectorKey] = resolvedSector;
+                            sectorsByNormalizedName[resolvedSectorKey] = resolvedSector;
+                        }
+                    }
+
+                    Industry? resolvedIndustry = null;
+                    if (resolvedSector is not null
+                        && resolvedSectorKey is not null
+                        && !string.IsNullOrWhiteSpace(constituent.Industry)
+                        && FinancialTaxonomy.TryGetCanonicalIndustry(resolvedSector.Name, constituent.Industry, out var canonicalIndustryName))
+                    {
+                        var industryKey = $"{resolvedSectorKey}|{Normalize(canonicalIndustryName)}";
+                        if (!industriesByKey.TryGetValue(industryKey, out resolvedIndustry))
+                        {
+                            resolvedIndustry = new Industry
+                            {
+                                Sector = resolvedSector,
+                                Name = canonicalIndustryName,
+                                NormalizedName = Normalize(canonicalIndustryName),
+                                SortOrder = 0,
+                                IsArchived = false,
+                                CreatedAtUtc = now,
+                                UpdatedAtUtc = now
+                            };
+                            _context.Industries.Add(resolvedIndustry);
+                            industriesByKey[industryKey] = resolvedIndustry;
                         }
                     }
 
@@ -842,6 +922,7 @@ public class MarketIndicesController : ControllerBase
                             Isin = constituent.Isin,
                             Wkn = constituent.Wkn,
                             Sector = resolvedSector,
+                            Industry = resolvedIndustry,
                             ProviderSymbol = constituent.ProviderSymbol,
                             TrackingStatus = StockTrackingStatus.CatalogOnly,
                             UpdatedAt = now,
@@ -875,10 +956,24 @@ public class MarketIndicesController : ControllerBase
                             stockChanged = true;
                         }
                         if (resolvedSector is not null
-                            && stock.SectorId != resolvedSector.Id
-                            && CanApplySectorToStock(stock, resolvedSector.Id, industrySectorMap))
+                            && stock.SectorId is null
+                            && stock.IndustryId is null)
                         {
                             stock.Sector = resolvedSector;
+                            if (resolvedIndustry is not null)
+                            {
+                                stock.Industry = resolvedIndustry;
+                            }
+                            stockChanged = true;
+                        }
+                        else if (resolvedSector is not null
+                            && resolvedIndustry is not null
+                            && stock.SectorId is not null
+                            && stock.IndustryId is null
+                            && stock.Sector is not null
+                            && string.Equals(Normalize(stock.Sector.Name), resolvedSectorKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            stock.Industry = resolvedIndustry;
                             stockChanged = true;
                         }
                         if (string.IsNullOrWhiteSpace(stock.ProviderSymbol))
@@ -989,6 +1084,8 @@ public class MarketIndicesController : ControllerBase
                 if (propagationIsins.Count > 0)
                 {
                     var stocksWithMatchingIsin = await _context.Stocks
+                        .Include(x => x.Sector)
+                        .Include(x => x.Industry)
                         .Where(x => x.Isin != null && propagationIsins.Contains(x.Isin))
                         .ToListAsync(cancellationToken);
 
@@ -1044,20 +1141,48 @@ public class MarketIndicesController : ControllerBase
                             continue;
                         }
 
+                        Industry? propagationIndustry = null;
+                        if (importedIndustryByIsin.TryGetValue(group.Key, out var propagationIndustryKey)
+                            && propagationIndustryKey is not null
+                            && industriesByKey.TryGetValue($"{Normalize(propagationSector.Name)}|{propagationIndustryKey}", out var resolvedPropagationIndustry))
+                        {
+                            propagationIndustry = resolvedPropagationIndustry;
+                        }
+
                         foreach (var targetStock in group)
                         {
-                            if (targetStock.SectorId is not null)
+                            if (seenStocks.Contains(targetStock)
+                                || (targetStock.Id != 0 && seenStockIds.Contains(targetStock.Id)))
                             {
                                 continue;
                             }
 
-                            if (targetStock.IndustryId is int industryId
-                                && industrySectorMap.ContainsKey(industryId))
+                            if (targetStock.SectorId is not null)
+                            {
+                                if (targetStock.IndustryId is null
+                                    && propagationIndustry is not null
+                                    && targetStock.Sector is not null
+                                    && string.Equals(Normalize(targetStock.Sector.Name), Normalize(propagationSector.Name), StringComparison.OrdinalIgnoreCase))
+                                {
+                                    targetStock.Industry = propagationIndustry;
+                                    targetStock.UpdatedAt = now;
+                                    updated++;
+                                }
+
+                                continue;
+                            }
+
+                            if (targetStock.IndustryId is not null)
                             {
                                 continue;
                             }
 
                             targetStock.Sector = propagationSector;
+                            if (propagationIndustry is not null)
+                            {
+                                targetStock.Industry = propagationIndustry;
+                            }
+
                             targetStock.UpdatedAt = now;
                             updated++;
                         }
@@ -1594,17 +1719,6 @@ public class MarketIndicesController : ControllerBase
 
     private static string? NormalizeProviderSymbol(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-    private static bool CanApplySectorToStock(Stock stock, int sectorId, IReadOnlyDictionary<int, int> industrySectorMap)
-    {
-        if (stock.IndustryId is not int industryId)
-        {
-            return true;
-        }
-
-        return !industrySectorMap.TryGetValue(industryId, out var industrySectorId)
-               || industrySectorId == sectorId;
-    }
 
     private static int? GetEffectiveSectorId(Stock stock, IReadOnlyDictionary<int, int> industrySectorMap)
     {

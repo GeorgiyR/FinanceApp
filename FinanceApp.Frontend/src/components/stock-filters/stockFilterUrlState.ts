@@ -5,6 +5,11 @@ import {
   type AdvancedExchangeFilter,
   type AdvancedStockFilters,
 } from './stockFilterModel';
+import {
+  normalizeClassificationKey,
+  resolveCanonicalIndustryName,
+  resolveCanonicalSectorName,
+} from './stockClassificationTaxonomy';
 
 export const ADVANCED_FILTER_EXCHANGES_PARAM = 'exchanges';
 export const ADVANCED_FILTER_SECTORS_PARAM = 'sectors';
@@ -42,25 +47,87 @@ const parseNumberParams = (params: URLSearchParams, name: string): number[] =>
     .map((value) => Number(value))
     .filter((value) => Number.isInteger(value) && value > 0);
 
-const buildAvailableSets = (sectors: readonly SectorDto[]) => {
-  const sectorIds = new Set<number>();
-  const industryIds = new Set<number>();
-  const industryToSectorId = new Map<number, number>();
+type CanonicalSectorEntry = {
+  sector: SectorDto;
+  canonicalName: string;
+  canonicalKey: string;
+};
+
+type CanonicalIndustryEntry = {
+  industry: SectorDto['industries'][number];
+  sector: SectorDto;
+  canonicalName: string;
+};
+
+const getCanonicalSectorEntries = (sectors: readonly SectorDto[]): CanonicalSectorEntry[] => {
+  const seenSectorKeys = new Set<string>();
+  const entries: CanonicalSectorEntry[] = [];
 
   for (const sector of sectors) {
     if (sector.isArchived) {
       continue;
     }
 
-    sectorIds.add(sector.id);
+    const canonicalName = resolveCanonicalSectorName(sector.name);
+    if (!canonicalName) {
+      continue;
+    }
+
+    const canonicalKey = normalizeClassificationKey(canonicalName);
+    if (seenSectorKeys.has(canonicalKey)) {
+      continue;
+    }
+
+    seenSectorKeys.add(canonicalKey);
+    entries.push({ sector, canonicalName, canonicalKey });
+  }
+
+  return entries;
+};
+
+const getCanonicalIndustryEntries = (
+  sectorEntries: readonly CanonicalSectorEntry[],
+): CanonicalIndustryEntry[] => {
+  const seenIndustryKeys = new Set<string>();
+  const entries: CanonicalIndustryEntry[] = [];
+
+  for (const { sector, canonicalName: canonicalSectorName } of sectorEntries) {
     for (const industry of sector.industries) {
       if (industry.isArchived) {
         continue;
       }
 
-      industryIds.add(industry.id);
-      industryToSectorId.set(industry.id, sector.id);
+      const canonicalName = resolveCanonicalIndustryName(canonicalSectorName, industry.name);
+      if (!canonicalName) {
+        continue;
+      }
+
+      const canonicalKey = normalizeClassificationKey(canonicalName);
+      if (seenIndustryKeys.has(canonicalKey)) {
+        continue;
+      }
+
+      seenIndustryKeys.add(canonicalKey);
+      entries.push({ industry, sector, canonicalName });
     }
+  }
+
+  return entries;
+};
+
+const buildAvailableSets = (sectors: readonly SectorDto[]) => {
+  const sectorIds = new Set<number>();
+  const industryIds = new Set<number>();
+  const industryToSectorId = new Map<number, number>();
+  const sectorEntries = getCanonicalSectorEntries(sectors);
+
+  for (const { sector } of sectorEntries) {
+    sectorIds.add(sector.id);
+  }
+
+  for (const { industry, sector } of getCanonicalIndustryEntries(sectorEntries)) {
+    industryIds.add(industry.id);
+    industryToSectorId.set(industry.id, sector.id);
   }
 
   return { sectorIds, industryIds, industryToSectorId };
@@ -166,23 +233,15 @@ export const getIndustryOptionsForSelectedSectors = (
 ): Array<{ value: number; label: string }> => {
   const selectedSet = new Set(selectedSectorIds);
   const selected = selectedSet.size > 0;
+  const sectorEntries = getCanonicalSectorEntries(sectors)
+    .filter(({ sector }) => !selected || selectedSet.has(sector.id));
 
-  return sectors
-    .filter((sector) => !sector.isArchived)
-    .flatMap((sector) => {
-      if (selected && !selectedSet.has(sector.id)) {
-        return [];
-      }
-
-      return sector.industries
-        .filter((industry) => !industry.isArchived)
-        .map((industry) => ({ value: industry.id, label: industry.name }));
-    })
+  return getCanonicalIndustryEntries(sectorEntries)
+    .map(({ industry, canonicalName }) => ({ value: industry.id, label: canonicalName }))
     .sort((a, b) => a.label.localeCompare(b.label, 'ru-RU', { sensitivity: 'base' }));
 };
 
 export const getActiveSectorOptions = (sectors: readonly SectorDto[]): Array<{ value: number; label: string }> =>
-  sectors
-    .filter((sector) => !sector.isArchived)
-    .map((sector) => ({ value: sector.id, label: sector.name }))
+  getCanonicalSectorEntries(sectors)
+    .map(({ sector, canonicalName }) => ({ value: sector.id, label: canonicalName }))
     .sort((a, b) => a.label.localeCompare(b.label, 'ru-RU', { sensitivity: 'base' }));

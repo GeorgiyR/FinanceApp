@@ -16,11 +16,14 @@ import {
   normalizeAdvancedStockFilters,
 } from './stockFilterModel';
 import {
+  getActiveSectorOptions,
+  getIndustryOptionsForSelectedSectors,
   normalizeAdvancedStockFiltersWithDirectory,
   parseAdvancedStockFiltersFromSearchParams,
   pruneInvalidIndustrySelections,
   serializeAdvancedStockFiltersToSearchParams,
 } from './stockFilterUrlState';
+import { CANONICAL_SECTORS } from './stockClassificationTaxonomy';
 
 const sectors: SectorDto[] = [
   {
@@ -58,8 +61,8 @@ const sectors: SectorDto[] = [
     industries: [{
       id: 20,
       sectorId: 2,
-      name: 'Gold',
-      normalizedName: 'GOLD',
+      name: 'Mining and Metals',
+      normalizedName: 'MINING AND METALS',
       isArchived: false,
       sortOrder: 1,
       createdAtUtc: '',
@@ -156,6 +159,115 @@ describe('shared stock advanced filters', () => {
     expect(serialized.get('exchanges')).toBe('fra,us');
     expect(serialized.get('sectors')).toBe('2');
     expect(serialized.get('industries')).toBe('20');
+  });
+
+  it('shows only the eleven canonical sectors and unique canonical industry options', () => {
+    const makeSector = (
+      id: number,
+      name: string,
+      industries: Array<{ id: number; name: string }>,
+      options?: { isArchived?: boolean },
+    ): SectorDto => ({
+      id,
+      name,
+      normalizedName: name.toUpperCase(),
+      isArchived: options?.isArchived ?? false,
+      sortOrder: id,
+      createdAtUtc: '',
+      updatedAtUtc: '',
+      industryCount: industries.length,
+      stockCount: 0,
+      industries: industries.map((industry, index) => ({
+        id: industry.id,
+        sectorId: id,
+        name: industry.name,
+        normalizedName: industry.name.toUpperCase(),
+        isArchived: false,
+        sortOrder: index + 1,
+        createdAtUtc: '',
+        updatedAtUtc: '',
+        stockCount: 0,
+      })),
+    });
+
+    const directory: SectorDto[] = [
+      ...CANONICAL_SECTORS.map((sector, index) => makeSector(index + 1, sector, [])),
+      makeSector(101, 'Technology', []),
+      makeSector(102, 'information technology', [{ id: 1001, name: 'Software and Computer Services' }]),
+      makeSector(103, 'Utilities', [], { isArchived: true }),
+    ];
+
+    const sectorOptions = getActiveSectorOptions(directory);
+    expect(sectorOptions).toHaveLength(11);
+    expect(new Set(sectorOptions.map((option) => option.label))).toEqual(new Set(CANONICAL_SECTORS));
+    expect(sectorOptions.some((option) => option.value === 101 || option.value === 102 || option.value === 103)).toBe(false);
+
+    const itSector = directory.find((sector) => sector.id === 8)!;
+    itSector.industries = [
+      {
+        id: 8001,
+        sectorId: 8,
+        name: 'Software and Computer Services',
+        normalizedName: 'SOFTWARE AND COMPUTER SERVICES',
+        isArchived: false,
+        sortOrder: 1,
+        createdAtUtc: '',
+        updatedAtUtc: '',
+        stockCount: 1,
+      },
+      {
+        id: 8002,
+        sectorId: 8,
+        name: 'software and computer services',
+        normalizedName: 'SOFTWARE AND COMPUTER SERVICES',
+        isArchived: false,
+        sortOrder: 2,
+        createdAtUtc: '',
+        updatedAtUtc: '',
+        stockCount: 1,
+      },
+      {
+        id: 8003,
+        sectorId: 8,
+        name: 'Software',
+        normalizedName: 'SOFTWARE',
+        isArchived: false,
+        sortOrder: 3,
+        createdAtUtc: '',
+        updatedAtUtc: '',
+        stockCount: 1,
+      },
+    ];
+    const materialsSector = directory.find((sector) => sector.id === 9)!;
+    materialsSector.industries = [{
+      id: 9001,
+      sectorId: 9,
+      name: 'Chemicals',
+      normalizedName: 'CHEMICALS',
+      isArchived: false,
+      sortOrder: 1,
+      createdAtUtc: '',
+      updatedAtUtc: '',
+      stockCount: 1,
+    }];
+
+    expect(getIndustryOptionsForSelectedSectors(directory, [8])).toEqual([
+      { value: 8001, label: 'Software and Computer Services' },
+    ]);
+    expect(getIndustryOptionsForSelectedSectors(directory, [9])).toEqual([
+      { value: 9001, label: 'Chemicals' },
+    ]);
+    expect(getIndustryOptionsForSelectedSectors(directory, [])).toEqual([
+      { value: 9001, label: 'Chemicals' },
+      { value: 8001, label: 'Software and Computer Services' },
+    ]);
+    expect(pruneInvalidIndustrySelections([8001, 8002, 8003, 9001], [8], directory))
+      .toEqual([8001]);
+
+    expect(normalizeAdvancedStockFiltersWithDirectory(
+      { exchanges: ['us'], sectorIds: [8, 101, 102], industryIds: [8001, 8002, 8003, 9001] },
+      directory,
+    )).toEqual({ exchanges: ['us'], sectorIds: [8], industryIds: [8001] });
   });
 
   it('supports mode-specific advanced-filter URL parameter names', () => {

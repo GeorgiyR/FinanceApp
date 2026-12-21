@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using FinanceApp.API.Controllers;
 using FinanceApp.API.Models;
 using FinanceApp.API.Services;
+using FinanceApp.Core.Classification;
 using FinanceApp.Core.Models;
 using FinanceApp.Data.Data;
 using Microsoft.AspNetCore.Hosting;
@@ -2321,6 +2322,46 @@ public class MarketIndicesControllerTests
         Assert.Equal(StockExchanges.London, bt.Exchange);
         Assert.Equal("BT-A.L", bt.ProviderSymbol);
 
+        var canonicalStockData = await context.Stocks
+            .AsNoTracking()
+            .Include(s => s.Sector)
+            .Include(s => s.Industry)
+            .ToListAsync();
+        Assert.All(canonicalStockData, s =>
+        {
+            Assert.True(FinancialTaxonomy.TryGetCanonicalSector(s.Sector?.Name, out _), $"Unexpected sector '{s.Sector?.Name}' for {s.Ticker}.");
+            if (s.Industry is not null)
+            {
+                Assert.True(
+                    FinancialTaxonomy.IsCanonicalIndustry(s.Sector!.Name, s.Industry.Name),
+                    $"Unexpected industry '{s.Industry.Name}' in sector '{s.Sector!.Name}' for {s.Ticker}.");
+            }
+        });
+
+        var importedAzn = canonicalStockData.Single(s => s.Ticker == "AZN");
+        Assert.Equal("Health Care", importedAzn.Sector?.Name);
+        Assert.Equal("Pharmaceuticals", importedAzn.Industry?.Name);
+        var importedBt = canonicalStockData.Single(s => s.Ticker == "BT.A");
+        Assert.Equal("Communication Services", importedBt.Sector?.Name);
+        Assert.Equal("Telecommunications", importedBt.Industry?.Name);
+        var importedRio = canonicalStockData.Single(s => s.Ticker == "RIO");
+        Assert.Equal("Materials", importedRio.Sector?.Name);
+        Assert.Equal("Mining and Metals", importedRio.Industry?.Name);
+        var importedUlvr = canonicalStockData.Single(s => s.Ticker == "ULVR");
+        Assert.Equal("Consumer Staples", importedUlvr.Sector?.Name);
+        Assert.Equal("Personal Care, Drug and Grocery Stores", importedUlvr.Industry?.Name);
+
+        var storedSectors = await context.Sectors.AsNoTracking().ToListAsync();
+        var storedIndustries = await context.Industries.AsNoTracking().Include(i => i.Sector).ToListAsync();
+        Assert.All(storedSectors, sector => Assert.True(FinancialTaxonomy.IsCanonicalSector(sector.Name)));
+        Assert.All(storedIndustries, industry =>
+        {
+            Assert.True(FinancialTaxonomy.IsCanonicalSector(industry.Sector.Name));
+            Assert.True(FinancialTaxonomy.IsCanonicalIndustry(industry.Sector.Name, industry.Name));
+        });
+        Assert.DoesNotContain(storedSectors, s => s.Name == "Pharmaceuticals, Biotechnology and Marijuana Producers");
+        Assert.DoesNotContain(storedIndustries, i => i.Name == "Industrial Metals and Mining");
+
         var memberships = await context.StockMarketIndices
             .AsNoTracking()
             .Where(m => m.MarketIndexId == 6)
@@ -2499,7 +2540,7 @@ public class MarketIndicesControllerTests
         Assert.True(payload.IsCuratedSnapshot);
         Assert.False(payload.IsStale);
         Assert.Equal(599, payload.Added);
-        Assert.Equal(1, payload.Updated);
+        Assert.Equal(2, payload.Updated);
         Assert.Equal(0, payload.Unchanged);
         Assert.Equal(0, payload.Closed);
         Assert.Equal(0, payload.Conflicts);
@@ -2516,6 +2557,43 @@ public class MarketIndicesControllerTests
         Assert.Equal("LU1598757687", mt.Isin);
         Assert.Equal(StockExchanges.Amsterdam, mt.Exchange);
         Assert.Equal("MT.AS", mt.ProviderSymbol);
+
+        var stoxxStocks = await context.Stocks
+            .AsNoTracking()
+            .Include(s => s.Sector)
+            .Include(s => s.Industry)
+            .ToListAsync();
+        Assert.All(stoxxStocks, s =>
+        {
+            Assert.True(FinancialTaxonomy.TryGetCanonicalSector(s.Sector?.Name, out _), $"Unexpected sector '{s.Sector?.Name}' for {s.Ticker}.");
+            if (s.Industry is not null)
+            {
+                Assert.True(
+                    FinancialTaxonomy.IsCanonicalIndustry(s.Sector!.Name, s.Industry.Name),
+                    $"Unexpected industry '{s.Industry.Name}' in sector '{s.Sector!.Name}' for {s.Ticker}.");
+            }
+        });
+        var stoxxMt = stoxxStocks.Single(x => x.Id == 62001);
+        Assert.Equal("Materials", stoxxMt.Sector?.Name);
+        Assert.Equal("Mining and Metals", stoxxMt.Industry?.Name);
+        var stoxxAsml = stoxxStocks.Single(x => x.Ticker == "ASML");
+        Assert.Equal("Information Technology", stoxxAsml.Sector?.Name);
+        Assert.Null(stoxxAsml.IndustryId);
+        var stoxxSap = stoxxStocks.Single(x => x.Ticker == "SAP");
+        Assert.Equal("Information Technology", stoxxSap.Sector?.Name);
+        Assert.Null(stoxxSap.IndustryId);
+        var stoxxNesn = stoxxStocks.Single(x => x.Ticker == "NESN");
+        Assert.Equal("Consumer Staples", stoxxNesn.Sector?.Name);
+        Assert.Null(stoxxNesn.IndustryId);
+        var stoxxSectors = await context.Sectors.AsNoTracking().ToListAsync();
+        var stoxxIndustries = await context.Industries.AsNoTracking().Include(i => i.Sector).ToListAsync();
+        Assert.All(stoxxSectors, sector => Assert.True(FinancialTaxonomy.IsCanonicalSector(sector.Name)));
+        Assert.All(stoxxIndustries, industry =>
+        {
+            Assert.True(FinancialTaxonomy.IsCanonicalSector(industry.Sector.Name));
+            Assert.True(FinancialTaxonomy.IsCanonicalIndustry(industry.Sector.Name, industry.Name));
+        });
+        Assert.DoesNotContain(stoxxSectors, s => s.Name is "Basic Resources" or "Technology" or "Healthcare");
 
         var mtMembership = await context.StockMarketIndices.AsNoTracking()
             .SingleAsync(x => x.StockId == 62001 && x.MarketIndexId == stoxx.Id);
@@ -2827,6 +2905,269 @@ public class MarketIndicesControllerTests
         Assert.Null(otherMembership.CountryCode);
         Assert.Null(otherMembership.ProviderSupersector);
         Assert.Null(otherMembership.WeightPercent);
+    }
+
+    [Fact]
+    public async Task RefreshConstituents_StoxxEurope600_PreservesExistingCanonicalClassification()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var energy = new Sector
+        {
+            Name = "Energy",
+            NormalizedName = "ENERGY",
+            SortOrder = 1,
+            IsArchived = false,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        };
+        var oilAndGas = new Industry
+        {
+            Sector = energy,
+            Name = "Oil & Gas",
+            NormalizedName = "OIL & GAS",
+            SortOrder = 1,
+            IsArchived = false,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        };
+        context.Sectors.Add(energy);
+        context.Industries.Add(oilAndGas);
+        context.Stocks.Add(new Stock
+        {
+            Id = 62001,
+            Ticker = "MT",
+            Name = "ArcelorMittal",
+            CommonName = "ArcelorMittal",
+            Exchange = StockExchanges.Amsterdam,
+            ProviderSymbol = "MT.AS",
+            Isin = "LU1598757687",
+            TrackingStatus = StockTrackingStatus.Tracked,
+            Sector = energy,
+            Industry = oilAndGas,
+            UpdatedAt = now.AddDays(-5),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, provider: CreateStoxxEurope600Provider());
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var ok = Assert.IsType<OkObjectResult>(refresh.Result);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(ok.Value);
+        Assert.Equal("Success", payload.ProviderStatus);
+        Assert.True(payload.Applied);
+        Assert.Equal(1, payload.Conflicts);
+
+        var mt = await context.Stocks
+            .AsNoTracking()
+            .Include(s => s.Sector)
+            .Include(s => s.Industry)
+            .SingleAsync(s => s.Id == 62001);
+        Assert.Equal("Energy", mt.Sector?.Name);
+        Assert.Equal("Oil & Gas", mt.Industry?.Name);
+        Assert.Equal(StockTrackingStatus.Tracked, mt.TrackingStatus);
+        Assert.Equal(now.AddDays(-5), mt.UpdatedAt);
+
+        var membership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(m => m.StockId == 62001 && m.MarketIndexId == stoxx.Id);
+        Assert.Equal("Basic Resources", membership.ProviderSupersector);
+
+        var storedSectors = await context.Sectors.AsNoTracking().ToListAsync();
+        var storedIndustries = await context.Industries.AsNoTracking().Include(i => i.Sector).ToListAsync();
+        Assert.All(storedSectors, sector => Assert.True(FinancialTaxonomy.IsCanonicalSector(sector.Name)));
+        Assert.All(storedIndustries, industry =>
+        {
+            Assert.True(FinancialTaxonomy.IsCanonicalSector(industry.Sector.Name));
+            Assert.True(FinancialTaxonomy.IsCanonicalIndustry(industry.Sector.Name, industry.Name));
+        });
+        Assert.DoesNotContain(storedSectors, s => s.Name is "Basic Resources" or "Industrial Goods and Services" or "Technology");
+    }
+
+    [Fact]
+    public async Task RefreshConstituents_PropagatesCanonicalClassificationToIsinPeers_WithoutTouchingOtherIndices()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var materials = new Sector
+        {
+            Name = "Materials",
+            NormalizedName = "MATERIALS",
+            SortOrder = 1,
+            IsArchived = false,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        };
+        var miningAndMetals = new Industry
+        {
+            Sector = materials,
+            Name = "Mining and Metals",
+            NormalizedName = "MINING AND METALS",
+            SortOrder = 1,
+            IsArchived = false,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now,
+        };
+        context.Sectors.Add(materials);
+        context.Industries.Add(miningAndMetals);
+        context.Stocks.AddRange(
+            new Stock
+            {
+                Id = 62002,
+                Ticker = "MTP",
+                Name = "Mittal Peer",
+                CommonName = "Mittal Peer",
+                Exchange = StockExchanges.Nyse,
+                ProviderSymbol = "MTP",
+                Isin = "LU1598757687",
+                TrackingStatus = StockTrackingStatus.CatalogOnly,
+                UpdatedAt = now.AddDays(-5),
+            },
+            new Stock
+            {
+                Id = 62003,
+                Ticker = "MTO",
+                Name = "Mittal Other Index",
+                CommonName = "Mittal Other Index",
+                Exchange = StockExchanges.London,
+                ProviderSymbol = "MTO.L",
+                Isin = "LU1598757687",
+                TrackingStatus = StockTrackingStatus.Tracked,
+                Sector = materials,
+                Industry = miningAndMetals,
+                UpdatedAt = now.AddDays(-5),
+            });
+        context.StockMarketIndices.Add(new StockMarketIndex
+        {
+            StockId = 62003,
+            MarketIndexId = 1,
+            Source = "Other Index Source",
+            ProviderConstituentKey = "MTO.L",
+            EffectiveFrom = now.AddDays(-30),
+            ImportedAt = now.AddDays(-30),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, provider: CreateStoxxEurope600Provider());
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var ok = Assert.IsType<OkObjectResult>(refresh.Result);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(ok.Value);
+        Assert.Equal("Success", payload.ProviderStatus);
+        Assert.True(payload.Applied);
+        Assert.Equal(0, payload.Conflicts);
+
+        var importedMt = await context.Stocks
+            .AsNoTracking()
+            .Include(s => s.Sector)
+            .Include(s => s.Industry)
+            .SingleAsync(s => s.Ticker == "MT");
+        var peer = await context.Stocks
+            .AsNoTracking()
+            .Include(s => s.Sector)
+            .Include(s => s.Industry)
+            .SingleAsync(s => s.Id == 62002);
+        var other = await context.Stocks
+            .AsNoTracking()
+            .Include(s => s.Sector)
+            .Include(s => s.Industry)
+            .SingleAsync(s => s.Id == 62003);
+
+        Assert.Equal("Materials", importedMt.Sector?.Name);
+        Assert.Equal("Mining and Metals", importedMt.Industry?.Name);
+        Assert.Equal("Materials", peer.Sector?.Name);
+        Assert.Equal("Mining and Metals", peer.Industry?.Name);
+        Assert.Equal("Materials", other.Sector?.Name);
+        Assert.Equal("Mining and Metals", other.Industry?.Name);
+        Assert.Equal(StockTrackingStatus.CatalogOnly, peer.TrackingStatus);
+        Assert.Equal(StockTrackingStatus.Tracked, other.TrackingStatus);
+
+        var otherMembership = await context.StockMarketIndices.AsNoTracking()
+            .SingleAsync(m => m.StockId == 62003 && m.MarketIndexId == 1);
+        Assert.Null(otherMembership.EffectiveTo);
+        Assert.Equal("Other Index Source", otherMembership.Source);
+    }
+
+    [Fact]
+    public async Task RefreshConstituents_UnknownSourceLabels_AreNotStoredAndDoNotCreateNonCanonicalCategories()
+    {
+        await using var context = await CreateInMemoryContextAsync();
+        var stoxx = await context.MarketIndices.SingleAsync(x => x.Code == "SXXP");
+        var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var provider = new StaticIndexConstituentsProvider(new IndexConstituentsResult(
+            IndexConstituentsStatus.Success,
+            "Test Provider",
+            now,
+            [
+                new IndexConstituentEntry(
+                    ProviderSymbol: "UNK.PA",
+                    Ticker: "UNK",
+                    CompanyName: "Unknown Co",
+                    ProviderExchange: StockExchanges.Paris,
+                    Isin: "FR0000000001",
+                    Sector: "Made Up Sector",
+                    Industry: "Made Up Industry",
+                    CountryCode: "FR",
+                    ProviderSupersector: "Made Up Supersector"),
+                new IndexConstituentEntry(
+                    ProviderSymbol: "TST.PA",
+                    Ticker: "TST",
+                    CompanyName: "Known Sector Co",
+                    ProviderExchange: StockExchanges.Paris,
+                    Isin: "FR0000000002",
+                    Sector: "Information Technology",
+                    Industry: "Made Up Industry",
+                    CountryCode: "FR",
+                    ProviderSupersector: "Technology"),
+                new IndexConstituentEntry(
+                    ProviderSymbol: "CAN.PA",
+                    Ticker: "CAN",
+                    CompanyName: "Canonical Co",
+                    ProviderExchange: StockExchanges.Paris,
+                    Isin: "FR0000000003",
+                    Sector: "Materials",
+                    Industry: "Mining and Metals",
+                    CountryCode: "FR",
+                    ProviderSupersector: "Basic Resources"),
+            ],
+            AsOfDate: now,
+            RequiresCompleteResult: false));
+        var controller = CreateController(context, provider: provider);
+
+        var refresh = await controller.RefreshConstituents(stoxx.Id);
+        var ok = Assert.IsType<OkObjectResult>(refresh.Result);
+        var payload = Assert.IsType<IndexConstituentsRefreshResponse>(ok.Value);
+        Assert.Equal("Success", payload.ProviderStatus);
+        Assert.True(payload.Applied);
+        Assert.Equal(0, payload.Conflicts);
+
+        var stocks = await context.Stocks
+            .AsNoTracking()
+            .Include(s => s.Sector)
+            .Include(s => s.Industry)
+            .ToListAsync();
+        var unknown = Assert.Single(stocks, s => s.Ticker == "UNK");
+        Assert.Null(unknown.SectorId);
+        Assert.Null(unknown.IndustryId);
+        var knownSector = Assert.Single(stocks, s => s.Ticker == "TST");
+        Assert.Equal("Information Technology", knownSector.Sector?.Name);
+        Assert.Null(knownSector.IndustryId);
+        var canonical = Assert.Single(stocks, s => s.Ticker == "CAN");
+        Assert.Equal("Materials", canonical.Sector?.Name);
+        Assert.Equal("Mining and Metals", canonical.Industry?.Name);
+
+        var sectors = await context.Sectors.AsNoTracking().ToListAsync();
+        Assert.Equal(2, sectors.Count);
+        Assert.All(sectors, s => Assert.True(FinancialTaxonomy.IsCanonicalSector(s.Name)));
+        Assert.DoesNotContain(sectors, s => s.Name is "Made Up Sector" or "Technology");
+        var industries = await context.Industries.AsNoTracking().Include(i => i.Sector).ToListAsync();
+        var onlyIndustry = Assert.Single(industries);
+        Assert.Equal("Materials", onlyIndustry.Sector.Name);
+        Assert.Equal("Mining and Metals", onlyIndustry.Name);
+
+        var memberships = await context.StockMarketIndices.AsNoTracking().ToListAsync();
+        Assert.Equal("Made Up Supersector", Assert.Single(memberships, m => m.ProviderConstituentKey == "UNK.PA").ProviderSupersector);
+        Assert.Equal("Technology", Assert.Single(memberships, m => m.ProviderConstituentKey == "TST.PA").ProviderSupersector);
+        Assert.Equal("Basic Resources", Assert.Single(memberships, m => m.ProviderConstituentKey == "CAN.PA").ProviderSupersector);
     }
 
     private static StoxxEurope600ConstituentsProvider CreateStoxxEurope600Provider()

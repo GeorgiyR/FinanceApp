@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FinanceApp.API.Models;
+using FinanceApp.Core.Classification;
 using FinanceApp.Core.Models;
 using FinanceApp.Data.Data;
 using Microsoft.EntityFrameworkCore;
@@ -652,27 +653,135 @@ public sealed class StockMetadataEnrichmentService : BackgroundService, IStockMe
                 && x.NormalizedIndustry == normalizedIndustry,
                 cancellationToken);
 
-        if (mapping is null)
+        Industry? targetIndustry = null;
+        var mappingWasRejected = false;
+
+        if (mapping is not null)
         {
-            result.IndustryDecision = string.IsNullOrWhiteSpace(normalizedIndustry)
+            var mappingSectorName = mapping.Industry.Sector?.Name;
+            if (FinancialTaxonomy.IsCanonicalSector(mappingSectorName)
+                && FinancialTaxonomy.IsCanonicalIndustry(mappingSectorName, mapping.Industry.Name))
+            {
+                targetIndustry = mapping.Industry;
+            }
+            else
+            {
+                mappingWasRejected = true;
+            }
+        }
+
+        if (targetIndustry is null)
+        {
+            var resolution = FinancialTaxonomy.Resolve(result.RawProviderSector, result.RawProviderIndustry);
+            if (resolution.Sector is not null && resolution.Industry is not null)
+            {
+                targetIndustry = await FindOrCreateCanonicalIndustryAsync(
+                    db,
+                    resolution.Sector,
+                    resolution.Industry,
+                    _timeProvider.GetUtcNow().UtcDateTime,
+                    cancellationToken);
+            }
+        }
+
+        if (targetIndustry is null)
+        {
+            result.IndustryDecision = string.IsNullOrWhiteSpace(normalizedIndustry) && !mappingWasRejected
                 ? StockMetadataEnrichmentDecision.NotFound
                 : StockMetadataEnrichmentDecision.NeedsReview;
+            if (mappingWasRejected)
+            {
+                result.Diagnostics = AppendDiagnostics(result.Diagnostics, "Mapping points to non-canonical industry/sector.");
+            }
             return;
         }
 
-        if (mapping.Industry.IsArchived || mapping.Industry.Sector.IsArchived)
+        var targetSector = targetIndustry.Sector;
+        if (targetIndustry.IsArchived || targetSector is null || targetSector.IsArchived)
         {
             result.IndustryDecision = StockMetadataEnrichmentDecision.NeedsReview;
             result.Diagnostics = AppendDiagnostics(result.Diagnostics, "Mapping points to archived industry/sector.");
             return;
         }
 
-        result.CandidateIndustryId = mapping.IndustryId;
+        ApplyIndustryCandidate(result, targetIndustry.Id);
+    }
+
+    private async Task<Industry> FindOrCreateCanonicalIndustryAsync(
+        AppDbContext db,
+        string canonicalSectorName,
+        string canonicalIndustryName,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var sectorKey = NormalizeText(canonicalSectorName);
+        var sector = db.Sectors.Local
+            .FirstOrDefault(x => string.Equals(NormalizeText(x.NormalizedName), sectorKey, StringComparison.Ordinal));
+        if (sector is null)
+        {
+            sector = await db.Sectors.FirstOrDefaultAsync(
+                x => x.NormalizedName == sectorKey,
+                cancellationToken);
+        }
+
+        if (sector is null)
+        {
+            sector = new Sector
+            {
+                Name = canonicalSectorName,
+                NormalizedName = sectorKey,
+                SortOrder = 0,
+                IsArchived = false,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+            };
+            db.Sectors.Add(sector);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        var industryKey = NormalizeText(canonicalIndustryName);
+        var industry = db.Industries.Local.FirstOrDefault(x =>
+            string.Equals(NormalizeText(x.NormalizedName), industryKey, StringComparison.Ordinal)
+            && (ReferenceEquals(x.Sector, sector)
+                || string.Equals(NormalizeText(x.Sector?.NormalizedName), sectorKey, StringComparison.Ordinal)
+                || (sector.Id > 0 && x.SectorId == sector.Id)));
+        if (industry is null && sector.Id > 0)
+        {
+            industry = await db.Industries
+                .Include(x => x.Sector)
+                .FirstOrDefaultAsync(
+                    x => x.SectorId == sector.Id && x.NormalizedName == industryKey,
+                    cancellationToken);
+        }
+
+        if (industry is null)
+        {
+            industry = new Industry
+            {
+                Sector = sector,
+                SectorId = sector.Id,
+                Name = canonicalIndustryName,
+                NormalizedName = industryKey,
+                SortOrder = 0,
+                IsArchived = false,
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now,
+            };
+            db.Industries.Add(industry);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return industry;
+    }
+
+    private static void ApplyIndustryCandidate(StockMetadataEnrichmentResult result, int industryId)
+    {
+        result.CandidateIndustryId = industryId;
         if (!result.OldIndustryId.HasValue)
         {
             result.IndustryDecision = StockMetadataEnrichmentDecision.WouldApply;
         }
-        else if (result.OldIndustryId == mapping.IndustryId)
+        else if (result.OldIndustryId == industryId)
         {
             result.IndustryDecision = StockMetadataEnrichmentDecision.Unchanged;
         }

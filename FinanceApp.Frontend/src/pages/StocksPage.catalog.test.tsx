@@ -26,7 +26,7 @@ const trackedStock: Stock = {
   sector: { id: 15, name: 'Information Technology', isArchived: false },
   industry: {
     id: 1501,
-    name: 'Software',
+    name: 'Software and Computer Services',
     isArchived: false,
     sector: { id: 15, name: 'Information Technology', isArchived: false },
   },
@@ -360,8 +360,8 @@ describe('StocksPage catalog mode', () => {
     expect(within(mcdRow as HTMLElement).queryByText('Restaurants')).not.toBeInTheDocument();
     expect(within(bmwRow as HTMLElement).queryByLabelText(/Классификация:/)).not.toBeInTheDocument();
 
-    const appleClassification = within(appleRow as HTMLElement).getByLabelText('Классификация: Information Technology · Software');
-    expect(appleClassification).toHaveAttribute('title', 'Information Technology · Software');
+    const appleClassification = within(appleRow as HTMLElement).getByLabelText('Классификация: Information Technology · Software and Computer Services');
+    expect(appleClassification).toHaveAttribute('title', 'Information Technology · Software and Computer Services');
     expect(appleClassification).toHaveStyle({ marginLeft: 'auto', textAlign: 'right', fontSize: '14px' });
 
     expect(screen.queryByText('СЕК')).not.toBeInTheDocument();
@@ -1183,7 +1183,7 @@ describe('StocksPage catalog period-performance sorting', () => {
         updatedAtUtc: '',
         industryCount: 1,
         stockCount: 1,
-        industries: [{ id: 1501, sectorId: 15, name: 'Software', normalizedName: 'SOFTWARE', isArchived: false, sortOrder: 1, createdAtUtc: '', updatedAtUtc: '', stockCount: 1 }],
+        industries: [{ id: 1501, sectorId: 15, name: 'Software and Computer Services', normalizedName: 'SOFTWARE AND COMPUTER SERVICES', isArchived: false, sortOrder: 1, createdAtUtc: '', updatedAtUtc: '', stockCount: 1 }],
       },
       {
         id: 20,
@@ -1606,7 +1606,7 @@ describe('StocksPage tracked mode regression', () => {
         updatedAtUtc: '',
         industryCount: 1,
         stockCount: 1,
-        industries: [{ id: 1501, sectorId: 15, name: 'Software', normalizedName: 'SOFTWARE', isArchived: false, sortOrder: 1, createdAtUtc: '', updatedAtUtc: '', stockCount: 1 }],
+        industries: [{ id: 1501, sectorId: 15, name: 'Software and Computer Services', normalizedName: 'SOFTWARE AND COMPUTER SERVICES', isArchived: false, sortOrder: 1, createdAtUtc: '', updatedAtUtc: '', stockCount: 1 }],
       },
       {
         id: 20,
