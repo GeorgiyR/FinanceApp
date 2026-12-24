@@ -95,6 +95,23 @@
                         <div class="watcher-group-status">
                             <span class="@AggregateStatusClass(group.AggregateStatus)">@AggregateStatusLabel(group.AggregateStatus)</span>
                         </div>
+
+                        <div class="watcher-group-actions">
+                            <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(group)" disabled="@_busy">Изменить</button>
+                            @if (HasActive(group))
+                            {
+                                <button type="button" class="watcher-action-button" @onclick="() => PauseGroupAsync(group)" disabled="@_busy">Пауза</button>
+                            }
+                            @if (HasPaused(group))
+                            {
+                                <button type="button" class="watcher-action-button" @onclick="() => ResumeGroupAsync(group)" disabled="@_busy">Возобновить</button>
+                            }
+                            @if (HasResettable(group))
+                            {
+                                <button type="button" class="watcher-action-button" @onclick="() => ResetGroupAsync(group)" disabled="@_busy">Сбросить</button>
+                            }
+                            <button type="button" class="watcher-action-button watcher-action-danger" @onclick="() => DeleteGroupAsync(group)" disabled="@_busy">Удалить</button>
+                        </div>
                     </div>
 
                     @if (IsGroupExpanded(group.StockId))
@@ -135,22 +152,6 @@
                     </div>
                     }
 
-                    <div class="watcher-group-actions">
-                        <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(group)" disabled="@_busy">Изменить</button>
-                        @if (HasActive(group))
-                        {
-                            <button type="button" class="watcher-action-button" @onclick="() => PauseGroupAsync(group)" disabled="@_busy">Пауза</button>
-                        }
-                        @if (HasPaused(group))
-                        {
-                            <button type="button" class="watcher-action-button" @onclick="() => ResumeGroupAsync(group)" disabled="@_busy">Возобновить</button>
-                        }
-                        @if (HasResettable(group))
-                        {
-                            <button type="button" class="watcher-action-button" @onclick="() => ResetGroupAsync(group)" disabled="@_busy">Сбросить</button>
-                        }
-                        <button type="button" class="watcher-action-button watcher-action-danger" @onclick="() => DeleteGroupAsync(group)" disabled="@_busy">Удалить</button>
-                    </div>
                 </article>
             }
         </div>
