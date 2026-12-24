@@ -288,9 +288,19 @@ else
         public decimal TotalProfitLoss { get; set; }
         public decimal RemainingQuantity { get; set; }
         public decimal AverageBuyPrice { get; set; }
-        public decimal? TheoreticalProfitLoss => RemainingQuantity > 0m && AverageBuyPrice > 0m && CurrentPrice > 0m
-            ? (CurrentPrice - AverageBuyPrice) * RemainingQuantity
-            : null;
+        public decimal? TheoreticalProfitLoss
+        {
+            get
+            {
+                if (RemainingQuantity <= 0m || AverageBuyPrice <= 0m || CurrentPrice <= 0m)
+                {
+                    return null;
+                }
+
+                var grossProfitLoss = (CurrentPrice - AverageBuyPrice) * RemainingQuantity;
+                return grossProfitLoss > 0m ? grossProfitLoss * 0.75m : grossProfitLoss;
+            }
+        }
         public List<TradingSale> Sales { get; set; } = [];
         public List<TradingPurchase> Purchases { get; set; } = [];
     }
