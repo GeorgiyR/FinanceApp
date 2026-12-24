@@ -13,6 +13,8 @@ namespace FinanceApp.API.Controllers;
 [Authorize]
 public class NotificationsController : ControllerBase
 {
+    private const int NotificationVisibleDays = 2;
+
     private readonly AppDbContext _context;
     private readonly TimeProvider _timeProvider;
 
@@ -31,10 +33,11 @@ public class NotificationsController : ControllerBase
     {
         var userId = GetUserId();
         take = Math.Clamp(take, 1, 200);
+        var visibleSince = _timeProvider.GetUtcNow().UtcDateTime.AddDays(-NotificationVisibleDays);
 
         var query = _context.Notifications
             .AsNoTracking()
-            .Where(n => n.UserId == userId);
+            .Where(n => n.UserId == userId && n.CreatedAt >= visibleSince);
 
         if (unreadOnly)
         {
@@ -56,9 +59,10 @@ public class NotificationsController : ControllerBase
     public async Task<ActionResult<NotificationUnreadCountDto>> GetUnreadCount()
     {
         var userId = GetUserId();
+        var visibleSince = _timeProvider.GetUtcNow().UtcDateTime.AddDays(-NotificationVisibleDays);
         var count = await _context.Notifications
             .AsNoTracking()
-            .CountAsync(n => n.UserId == userId && n.ReadAt == null);
+            .CountAsync(n => n.UserId == userId && n.ReadAt == null && n.CreatedAt >= visibleSince);
 
         return Ok(new NotificationUnreadCountDto(count));
     }
