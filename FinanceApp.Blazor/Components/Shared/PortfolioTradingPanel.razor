@@ -67,7 +67,7 @@ else
                             <td class="numeric">@(view.Stock.RemainingQuantity > 0m && view.Stock.AverageBuyPrice > 0m ? FormatMoney(view.Stock.AverageBuyPrice) : "")</td>
                             <td class="numeric">@(view.Stock.RemainingQuantity > 0m ? view.Stock.RemainingQuantity.ToString("N0", RussianCulture) : "")</td>
                             <td class="numeric @(view.Stock.TheoreticalProfitLoss is decimal theoreticalPnl ? ProfitClass(theoreticalPnl) : string.Empty)">@(view.Stock.TheoreticalProfitLoss is decimal theoreticalPnlValue ? FormatSignedMoney(theoreticalPnlValue) : "—")</td>
-                            <td class="numeric">@view.SalesCount</td>
+                            <td class="numeric">@(view.SalesCount > 0 ? view.SalesCount.ToString(CultureInfo.InvariantCulture) : "")</td>
                             <td class="numeric @ProfitClass(view.ProfitLoss)">@(view.SalesCount > 0 ? FormatSignedMoney(view.ProfitLoss) : "—")</td>
                         </tr>
                         @if (_expandedKey == view.Key)
