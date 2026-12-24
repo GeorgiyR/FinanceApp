@@ -1245,6 +1245,117 @@ public class OrdersControllerTests
         Assert.Single(stock.Purchases);
     }
 
+    [Fact]
+    public async Task GetTrading_UsesFreshestQuoteFromAnotherListingWithSameIsin()
+    {
+        await using var context = CreateContext();
+        var now = DateTime.UtcNow;
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = now });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = now });
+        context.Stocks.AddRange(
+            new Stock
+            {
+                Id = 44,
+                Ticker = "12DA",
+                Name = "Dell",
+                CommonName = "Dell",
+                Exchange = StockExchanges.Frankfurt,
+                Isin = "US24703L2025",
+                CurrentPrice = 317.80m,
+                CurrentPriceAt = now.AddHours(-10),
+                // Newer row update and the transaction listing: the old Trading
+                // ordering picked this stale quote.
+                UpdatedAt = now,
+            },
+            new Stock
+            {
+                Id = 22,
+                Ticker = "DELL",
+                Name = "Dell Technologies",
+                CommonName = "Dell",
+                Exchange = StockExchanges.Nyse,
+                Isin = "US24703L2025",
+                CurrentPrice = 337.86m,
+                CurrentPriceAt = now,
+                UpdatedAt = now.AddHours(-10),
+            });
+        context.Transactions.Add(new Transaction
+        {
+            Id = 1,
+            PortfolioId = 1,
+            Type = TransactionType.Buy,
+            Amount = 3000m,
+            SignedAmount = -3000m,
+            StockId = 44,
+            Quantity = 10m,
+            UnitPrice = 300m,
+            CreatedAt = new DateTime(2025, 1, 1),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal("12DA", stock.Ticker);
+        Assert.Equal(337.86m, stock.CurrentPrice);
+        Assert.Equal(300m, stock.AverageBuyPrice);
+        Assert.Equal(10m, stock.RemainingQuantity);
+        Assert.Equal(0, stock.SalesCount);
+    }
+
+    [Fact]
+    public async Task GetTrading_PositionWithoutTransactions_UsesFreshestQuoteFromAnotherListingWithSameIsin()
+    {
+        await using var context = CreateContext();
+        var now = DateTime.UtcNow;
+        context.Users.Add(new User { Id = 1, Username = "user", NormalizedUsername = "USER", Email = "user@example.com", NormalizedEmail = "USER@EXAMPLE.COM", CreatedAt = now });
+        context.Portfolios.Add(new Portfolio { Id = 1, Name = "Main", UserId = 1, CreatedAt = now });
+        context.Stocks.AddRange(
+            new Stock
+            {
+                Id = 44,
+                Ticker = "12DA",
+                Name = "Dell",
+                CommonName = "Dell",
+                Exchange = StockExchanges.Frankfurt,
+                Isin = "US24703L2025",
+                CurrentPrice = 317.80m,
+                CurrentPriceAt = now.AddHours(-10),
+                UpdatedAt = now,
+            },
+            new Stock
+            {
+                Id = 22,
+                Ticker = "DELL",
+                Name = "Dell Technologies",
+                CommonName = "Dell",
+                Exchange = StockExchanges.Nyse,
+                Isin = "US24703L2025",
+                CurrentPrice = 337.86m,
+                CurrentPriceAt = now,
+                UpdatedAt = now.AddHours(-10),
+            });
+        context.PortfolioItems.Add(new PortfolioItem
+        {
+            PortfolioId = 1,
+            StockId = 44,
+            Quantity = 5m,
+            BuyPrice = 300m,
+            BoughtAt = now.AddDays(-30),
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context, 1);
+        var result = await controller.GetTrading(1);
+
+        var stock = Assert.Single(Assert.IsType<OkObjectResult>(result.Result).Value as IReadOnlyList<TradingStockDto> ?? []);
+        Assert.Equal("12DA", stock.Ticker);
+        Assert.Equal(337.86m, stock.CurrentPrice);
+        Assert.Equal(5m, stock.RemainingQuantity);
+        Assert.Equal(300m, stock.AverageBuyPrice);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
