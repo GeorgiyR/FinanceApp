@@ -8,4 +8,8 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);**/build-check/**;**/build-check-*/**</DefaultItemExcludes>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\FinanceApp.Core\FinanceApp.Core.csproj" />
+  </ItemGroup>
+
 </Project>

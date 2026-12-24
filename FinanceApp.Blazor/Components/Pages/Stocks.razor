@@ -111,7 +111,7 @@
                 </section>
                 <section class="tracked-filter-section">
                     <h3>Сектор</h3>
-                    @foreach (var sector in _sectors.Where(sector => !sector.IsArchived).OrderBy(sector => sector.Name, StringComparer.CurrentCultureIgnoreCase))
+                    @foreach (var sector in FilterSectors)
                     {
                         <label><input type="checkbox" checked="@_filterDraft.SectorIds.Contains(sector.Id)" @onchange="args => ToggleSector(sector.Id, args)" /> @sector.Name</label>
                     }
@@ -249,10 +249,10 @@
     private int _activeFilterCount => (_advancedFilters.Exchanges.Count > 0 ? 1 : 0)
         + (_advancedFilters.SectorIds.Count > 0 ? 1 : 0)
         + (_advancedFilters.IndustryIds.Count > 0 ? 1 : 0);
+    private IEnumerable<TrackedSectorDirectoryViewModel> FilterSectors
+        => StockClassificationFilters.GetCanonicalSectors(_sectors);
     private IEnumerable<TrackedIndustryDirectoryViewModel> AvailableIndustries
-        => _sectors.Where(sector => !sector.IsArchived && (_filterDraft.SectorIds.Count == 0 || _filterDraft.SectorIds.Contains(sector.Id)))
-            .SelectMany(sector => sector.Industries.Where(industry => !industry.IsArchived))
-            .OrderBy(industry => industry.Name, StringComparer.CurrentCultureIgnoreCase);
+        => StockClassificationFilters.GetCanonicalIndustries(_sectors, _filterDraft.SectorIds);
     private IEnumerable<TrackedSectorDirectoryViewModel> EditSectors => _sectors.Where(s => !s.IsArchived || s.Id == _stockEditForm.SectorId).OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase);
     private IEnumerable<TrackedIndustryDirectoryViewModel> EditIndustries => _sectors.Where(s => s.Id == _stockEditForm.SectorId)
         .SelectMany(s => s.Industries.Where(i => !i.IsArchived || i.Id == _stockEditForm.IndustryId)).OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase);
@@ -582,9 +582,11 @@
         if (selected && !_filterDraft.SectorIds.Contains(sectorId)) _filterDraft.SectorIds.Add(sectorId);
         if (!selected) _filterDraft.SectorIds.Remove(sectorId);
         _filterDraft.SectorIds = _filterDraft.SectorIds.Distinct().Order().ToList();
-        _filterDraft.IndustryIds = _filterDraft.IndustryIds.Where(industryId =>
-            _industryToSector.TryGetValue(industryId, out var ownerSectorId)
-            && (_filterDraft.SectorIds.Count == 0 || _filterDraft.SectorIds.Contains(ownerSectorId))).ToList();
+        var allowedIndustries = StockClassificationFilters
+            .GetCanonicalIndustries(_sectors, _filterDraft.SectorIds)
+            .Select(industry => industry.Id)
+            .ToHashSet();
+        _filterDraft.IndustryIds = _filterDraft.IndustryIds.Where(allowedIndustries.Contains).Distinct().Order().ToList();
     }
 
     private void ToggleIndustry(int industryId, ChangeEventArgs args)
@@ -613,10 +615,10 @@
     private TrackedStockFiltersViewModel NormalizeFilters(TrackedStockFiltersViewModel filters)
     {
         var exchanges = new[] { "fra", "us", "lse" }.Where(filters.Exchanges.Contains).ToList();
-        var activeSectors = _sectors.Where(sector => !sector.IsArchived).Select(sector => sector.Id).ToHashSet();
+        var activeSectors = StockClassificationFilters.GetCanonicalSectors(_sectors).Select(sector => sector.Id).ToHashSet();
         var sectors = filters.SectorIds.Where(activeSectors.Contains).Distinct().Order().ToList();
-        var activeIndustries = _sectors.Where(sector => !sector.IsArchived && (sectors.Count == 0 || sectors.Contains(sector.Id)))
-            .SelectMany(sector => sector.Industries.Where(industry => !industry.IsArchived).Select(industry => industry.Id)).ToHashSet();
+        var activeIndustries = StockClassificationFilters.GetCanonicalIndustries(_sectors, sectors)
+            .Select(industry => industry.Id).ToHashSet();
         var industries = filters.IndustryIds.Where(activeIndustries.Contains).Distinct().Order().ToList();
         return new() { Exchanges = exchanges, SectorIds = sectors, IndustryIds = industries };
     }

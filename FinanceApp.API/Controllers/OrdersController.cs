@@ -81,6 +81,36 @@ public class OrdersController : ControllerBase
         => !key.StartsWith("stock:", StringComparison.Ordinal)
             && !key.StartsWith("tx:", StringComparison.Ordinal);
 
+    private static decimal ResolveCurrentPrice(
+        IReadOnlyDictionary<int, WatcherQuoteSnapshot> resolvedQuotes,
+        IEnumerable<Stock?> groupStocks,
+        Stock? displayStock)
+    {
+        var stocks = groupStocks
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .ToList();
+
+        if (displayStock is not null
+            && resolvedQuotes.TryGetValue(displayStock.Id, out var displayQuote)
+            && displayQuote.Price > 0m)
+        {
+            return displayQuote.Price;
+        }
+
+        foreach (var stock in stocks)
+        {
+            if (resolvedQuotes.TryGetValue(stock.Id, out var quote) && quote.Price > 0m)
+            {
+                return quote.Price;
+            }
+        }
+
+        return displayStock?.CurrentPrice
+            ?? stocks.FirstOrDefault(s => s.CurrentPrice > 0m)?.CurrentPrice
+            ?? 0m;
+    }
+
     /// <summary>
     /// Cumulative factor of all splits that happened after the given date. Used to
     /// express historical prices and quantities in today's (post-split) share units:
@@ -194,18 +224,32 @@ public class OrdersController : ControllerBase
                     .ToList());
 
         var result = new List<TradingStockDto>();
+
+        // Use the same cross-listing quote resolution as «Позиции» so the Trading page
+        // shows the freshest quote for an ISIN instead of the listing that happens to
+        // have the latest row update or the transaction itself.
+        var tradingStocks = trades
+            .Select(t => t.Stock)
+            .Concat(positions.Select(p => p.Stock))
+            .Where(s => s is not null)
+            .Select(s => s!)
+            .GroupBy(s => s.Id)
+            .Select(g => g.First())
+            .ToList();
+        var resolvedQuotes = await WatcherQuoteResolver.ResolveAsync(
+            _context,
+            tradingStocks,
+            HttpContext?.RequestAborted ?? CancellationToken.None);
+
         foreach (var group in groups)
         {
             var groupTrades = group.ToList();
             var groupKey = group.Key;
             var displayStock = groupTrades.LastOrDefault(t => t.Stock is not null)?.Stock;
-            // Different catalog copies of the same ISIN may exist (different exchanges).
-            // Use the freshest quote among them for the current-price column.
-            var currentPriceStock = groupTrades
-                .Where(t => t.Stock is not null && t.Stock.CurrentPrice > 0m)
-                .Select(t => t.Stock!)
-                .OrderByDescending(s => s.UpdatedAt)
-                .FirstOrDefault();
+            var currentPrice = ResolveCurrentPrice(
+                resolvedQuotes,
+                groupTrades.Select(t => t.Stock),
+                displayStock);
             var groupSplits = splitsByTradingKey.GetValueOrDefault(groupKey, []);
 
             // FIFO: the earliest purchased shares are sold first. Prices and quantities
@@ -319,7 +363,7 @@ public class OrdersController : ControllerBase
                         : string.Empty,
                 Ticker = displayStock?.Ticker ?? groupTrades.First().Stock?.Ticker ?? groupKey,
                 Name = displayStock?.Name ?? groupTrades.First().Stock?.Name ?? string.Empty,
-                CurrentPrice = currentPriceStock?.CurrentPrice ?? displayStock?.CurrentPrice ?? 0m,
+                CurrentPrice = currentPrice,
                 SalesCount = sales.Count,
                 TotalProfitLoss = sales.Sum(x => x.ProfitLoss),
                 RemainingQuantity = remainingQuantityHeld,
@@ -351,11 +395,10 @@ public class OrdersController : ControllerBase
         {
             var items = group.ToList();
             var displayStock = items.LastOrDefault(item => item.Stock is not null)?.Stock;
-            var currentPriceStock = items
-                .Where(item => item.Stock is not null && item.Stock.CurrentPrice > 0m)
-                .Select(item => item.Stock!)
-                .OrderByDescending(stock => stock.UpdatedAt)
-                .FirstOrDefault();
+            var currentPrice = ResolveCurrentPrice(
+                resolvedQuotes,
+                items.Select(item => item.Stock),
+                displayStock);
             var quantity = items.Sum(item => item.Quantity);
             var cost = items.Sum(item => item.Quantity * item.BuyPrice);
 
@@ -369,7 +412,7 @@ public class OrdersController : ControllerBase
                         : string.Empty,
                 Ticker = displayStock?.Ticker ?? group.Key,
                 Name = displayStock?.Name ?? string.Empty,
-                CurrentPrice = currentPriceStock?.CurrentPrice ?? displayStock?.CurrentPrice ?? 0m,
+                CurrentPrice = currentPrice,
                 SalesCount = 0,
                 TotalProfitLoss = 0m,
                 RemainingQuantity = quantity,

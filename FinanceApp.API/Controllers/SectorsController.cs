@@ -1,4 +1,5 @@
 using FinanceApp.API.Models;
+using FinanceApp.Core.Classification;
 using FinanceApp.Core.Models;
 using FinanceApp.Data.Data;
 using Microsoft.AspNetCore.Authorization;
@@ -47,6 +48,12 @@ public class SectorsController : ControllerBase
             return BadRequest("Название сектора обязательно.");
         }
 
+        if (!FinancialTaxonomy.TryGetCanonicalSector(request.Name, out var canonicalSector))
+        {
+            return BadRequest(CreateNonCanonicalSectorMessage());
+        }
+
+        normalized = NormalizeReferenceName(canonicalSector);
         if (await _context.Sectors.AnyAsync(x => x.NormalizedName == normalized))
         {
             return Conflict("Сектор с таким названием уже существует.");
@@ -55,7 +62,7 @@ public class SectorsController : ControllerBase
         var now = DateTime.UtcNow;
         var sector = new Sector
         {
-            Name = request.Name.Trim(),
+            Name = canonicalSector,
             NormalizedName = normalized,
             SortOrder = request.SortOrder,
             CreatedAtUtc = now,
@@ -91,12 +98,18 @@ public class SectorsController : ControllerBase
             return BadRequest("Название сектора обязательно.");
         }
 
+        if (!FinancialTaxonomy.TryGetCanonicalSector(request.Name, out var canonicalSector))
+        {
+            return BadRequest(CreateNonCanonicalSectorMessage());
+        }
+
+        normalized = NormalizeReferenceName(canonicalSector);
         if (await _context.Sectors.AnyAsync(x => x.Id != id && x.NormalizedName == normalized))
         {
             return Conflict("Сектор с таким названием уже существует.");
         }
 
-        sector.Name = request.Name.Trim();
+        sector.Name = canonicalSector;
         sector.NormalizedName = normalized;
         sector.SortOrder = request.SortOrder;
         sector.UpdatedAtUtc = DateTime.UtcNow;
@@ -183,12 +196,23 @@ public class SectorsController : ControllerBase
             return Conflict("Нельзя создать отрасль в архивном секторе.");
         }
 
+        if (!FinancialTaxonomy.IsCanonicalSector(sector.Name))
+        {
+            return BadRequest("Сектор не относится к канонической классификации.");
+        }
+
         var normalized = NormalizeReferenceName(request.Name);
         if (string.IsNullOrEmpty(normalized))
         {
             return BadRequest("Название отрасли обязательно.");
         }
 
+        if (!FinancialTaxonomy.TryGetCanonicalIndustry(sector.Name, request.Name, out var canonicalIndustry))
+        {
+            return BadRequest("Отрасль не входит в каноническую классификацию выбранного сектора.");
+        }
+
+        normalized = NormalizeReferenceName(canonicalIndustry);
         if (await _context.Industries.AnyAsync(x => x.SectorId == sectorId && x.NormalizedName == normalized))
         {
             return Conflict("Отрасль с таким названием уже существует в этом секторе.");
@@ -198,7 +222,7 @@ public class SectorsController : ControllerBase
         var industry = new Industry
         {
             SectorId = sectorId,
-            Name = request.Name.Trim(),
+            Name = canonicalIndustry,
             NormalizedName = normalized,
             SortOrder = request.SortOrder,
             CreatedAtUtc = now,
@@ -230,18 +254,29 @@ public class SectorsController : ControllerBase
             return NotFound("Отрасль не найдена.");
         }
 
+        if (!FinancialTaxonomy.IsCanonicalSector(industry.Sector?.Name))
+        {
+            return BadRequest("Сектор не относится к канонической классификации.");
+        }
+
         var normalized = NormalizeReferenceName(request.Name);
         if (string.IsNullOrEmpty(normalized))
         {
             return BadRequest("Название отрасли обязательно.");
         }
 
+        if (!FinancialTaxonomy.TryGetCanonicalIndustry(industry.Sector!.Name, request.Name, out var canonicalIndustry))
+        {
+            return BadRequest("Отрасль не входит в каноническую классификацию выбранного сектора.");
+        }
+
+        normalized = NormalizeReferenceName(canonicalIndustry);
         if (await _context.Industries.AnyAsync(x => x.Id != industryId && x.SectorId == sectorId && x.NormalizedName == normalized))
         {
             return Conflict("Отрасль с таким названием уже существует в этом секторе.");
         }
 
-        industry.Name = request.Name.Trim();
+        industry.Name = canonicalIndustry;
         industry.NormalizedName = normalized;
         industry.SortOrder = request.SortOrder;
         industry.UpdatedAtUtc = DateTime.UtcNow;
@@ -343,15 +378,28 @@ public class SectorsController : ControllerBase
             return Conflict("Нельзя переместить отрасль в архивный сектор.");
         }
 
+        if (!FinancialTaxonomy.IsCanonicalSector(targetSector.Name))
+        {
+            return BadRequest("Целевой сектор не относится к канонической классификации.");
+        }
+
+        if (!FinancialTaxonomy.TryGetCanonicalIndustry(targetSector.Name, industry.Name, out var canonicalIndustry))
+        {
+            return BadRequest("Отрасль не входит в каноническую классификацию целевого сектора.");
+        }
+
+        var targetNormalized = NormalizeReferenceName(canonicalIndustry);
         if (await _context.Industries.AnyAsync(x =>
                 x.Id != industryId &&
                 x.SectorId == request.TargetSectorId &&
-                x.NormalizedName == industry.NormalizedName))
+                x.NormalizedName == targetNormalized))
         {
             return Conflict("В целевом секторе уже есть отрасль с таким названием.");
         }
 
         industry.SectorId = request.TargetSectorId;
+        industry.Name = canonicalIndustry;
+        industry.NormalizedName = targetNormalized;
         industry.UpdatedAtUtc = DateTime.UtcNow;
 
         try
@@ -482,6 +530,9 @@ public class SectorsController : ControllerBase
 
     private static string NormalizeReferenceName(string? value)
         => string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim().ToUpperInvariant();
+
+    private static string CreateNonCanonicalSectorMessage()
+        => $"Сектор не относится к канонической классификации. Допустимые значения: {string.Join(", ", FinancialTaxonomy.CanonicalSectors)}.";
 
     private static bool IsDuplicateKeyException(DbUpdateException ex)
         => ex.InnerException?.Message.Contains("Duplicate entry", StringComparison.OrdinalIgnoreCase) == true
