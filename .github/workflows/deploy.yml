@@ -57,7 +57,7 @@ jobs:
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
 
           # The installed deploy wrapper takes a non-blocking flock. Build
           # servers started by an earlier deployment can inherit that lock
