@@ -44,22 +44,41 @@
             {
                 <article class="watcher-group">
                     <div class="watcher-group-head">
-                        <div class="watcher-group-identity">
-                            <div class="watcher-group-title">
-                                <button type="button" class="ticker-chart-toggle" @onclick="() => ToggleGroup(group.StockId)" aria-expanded="@IsGroupExpanded(group.StockId)" aria-controls="watcher-conditions-@group.StockId" title="@(IsGroupExpanded(group.StockId) ? "Свернуть условия" : "Показать условия")">
-                                    <span class="ticker-chart-caret @(IsGroupExpanded(group.StockId) ? "expanded" : "")" aria-hidden="true">›</span>@group.Ticker
-                                </button>
-                                @if (!string.IsNullOrWhiteSpace(group.QuoteExchange))
-                                {
-                                    <span class="watcher-exchange-badge">@group.QuoteExchange</span>
-                                }
+                        <div class="watcher-group-main">
+                            <div class="watcher-group-identity">
+                                <div class="watcher-group-title">
+                                    <button type="button" class="ticker-chart-toggle" @onclick="() => ToggleGroup(group.StockId)" aria-expanded="@IsGroupExpanded(group.StockId)" aria-controls="watcher-conditions-@group.StockId" title="@(IsGroupExpanded(group.StockId) ? "Свернуть условия" : "Показать условия")">
+                                        <span class="ticker-chart-caret @(IsGroupExpanded(group.StockId) ? "expanded" : "")" aria-hidden="true">›</span>@group.Ticker
+                                    </button>
+                                    @if (!string.IsNullOrWhiteSpace(group.QuoteExchange))
+                                    {
+                                        <span class="watcher-exchange-badge">@group.QuoteExchange</span>
+                                    }
+                                </div>
+                                <div class="watcher-stock-name">
+                                    @group.Name
+                                    @if (!string.IsNullOrWhiteSpace(group.Isin))
+                                    {
+                                        <span class="watcher-isin">@group.Isin</span>
+                                    }
+                                </div>
                             </div>
-                            <div class="watcher-stock-name">
-                                @group.Name
-                                @if (!string.IsNullOrWhiteSpace(group.Isin))
+
+                            <div class="watcher-group-actions">
+                                <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(group)" disabled="@_busy">Изменить</button>
+                                @if (HasActive(group))
                                 {
-                                    <span class="watcher-isin">@group.Isin</span>
+                                    <button type="button" class="watcher-action-button" @onclick="() => PauseGroupAsync(group)" disabled="@_busy">Пауза</button>
                                 }
+                                @if (HasPaused(group))
+                                {
+                                    <button type="button" class="watcher-action-button" @onclick="() => ResumeGroupAsync(group)" disabled="@_busy">Возобновить</button>
+                                }
+                                @if (HasResettable(group))
+                                {
+                                    <button type="button" class="watcher-action-button" @onclick="() => ResetGroupAsync(group)" disabled="@_busy">Сбросить</button>
+                                }
+                                <button type="button" class="watcher-action-button watcher-action-danger" @onclick="() => DeleteGroupAsync(group)" disabled="@_busy">Удалить</button>
                             </div>
                         </div>
 
@@ -94,23 +113,6 @@
 
                         <div class="watcher-group-status">
                             <span class="@AggregateStatusClass(group.AggregateStatus)">@AggregateStatusLabel(group.AggregateStatus)</span>
-                        </div>
-
-                        <div class="watcher-group-actions">
-                            <button type="button" class="watcher-action-button" @onclick="() => OpenEdit(group)" disabled="@_busy">Изменить</button>
-                            @if (HasActive(group))
-                            {
-                                <button type="button" class="watcher-action-button" @onclick="() => PauseGroupAsync(group)" disabled="@_busy">Пауза</button>
-                            }
-                            @if (HasPaused(group))
-                            {
-                                <button type="button" class="watcher-action-button" @onclick="() => ResumeGroupAsync(group)" disabled="@_busy">Возобновить</button>
-                            }
-                            @if (HasResettable(group))
-                            {
-                                <button type="button" class="watcher-action-button" @onclick="() => ResetGroupAsync(group)" disabled="@_busy">Сбросить</button>
-                            }
-                            <button type="button" class="watcher-action-button watcher-action-danger" @onclick="() => DeleteGroupAsync(group)" disabled="@_busy">Удалить</button>
                         </div>
                     </div>
 
