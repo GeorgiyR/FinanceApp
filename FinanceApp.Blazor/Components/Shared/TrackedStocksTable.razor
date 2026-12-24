@@ -10,7 +10,7 @@
             <div class="tracked-stock-group-heading"><strong>@group.Title</strong><span>@group.Items.Count</span></div>
             <div class="tracked-stocks-table-wrap">
                 <table class="tracked-stocks-table">
-                    <thead><tr><th class="tracked-ticker-col">@L.T("table.ticker")</th><th>@L.T("table.name")</th>@if (SortMode != "name") { <th class="numeric">@L.T("table.growth")</th> }<th class="numeric tracked-price-col">@L.T("table.price")</th><th class="numeric tracked-change-col">@L.T("table.changeShort")</th><th class="numeric tracked-percent-col">@L.T("table.percent")</th><th class="numeric">@L.T("table.apiPrice")</th><th>@L.T("table.time")</th><th>@L.T("table.actions")</th></tr></thead>
+                    <thead><tr><th class="tracked-ticker-col">@L.T("table.ticker")</th><th class="tracked-name-col">@L.T("table.name")</th>@if (SortMode != "name") { <th class="numeric">@L.T("table.growth")</th> }<th class="numeric tracked-price-col">@L.T("table.price")</th><th class="numeric tracked-change-col">@L.T("table.changeShort")</th><th class="numeric tracked-percent-col">@L.T("table.percent")</th><th class="numeric">@L.T("table.apiPrice")</th><th>@L.T("table.time")</th><th>@L.T("table.actions")</th></tr></thead>
                     <tbody>
                         @foreach (var stock in group.Items)
                         {
@@ -23,7 +23,7 @@
                                     </button>
                                     <span class="ticker-exchange-abbreviation" title="@stock.Exchange">@ExchangeAbbreviation(stock.Exchange)</span>
                                 </td>
-                                <td>
+                                <td class="tracked-name-col">
                                     <span class="tracked-stock-name">@stock.Name</span>
                                     @if (!string.IsNullOrWhiteSpace(stock.CommonName) && stock.CommonName != stock.Name)
                                     {
