@@ -743,6 +743,7 @@ a { color: inherit; text-decoration: none; }
 .tracked-stocks-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .tracked-stocks-table { width: 100%; min-width: 1080px; border-collapse: collapse; font-size: 15px; }
     .tracked-stocks-table .tracked-ticker-col { width: 110px; min-width: 110px; }
+    .tracked-stocks-table .tracked-name-col { width: 192px; min-width: 192px; max-width: 192px; }
     .tracked-stocks-table .tracked-price-col { width: 90px; min-width: 90px; }
     .tracked-stocks-table .tracked-change-col { width: 84px; min-width: 84px; }
     .tracked-stocks-table .tracked-percent-col { width: 68px; min-width: 68px; }
@@ -770,7 +771,7 @@ a { color: inherit; text-decoration: none; }
 .tracked-stocks-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .tracked-stocks-table tbody tr:hover:not(.tracked-stock-history-row) { background: #fafcff; }
 .tracked-stocks-table .tracked-stock-in-portfolio { background: #f5faff; }
-.tracked-stock-name, .tracked-stock-common-name, .tracked-stock-classification { display: block; overflow: hidden; max-width: 320px; text-overflow: ellipsis; }
+.tracked-stock-name, .tracked-stock-common-name, .tracked-stock-classification { display: block; overflow: hidden; max-width: 192px; text-overflow: ellipsis; }
 .tracked-stock-name { font-weight: 500; }
 .tracked-stock-common-name, .tracked-stock-classification { margin-top: 3px; color: #697586; font-size: 12px; }
 .tracked-stock-ticker-cell { color: #1677ff; font-weight: 600; vertical-align: middle; }
