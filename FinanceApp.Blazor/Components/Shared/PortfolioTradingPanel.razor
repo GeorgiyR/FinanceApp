@@ -33,9 +33,13 @@ else
         <table class="positions-table trading-table">
             <thead>
                 <tr>
-                    <th>@L.T("table.ticker")</th>
-                    <th>@L.T("table.name")</th>
-                    <th class="numeric">@L.T("trading.currentPrice")</th>
+                    <th rowspan="2">@L.T("table.ticker")</th>
+                    <th rowspan="2">@L.T("table.name")</th>
+                    <th rowspan="2" class="numeric">@L.T("trading.currentPrice")</th>
+                    <th colspan="3" class="trading-group-header">@L.T("trading.groupPortfolio")</th>
+                    <th colspan="2" class="trading-group-header">@L.T("trading.groupSales")</th>
+                </tr>
+                <tr>
                     <th class="numeric">@L.T("trading.avgBuy")</th>
                     <th class="numeric">@L.T("trading.remainingInPortfolio")</th>
                     <th class="numeric">@L.T("trading.theoreticalProfitLoss")</th>
