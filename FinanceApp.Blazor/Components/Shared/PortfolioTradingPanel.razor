@@ -35,9 +35,10 @@ else
                 <tr>
                     <th>@L.T("table.ticker")</th>
                     <th>@L.T("table.name")</th>
-                    <th class="numeric">@L.T("trading.remainingInPortfolio")</th>
-                    <th class="numeric">@L.T("trading.avgBuy")</th>
                     <th class="numeric">@L.T("trading.currentPrice")</th>
+                    <th class="numeric">@L.T("trading.avgBuy")</th>
+                    <th class="numeric">@L.T("trading.remainingInPortfolio")</th>
+                    <th class="numeric">@L.T("trading.theoreticalProfitLoss")</th>
                     <th class="numeric">@L.T("trading.salesCount")</th>
                     <th class="numeric">@L.T("trading.result")</th>
                 </tr>
@@ -47,7 +48,7 @@ else
                 {
                     @if (group.Year is int year)
                     {
-                        <tr class="trading-year-row"><td colspan="7">@year</td></tr>
+                        <tr class="trading-year-row"><td colspan="8">@year</td></tr>
                     }
                     @foreach (var view in group.Stocks)
                     {
@@ -58,16 +59,17 @@ else
                                 </button>
                             </td>
                             <td class="trading-stock-name">@view.Stock.Name</td>
-                            <td class="numeric">@(view.Stock.RemainingQuantity > 0m ? view.Stock.RemainingQuantity.ToString("N0", RussianCulture) : "")</td>
-                            <td class="numeric">@(view.Stock.RemainingQuantity > 0m && view.Stock.AverageBuyPrice > 0m ? FormatMoney(view.Stock.AverageBuyPrice) : "")</td>
                             <td class="numeric">@FormatMoney(view.Stock.CurrentPrice)</td>
+                            <td class="numeric">@(view.Stock.RemainingQuantity > 0m && view.Stock.AverageBuyPrice > 0m ? FormatMoney(view.Stock.AverageBuyPrice) : "")</td>
+                            <td class="numeric">@(view.Stock.RemainingQuantity > 0m ? view.Stock.RemainingQuantity.ToString("N0", RussianCulture) : "")</td>
+                            <td class="numeric @(view.Stock.TheoreticalProfitLoss is decimal theoreticalPnl ? ProfitClass(theoreticalPnl) : string.Empty)">@(view.Stock.TheoreticalProfitLoss is decimal theoreticalPnlValue ? FormatSignedMoney(theoreticalPnlValue) : "—")</td>
                             <td class="numeric">@view.SalesCount</td>
                             <td class="numeric @ProfitClass(view.ProfitLoss)">@(view.SalesCount > 0 ? FormatSignedMoney(view.ProfitLoss) : "—")</td>
                         </tr>
                         @if (_expandedKey == view.Key)
                         {
                             <tr class="trading-sales-row">
-                                <td colspan="7">
+                                <td colspan="8">
                                     @if (view.Rows.Count == 0)
                                     {
                                         <div class="trading-sales-empty">@L.T("trading.noSales")</div>
@@ -115,7 +117,7 @@ else
                     @if (group.Year is int totalYear && group.Stocks.Any(view => view.SalesCount > 0))
                     {
                         <tr class="trading-year-total-row">
-                            <td colspan="6">@L.T("trading.yearTotal") @totalYear</td>
+                            <td colspan="7">@L.T("trading.yearTotal") @totalYear</td>
                             <td class="numeric @ProfitClass(group.ProfitLoss)">@FormatSignedMoney(group.ProfitLoss)</td>
                         </tr>
                     }
@@ -282,6 +284,9 @@ else
         public decimal TotalProfitLoss { get; set; }
         public decimal RemainingQuantity { get; set; }
         public decimal AverageBuyPrice { get; set; }
+        public decimal? TheoreticalProfitLoss => RemainingQuantity > 0m && AverageBuyPrice > 0m && CurrentPrice > 0m
+            ? (CurrentPrice - AverageBuyPrice) * RemainingQuantity
+            : null;
         public List<TradingSale> Sales { get; set; } = [];
         public List<TradingPurchase> Purchases { get; set; } = [];
     }
