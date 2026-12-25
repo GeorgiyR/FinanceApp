@@ -153,10 +153,8 @@
         }
         if (AdvancedFilters.Exchanges.Count > 0)
         {
-            var exchangeGroup = stock.Exchange.Equals("Frankfurt", StringComparison.OrdinalIgnoreCase) ? "fra"
-                : stock.Exchange.Equals("NYSE", StringComparison.OrdinalIgnoreCase) || stock.Exchange.Equals("NASDAQ", StringComparison.OrdinalIgnoreCase) ? "us"
-                : stock.Exchange.Equals("LSE", StringComparison.OrdinalIgnoreCase) || stock.Exchange.Equals("London", StringComparison.OrdinalIgnoreCase) ? "lse" : null;
-            if (exchangeGroup is null || !AdvancedFilters.Exchanges.Contains(exchangeGroup)) return false;
+            var exchangeGroup = ExchangeFilters.ResolveGroup(stock.Exchange);
+            if (exchangeGroup is null || !AdvancedFilters.Exchanges.Contains(exchangeGroup, StringComparer.OrdinalIgnoreCase)) return false;
         }
         var industryId = stock.IndustryId ?? stock.Industry?.Id;
         var sectorId = stock.Industry?.Sector?.Id ?? stock.Industry?.SectorId ?? stock.SectorId ?? stock.Sector?.Id;
