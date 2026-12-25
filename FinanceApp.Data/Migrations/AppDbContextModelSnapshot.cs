@@ -1578,6 +1578,9 @@ namespace FinanceApp.Data.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("CommentHtml")
+                        .HasColumnType("longtext");
+
                     b.Property<string>("CommonName")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
