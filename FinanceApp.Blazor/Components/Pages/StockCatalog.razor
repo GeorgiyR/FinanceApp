@@ -68,7 +68,7 @@
         @if (!string.IsNullOrWhiteSpace(_performanceError)) { <div class="tracked-stocks-performance-error">@_performanceError</div> }
         <div class="positions-table-wrap catalog-table-wrap">
             <table class="positions-table catalog-stocks-table">
-                <thead><tr><th class="catalog-ticker-col">@L.T("table.ticker")</th><th>@L.T("table.name")</th><th>@L.T("table.indices")</th>@if (_sortMode != "name") { <th class="numeric">@L.T("table.growth")</th> }<th class="numeric catalog-price-col">@L.T("table.price")</th><th class="numeric catalog-change-col">@L.T("table.changeShort")</th><th class="numeric catalog-percent-col">@L.T("table.percent")</th><th class="numeric">@L.T("table.apiPrice")</th><th>@L.T("table.time")</th><th class="actions-heading">@L.T("table.actions")</th></tr></thead>
+                <thead><tr><th class="catalog-ticker-col">@L.T("table.ticker")</th><th class="catalog-name-col">@L.T("table.name")</th><th>@L.T("table.indices")</th>@if (_sortMode != "name") { <th class="numeric">@L.T("table.growth")</th> }<th class="numeric catalog-price-col">@L.T("table.price")</th><th class="numeric catalog-change-col">@L.T("table.changeShort")</th><th class="numeric catalog-percent-col">@L.T("table.percent")</th><th class="numeric">@L.T("table.apiPrice")</th><th>@L.T("table.time")</th><th class="actions-heading">@L.T("table.actions")</th></tr></thead>
                 <tbody>
                     @foreach (var stock in PagedStocks)
                     {
@@ -79,11 +79,17 @@
                                 <button type="button" class="ticker-chart-toggle" aria-expanded="@expanded" aria-controls="catalog-history-@stock.Id" @onclick="() => ToggleHistory(stock.Id)"><span class="ticker-chart-caret @(expanded ? "expanded" : "")">›</span>@stock.Ticker</button>
                                 <span class="ticker-exchange-abbreviation" title="@stock.Exchange">@ExchangeAbbreviation(stock.Exchange)</span>
                             </td>
-                            <td>
-                                <div class="catalog-stock-name">@stock.Name@if (!string.IsNullOrWhiteSpace(stock.CommonName) && stock.CommonName != stock.Name) { <small>@stock.CommonName</small> }</div>
+                            <td class="catalog-name-col">
+                                <div class="catalog-stock-name">
+                                    <span title="@stock.Name">@stock.Name</span>
+                                    @if (!string.IsNullOrWhiteSpace(stock.CommonName) && stock.CommonName != stock.Name)
+                                    {
+                                        <small title="@stock.CommonName">@stock.CommonName</small>
+                                    }
+                                </div>
                                 @if (!string.IsNullOrWhiteSpace(stock.Industry?.Name ?? stock.Sector?.Name))
                                 {
-                                    <span class="tracked-stock-classification">@(stock.Industry?.Name ?? stock.Sector?.Name)</span>
+                                    <span class="tracked-stock-classification" title="@(stock.Industry?.Name ?? stock.Sector?.Name)">@(stock.Industry?.Name ?? stock.Sector?.Name)</span>
                                 }
                             </td>
                             <td><div class="catalog-index-tags">@if (stock.MarketIndexIds.Count == 0) { <span>—</span> } else { @foreach (var id in stock.MarketIndexIds) { <span>@(_marketIndexNameById.TryGetValue(id, out var name) ? name : $"#{id}")</span> } }</div></td>
