@@ -417,6 +417,28 @@ a { color: inherit; text-decoration: none; }
 .analysis-price-basis h4 { margin: 0 0 6px; }
 .analysis-price-basis ul { margin: 0; padding-left: 20px; }
 .analysis-disclaimer { margin: 0; color: #697586; font-size: 13px; }
+.stock-comment-details { margin-top: 12px; }
+.stock-comment-content { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eef1f5; color: #1f2937; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.stock-comment-content > :first-child { margin-top: 0; }
+.stock-comment-content > :last-child { margin-bottom: 0; }
+.stock-comment-content p { margin: 0 0 8px; }
+.stock-comment-content h1, .stock-comment-content h2, .stock-comment-content h3,
+.stock-comment-content h4, .stock-comment-content h5, .stock-comment-content h6 { margin: 12px 0 6px; line-height: 1.25; }
+.stock-comment-content h1 { font-size: 22px; }
+.stock-comment-content h2 { font-size: 20px; }
+.stock-comment-content h3 { font-size: 18px; }
+.stock-comment-content h4 { font-size: 16px; }
+.stock-comment-content ul, .stock-comment-content ol { margin: 0 0 8px; padding-left: 22px; }
+.stock-comment-content li { margin: 2px 0; }
+.stock-comment-content blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid #cbd5e1; color: #475467; }
+.stock-comment-content pre { margin: 8px 0; padding: 10px; border-radius: 6px; background: #f8fafc; overflow-x: auto; overflow-y: hidden; white-space: pre-wrap; }
+.stock-comment-content code { padding: 1px 4px; border-radius: 4px; background: #f2f4f7; font-family: Consolas, "Courier New", monospace; font-size: 13px; }
+.stock-comment-content pre code { padding: 0; background: transparent; }
+.stock-comment-content a { color: #1677ff; text-decoration: underline; }
+.stock-comment-content hr { margin: 10px 0; border: 0; border-top: 1px solid #e3e8ef; }
+.stock-comment-content table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.stock-comment-content th, .stock-comment-content td { padding: 6px 8px; border: 1px solid #e3e8ef; text-align: left; vertical-align: top; }
+.stock-comment-content th { background: #f8fafc; font-weight: 600; }
 .transactions-page { display: grid; gap: 14px; }
 .transaction-finance-summary {
     display: grid;
@@ -543,6 +565,27 @@ a { color: inherit; text-decoration: none; }
 .stock-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .stock-edit-grid .login-field { display: block; margin-bottom: 12px; }
 .stock-edit-grid .login-field input, .stock-edit-grid .login-field select { width: 100%; min-height: 40px; margin-top: 5px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 7px; font: inherit; }
+.stock-edit-comment { margin: 4px 0 16px; }
+.stock-edit-comment-label { display: block; margin-bottom: 6px; color: #1f2937; font-size: 14px; font-weight: 600; }
+.html-editor { overflow: hidden; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; }
+.html-editor:focus-within { border-color: #1677ff; box-shadow: 0 0 0 2px #1677ff22; }
+.html-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #e3e8ef; background: #f8fafc; }
+.html-editor-tool { min-height: 30px; padding: 4px 8px; border: 1px solid #d5dde7; border-radius: 5px; background: #fff; color: #26374a; font: inherit; font-size: 13px; line-height: 1.2; cursor: pointer; }
+.html-editor-tool:hover { border-color: #1677ff; color: #1677ff; }
+.html-editor-separator { width: 1px; height: 22px; margin: 0 3px; background: #d5dde7; }
+.html-editor-surface { min-height: 150px; padding: 10px 12px; color: #1f2937; font-size: 14px; line-height: 1.5; outline: none; overflow-wrap: anywhere; }
+.html-editor-surface:empty::before { content: attr(data-placeholder); color: #98a2b3; pointer-events: none; }
+.html-editor-surface p { margin: 0 0 8px; }
+.html-editor-surface h1, .html-editor-surface h2, .html-editor-surface h3,
+.html-editor-surface h4, .html-editor-surface h5, .html-editor-surface h6 { margin: 10px 0 6px; line-height: 1.25; }
+.html-editor-surface ul, .html-editor-surface ol { margin: 0 0 8px; padding-left: 22px; }
+.html-editor-surface blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid #cbd5e1; color: #475467; }
+.html-editor-surface pre { margin: 8px 0; padding: 10px; border-radius: 6px; background: #f8fafc; white-space: pre-wrap; }
+.html-editor-surface code { padding: 1px 4px; border-radius: 4px; background: #f2f4f7; font-family: Consolas, "Courier New", monospace; }
+.html-editor-surface a { color: #1677ff; text-decoration: underline; }
+.html-editor-surface table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.html-editor-surface th, .html-editor-surface td { padding: 6px 8px; border: 1px solid #e3e8ef; text-align: left; vertical-align: top; }
+.stock-comment-table-wrap { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .stock-edit-indices { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 4px 0 16px; padding: 10px 12px; border: 1px solid #e3e8ef; border-radius: 8px; }
 .stock-edit-indices label { display: flex; align-items: center; gap: 6px; }
 .stock-edit-warning { padding: 10px 12px; border-radius: 7px; background: #fff7e6; color: #8b5a00; }
