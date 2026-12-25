@@ -852,6 +852,31 @@ a { color: inherit; text-decoration: none; }
 .tracked-filter-section label { display: flex; align-items: flex-start; gap: 9px; color: #344054; font-size: 14px; }
 .tracked-filter-section input { margin-top: 3px; accent-color: #1677ff; }
 .tracked-filters-drawer > footer { display: flex; justify-content: space-between; gap: 10px; padding: 14px 20px; border-top: 1px solid #e3e8ef; background: #fff; }
+.fundamental-filter-section { gap: 8px; }
+.fundamental-filter-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.fundamental-filter-heading > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.fundamental-filter-heading h3 { margin: 0; }
+.fundamental-filter-unit { color: #697586; font-size: 12px; }
+.fundamental-filter-reset { padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; color: #1677ff; font: inherit; font-size: 12px; cursor: pointer; }
+.fundamental-filter-reset:hover { background: #e6f4ff; }
+.fundamental-filter-reset:focus-visible { outline: 2px solid #1677ff; outline-offset: 1px; }
+.fundamental-histogram { display: grid; gap: 4px; }
+.fundamental-histogram-market-cap { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.fundamental-histogram-pe { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.fundamental-bucket { display: flex; min-width: 0; min-height: 106px; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 2px 5px; border: 1px solid #d9e0e8; border-radius: 7px; background: #f8fafc; color: #344054; font: inherit; cursor: pointer; touch-action: manipulation; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+.fundamental-bucket:hover { border-color: #91caff; background: #f0f7ff; }
+.fundamental-bucket:focus-visible { outline: 2px solid #1677ff; outline-offset: 1px; }
+.fundamental-bucket.active { border-color: #1677ff; background: #e6f4ff; box-shadow: inset 0 0 0 1px #1677ff; color: #0958d9; }
+.fundamental-bucket-count { font-size: 11px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.fundamental-bucket-track { display: flex; height: 48px; align-items: flex-end; justify-content: center; padding: 0 3px; overflow: hidden; border-radius: 4px; background: #eef2f7; }
+.fundamental-bucket.active .fundamental-bucket-track { background: #d6e8ff; }
+.fundamental-bucket-bar { display: block; width: 100%; border-radius: 3px 3px 0 0; background: #7ba7d9; transition: height .18s ease; }
+.fundamental-bucket.active .fundamental-bucket-bar { background: #1677ff; }
+.fundamental-bucket-label { font-size: 10px; line-height: 1.15; overflow-wrap: anywhere; text-align: center; }
+.fundamental-filter-hint { margin: 2px 0 0; color: #697586; font-size: 11.5px; line-height: 1.35; }
+@media (max-width: 400px) {
+    .fundamental-histogram-market-cap { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .directories-typography { font-size: 18px; line-height: 1.5; }
 .financial-metrics-content { display: grid; gap: 16px; }
 .financial-metrics-content .tracked-stocks-toolbar input,
