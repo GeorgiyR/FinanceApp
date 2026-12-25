@@ -26,6 +26,8 @@ public sealed class TrackedStockViewModel
     public int TrackingStatus { get; set; }
     public bool? IsTrackedByUser { get; set; }
     public int PurchaseCandidatePriority { get; set; }
+    public decimal? MarketCap { get; set; }
+    public decimal? PeRatio { get; set; }
     public StockLiveQuoteViewModel? LiveQuote { get; set; }
 }
 
@@ -51,6 +53,8 @@ public sealed class TrackedStockFiltersViewModel
     public List<string> Exchanges { get; set; } = [];
     public List<int> SectorIds { get; set; } = [];
     public List<int> IndustryIds { get; set; } = [];
+    public List<int> MarketCapBucketIndices { get; set; } = [];
+    public List<int> PeBucketIndices { get; set; } = [];
 }
 
 public sealed class TrackedSectorDirectoryViewModel

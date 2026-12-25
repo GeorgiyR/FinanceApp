@@ -187,6 +187,68 @@
                         <label><input type="checkbox" checked="@_filterDraft.IndustryIds.Contains(industry.Id)" @onchange="args => ToggleIndustry(industry.Id, args)" /> @industry.Name</label>
                     }
                 </section>
+                @{
+                    var marketCapHistogram = BuildMarketCapHistogram();
+                    var marketCapHistogramMax = marketCapHistogram.Length == 0 ? 0 : marketCapHistogram.Max();
+                    var peHistogram = BuildPeHistogram();
+                    var peHistogramMax = peHistogram.Length == 0 ? 0 : peHistogram.Max();
+                }
+                <section class="tracked-filter-section fundamental-filter-section">
+                    <div class="fundamental-filter-heading">
+                        <div>
+                            <h3>@L.T("catalog.marketCap")</h3>
+                            <span class="fundamental-filter-unit">@L.T("catalog.marketCapUnit")</span>
+                        </div>
+                        @if (_filterDraft.MarketCapBucketIndices.Count > 0)
+                        {
+                            var resetLabel = $"{L.T("catalog.fundamentalReset")}: {L.T("catalog.marketCap")}";
+                            <button type="button" class="fundamental-filter-reset" @onclick="ClearMarketCapBuckets" aria-label="@resetLabel">@L.T("catalog.fundamentalReset")</button>
+                        }
+                    </div>
+                    <div class="fundamental-histogram fundamental-histogram-market-cap" role="group" aria-label="@L.T("catalog.marketCap")">
+                        @for (var index = 0; index < MarketCapBuckets.Length; index++)
+                        {
+                            var bucketIndex = index;
+                            var count = marketCapHistogram[bucketIndex];
+                            var selected = _filterDraft.MarketCapBucketIndices.Contains(bucketIndex);
+                            var bucketTitle = L.T($"catalog.mc.b{bucketIndex}Title");
+                            var bucketText = $"{bucketTitle}: {count}";
+                            <button type="button" class="fundamental-bucket @(selected ? "active" : "")" aria-pressed="@(selected ? "true" : "false")" title="@bucketText" aria-label="@bucketText" @onclick="() => ToggleMarketCapBucket(bucketIndex)">
+                                <span class="fundamental-bucket-count">@count</span>
+                                <span class="fundamental-bucket-track" aria-hidden="true"><span class="fundamental-bucket-bar" style="height:@(BarHeightPercent(count, marketCapHistogramMax))%"></span></span>
+                                <span class="fundamental-bucket-label">@L.T($"catalog.mc.b{bucketIndex}")</span>
+                            </button>
+                        }
+                    </div>
+                </section>
+                <section class="tracked-filter-section fundamental-filter-section">
+                    <div class="fundamental-filter-heading">
+                        <div>
+                            <h3>@L.T("catalog.pe")</h3>
+                        </div>
+                        @if (_filterDraft.PeBucketIndices.Count > 0)
+                        {
+                            var resetLabel = $"{L.T("catalog.fundamentalReset")}: {L.T("catalog.pe")}";
+                            <button type="button" class="fundamental-filter-reset" @onclick="ClearPeBuckets" aria-label="@resetLabel">@L.T("catalog.fundamentalReset")</button>
+                        }
+                    </div>
+                    <div class="fundamental-histogram fundamental-histogram-pe" role="group" aria-label="@L.T("catalog.pe")">
+                        @for (var index = 0; index < PeBuckets.Length; index++)
+                        {
+                            var bucketIndex = index;
+                            var count = peHistogram[bucketIndex];
+                            var selected = _filterDraft.PeBucketIndices.Contains(bucketIndex);
+                            var bucketTitle = L.T($"catalog.pe.b{bucketIndex}Title");
+                            var bucketText = $"{bucketTitle}: {count}";
+                            <button type="button" class="fundamental-bucket @(selected ? "active" : "")" aria-pressed="@(selected ? "true" : "false")" title="@bucketText" aria-label="@bucketText" @onclick="() => TogglePeBucket(bucketIndex)">
+                                <span class="fundamental-bucket-count">@count</span>
+                                <span class="fundamental-bucket-track" aria-hidden="true"><span class="fundamental-bucket-bar" style="height:@(BarHeightPercent(count, peHistogramMax))%"></span></span>
+                                <span class="fundamental-bucket-label">@L.T($"catalog.pe.b{bucketIndex}")</span>
+                            </button>
+                        }
+                    </div>
+                    <p class="fundamental-filter-hint">@L.T("catalog.fundamentalHint")</p>
+                </section>
             </div>
             <footer>
                 <button type="button" class="dialog-secondary-button" @onclick="ClearFilterDraft">Очистить</button>
@@ -241,6 +303,28 @@
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly CultureInfo RussianCulture = CultureInfo.GetCultureInfo("ru-RU");
     private static readonly string[] SupportedSortModes = ["name", "today", "24h", "1w", "2w", "1m", "3m", "6m", "1y", "3y", "5y"];
+    private const decimal Billion = 1_000_000_000m;
+    private const decimal Trillion = 1_000_000_000_000m;
+    private static readonly FundamentalBucket[] MarketCapBuckets =
+    [
+        new(0m, 10m * Billion),
+        new(10m * Billion, 30m * Billion),
+        new(30m * Billion, 50m * Billion),
+        new(50m * Billion, 100m * Billion),
+        new(100m * Billion, 300m * Billion),
+        new(300m * Billion, 500m * Billion),
+        new(500m * Billion, Trillion),
+        new(Trillion, null)
+    ];
+    private static readonly FundamentalBucket[] PeBuckets =
+    [
+        new(0m, 10m),
+        new(10m, 20m),
+        new(20m, 30m),
+        new(30m, 40m),
+        new(40m, 50m),
+        new(50m, null)
+    ];
     private readonly List<TrackedStockViewModel> _stocks = [];
     private readonly List<TrackedSectorDirectoryViewModel> _sectors = [];
     private readonly List<TrackedMarketIndexDirectoryViewModel> _marketIndices = [];
@@ -275,7 +359,9 @@
     private const int PageSize = 50;
     private int _activeFilterCount => (_advancedFilters.Exchanges.Count > 0 ? 1 : 0)
         + (_advancedFilters.SectorIds.Count > 0 ? 1 : 0)
-        + (_advancedFilters.IndustryIds.Count > 0 ? 1 : 0);
+        + (_advancedFilters.IndustryIds.Count > 0 ? 1 : 0)
+        + (_advancedFilters.MarketCapBucketIndices.Count > 0 ? 1 : 0)
+        + (_advancedFilters.PeBucketIndices.Count > 0 ? 1 : 0);
     private IEnumerable<TrackedIndustryDirectoryViewModel> AvailableIndustries
         => _sectors.Where(sector => !sector.IsArchived && (_filterDraft.SectorIds.Count == 0 || _filterDraft.SectorIds.Contains(sector.Id)))
             .SelectMany(sector => sector.Industries.Where(industry => !industry.IsArchived))
@@ -616,6 +702,17 @@
         _filterDraft.IndustryIds = _filterDraft.IndustryIds.Distinct().Order().ToList();
     }
 
+    private void ToggleMarketCapBucket(int bucketIndex) => ToggleBucket(_filterDraft.MarketCapBucketIndices, bucketIndex, MarketCapBuckets.Length);
+    private void TogglePeBucket(int bucketIndex) => ToggleBucket(_filterDraft.PeBucketIndices, bucketIndex, PeBuckets.Length);
+    private static void ToggleBucket(List<int> selectedBucketIndices, int bucketIndex, int bucketCount)
+    {
+        if (bucketIndex < 0 || bucketIndex >= bucketCount) return;
+        if (!selectedBucketIndices.Remove(bucketIndex)) selectedBucketIndices.Add(bucketIndex);
+        selectedBucketIndices.Sort();
+    }
+    private void ClearMarketCapBuckets() => _filterDraft.MarketCapBucketIndices.Clear();
+    private void ClearPeBuckets() => _filterDraft.PeBucketIndices.Clear();
+
     private void ApplyFilters()
     {
         _advancedFilters = NormalizeFilters(_filterDraft);
@@ -641,28 +738,92 @@
         var activeIndustries = _sectors.Where(sector => !sector.IsArchived && (sectors.Count == 0 || sectors.Contains(sector.Id)))
             .SelectMany(sector => sector.Industries.Where(industry => !industry.IsArchived).Select(industry => industry.Id)).ToHashSet();
         var industries = filters.IndustryIds.Where(activeIndustries.Contains).Distinct().Order().ToList();
-        return new() { Exchanges = exchanges, SectorIds = sectors, IndustryIds = industries };
+        var marketCapBuckets = NormalizeBucketIndices(filters.MarketCapBucketIndices, MarketCapBuckets.Length);
+        var peBuckets = NormalizeBucketIndices(filters.PeBucketIndices, PeBuckets.Length);
+        return new()
+        {
+            Exchanges = exchanges,
+            SectorIds = sectors,
+            IndustryIds = industries,
+            MarketCapBucketIndices = marketCapBuckets,
+            PeBucketIndices = peBuckets
+        };
     }
 
     private static TrackedStockFiltersViewModel CopyFilters(TrackedStockFiltersViewModel filters) => new()
     {
-        Exchanges = [.. filters.Exchanges], SectorIds = [.. filters.SectorIds], IndustryIds = [.. filters.IndustryIds]
+        Exchanges = [.. filters.Exchanges],
+        SectorIds = [.. filters.SectorIds],
+        IndustryIds = [.. filters.IndustryIds],
+        MarketCapBucketIndices = [.. filters.MarketCapBucketIndices],
+        PeBucketIndices = [.. filters.PeBucketIndices]
     };
+
+    private static List<int> NormalizeBucketIndices(IEnumerable<int> indices, int bucketCount)
+        => indices.Where(index => index >= 0 && index < bucketCount).Distinct().Order().ToList();
 
     private bool MatchesCurrentFilters(TrackedStockViewModel stock)
     {
         if (MatchesSearch(stock, _search) is false) return false;
-        if (_advancedFilters.Exchanges.Count > 0)
+        if (!MatchesClassificationFilters(stock, _advancedFilters)) return false;
+        return MatchesBucketFilter(stock.MarketCap, MarketCapBuckets, _advancedFilters.MarketCapBucketIndices)
+            && MatchesBucketFilter(stock.PeRatio, PeBuckets, _advancedFilters.PeBucketIndices);
+    }
+
+    private bool MatchesClassificationFilters(TrackedStockViewModel stock, TrackedStockFiltersViewModel filters)
+    {
+        if (filters.Exchanges.Count > 0)
         {
             var group = ExchangeFilters.ResolveGroup(stock.Exchange);
-            if (group is null || !_advancedFilters.Exchanges.Contains(group, StringComparer.OrdinalIgnoreCase)) return false;
+            if (group is null || !filters.Exchanges.Contains(group, StringComparer.OrdinalIgnoreCase)) return false;
         }
         var industryId = stock.IndustryId ?? stock.Industry?.Id;
         var sectorId = stock.Industry?.Sector?.Id ?? stock.Industry?.SectorId ?? stock.SectorId ?? stock.Sector?.Id;
         if (sectorId is null && industryId is int id && _industryToSector.TryGetValue(id, out var resolved)) sectorId = resolved;
-        return (_advancedFilters.SectorIds.Count == 0 || (sectorId is not null && _advancedFilters.SectorIds.Contains(sectorId.Value)))
-            && (_advancedFilters.IndustryIds.Count == 0 || (industryId is not null && _advancedFilters.IndustryIds.Contains(industryId.Value)));
+        return (filters.SectorIds.Count == 0 || (sectorId is not null && filters.SectorIds.Contains(sectorId.Value)))
+            && (filters.IndustryIds.Count == 0 || (industryId is not null && filters.IndustryIds.Contains(industryId.Value)));
     }
+
+    private static bool MatchesBucketFilter(decimal? value, FundamentalBucket[] buckets, List<int> selectedBucketIndices)
+    {
+        if (selectedBucketIndices.Count == 0) return true;
+        var bucketIndex = ResolveBucketIndex(value, buckets);
+        return bucketIndex >= 0 && selectedBucketIndices.Contains(bucketIndex);
+    }
+
+    private static int ResolveBucketIndex(decimal? value, FundamentalBucket[] buckets)
+    {
+        if (value is not decimal amount || amount <= 0m) return -1;
+        for (var index = 0; index < buckets.Length; index++)
+        {
+            var bucket = buckets[index];
+            if (amount > bucket.MinExclusive && (bucket.MaxInclusive is not decimal max || amount <= max)) return index;
+        }
+        return -1;
+    }
+
+    private int[] BuildMarketCapHistogram()
+        => BuildFundamentalHistogram(MarketCapBuckets, stock => stock.MarketCap, applyMarketCap: false, applyPe: true);
+
+    private int[] BuildPeHistogram()
+        => BuildFundamentalHistogram(PeBuckets, stock => stock.PeRatio, applyMarketCap: true, applyPe: false);
+
+    private int[] BuildFundamentalHistogram(FundamentalBucket[] buckets, Func<TrackedStockViewModel, decimal?> selector, bool applyMarketCap, bool applyPe)
+    {
+        var counts = new int[buckets.Length];
+        foreach (var stock in _stocks)
+        {
+            if (!MatchesSearch(stock, _search) || !MatchesClassificationFilters(stock, _filterDraft)) continue;
+            if (applyMarketCap && !MatchesBucketFilter(stock.MarketCap, MarketCapBuckets, _filterDraft.MarketCapBucketIndices)) continue;
+            if (applyPe && !MatchesBucketFilter(stock.PeRatio, PeBuckets, _filterDraft.PeBucketIndices)) continue;
+            var bucketIndex = ResolveBucketIndex(selector(stock), buckets);
+            if (bucketIndex >= 0) counts[bucketIndex]++;
+        }
+        return counts;
+    }
+
+    private static int BarHeightPercent(int count, int maxCount)
+        => count <= 0 || maxCount <= 0 ? 0 : Math.Max(6, (int)Math.Round(count * 100d / maxCount));
 
     private async Task LoadPerformanceAsync(string range)
     {
@@ -696,7 +857,9 @@
         {
             Exchanges = ExchangeFilters.Normalize(ParseCsv(query, "cexchanges")),
             SectorIds = ParseIds(query, "csectors"),
-            IndustryIds = ParseIds(query, "cindustries")
+            IndustryIds = ParseIds(query, "cindustries"),
+            MarketCapBucketIndices = ParseBucketIndices(query, "cmcap", MarketCapBuckets.Length),
+            PeBucketIndices = ParseBucketIndices(query, "cpe", PeBuckets.Length)
         };
         _filterDraft = CopyFilters(_advancedFilters);
         _page = 1;
@@ -727,13 +890,15 @@
     {
         var uri = Navigation.ToAbsoluteUri(Navigation.Uri);
         var query = QueryHelpers.ParseQuery(uri.Query).ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.OrdinalIgnoreCase);
-        foreach (var key in new[] { "cq", "csort", "cdir", "cexchanges", "csectors", "cindustries" }) query.Remove(key);
+        foreach (var key in new[] { "cq", "csort", "cdir", "cexchanges", "csectors", "cindustries", "cmcap", "cpe" }) query.Remove(key);
         if (!string.IsNullOrWhiteSpace(_search)) query["cq"] = _search.Trim();
         if (_sortMode != "name") query["csort"] = _sortMode;
         if (_sortMode != "name" && _sortDirection != "desc") query["cdir"] = _sortDirection;
         if (_advancedFilters.Exchanges.Count > 0) query["cexchanges"] = string.Join(",", _advancedFilters.Exchanges);
         if (_advancedFilters.SectorIds.Count > 0) query["csectors"] = string.Join(",", _advancedFilters.SectorIds);
         if (_advancedFilters.IndustryIds.Count > 0) query["cindustries"] = string.Join(",", _advancedFilters.IndustryIds);
+        if (_advancedFilters.MarketCapBucketIndices.Count > 0) query["cmcap"] = string.Join(",", _advancedFilters.MarketCapBucketIndices);
+        if (_advancedFilters.PeBucketIndices.Count > 0) query["cpe"] = string.Join(",", _advancedFilters.PeBucketIndices);
         var queryText = string.Join('&', query.Select(pair => $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
         var next = uri.GetLeftPart(UriPartial.Path) + (queryText.Length > 0 ? $"?{queryText}" : string.Empty) + uri.Fragment;
         Navigation.NavigateTo(next, new NavigationOptions { ReplaceHistoryEntry = replace });
@@ -754,6 +919,8 @@
         => query.TryGetValue(key, out var value) ? value.ToString().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList() : [];
     private static List<int> ParseIds(IDictionary<string, Microsoft.Extensions.Primitives.StringValues> query, string key)
         => ParseCsv(query, key).Select(value => int.TryParse(value, out var id) ? id : 0).Where(id => id > 0).Distinct().Order().ToList();
+    private static List<int> ParseBucketIndices(IDictionary<string, Microsoft.Extensions.Primitives.StringValues> query, string key, int bucketCount)
+        => ParseCsv(query, key).Select(value => int.TryParse(value, out var index) ? index : -1).Where(index => index >= 0 && index < bucketCount).Distinct().Order().ToList();
 
     private void FirstPage() { _page = 1; }
     private void LastPage() { _page = PageCount; }
@@ -778,6 +945,7 @@
             ? $"Нормализовано: {quote.NormalizedCurrentPrice.ToString("N3", RussianCulture)} {quote.NormalizedQuoteCurrency}"
             : null;
     private static PortfolioStockViewModel ToHistoryStock(TrackedStockViewModel stock) => new() { Id = stock.Id, Ticker = stock.Ticker, Name = stock.Name, CommonName = stock.CommonName, Exchange = stock.Exchange, Isin = stock.Isin, FinanzenNetSlug = stock.FinanzenNetSlug, CommentHtml = stock.CommentHtml, CurrentPrice = stock.CurrentPrice, CurrentPriceChange = stock.CurrentPriceChange, CurrentPriceChangePercent = stock.CurrentPriceChangePercent, CurrentPriceAt = stock.CurrentPriceAt };
+    private sealed record FundamentalBucket(decimal MinExclusive, decimal? MaxInclusive);
     private sealed class MeUserViewModel { public bool CanEditStocks { get; set; } }
     private sealed class CatalogStockEditModel
     {
