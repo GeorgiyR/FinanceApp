@@ -68,7 +68,7 @@
         @if (!string.IsNullOrWhiteSpace(_performanceError)) { <div class="tracked-stocks-performance-error">@_performanceError</div> }
         <div class="positions-table-wrap catalog-table-wrap">
             <table class="positions-table catalog-stocks-table">
-                <thead><tr><th class="catalog-ticker-col">@L.T("table.ticker")</th><th class="catalog-name-col">@L.T("table.name")</th><th>@L.T("table.indices")</th>@if (_sortMode != "name") { <th class="numeric">@L.T("table.growth")</th> }<th class="numeric catalog-price-col">@L.T("table.price")</th><th class="numeric catalog-change-col">@L.T("table.changeShort")</th><th class="numeric catalog-percent-col">@L.T("table.percent")</th><th class="numeric">@L.T("table.apiPrice")</th><th>@L.T("table.time")</th><th class="actions-heading">@L.T("table.actions")</th></tr></thead>
+                <thead><tr><th class="catalog-ticker-col">@L.T("table.ticker")</th><th class="catalog-name-col">@L.T("table.name")</th><th>@L.T("table.indices")</th>@if (_sortMode != "name") { <th class="numeric catalog-growth-col">@L.T("catalog.growthLine1")<br />@L.T("catalog.growthLine2")</th> }<th class="numeric catalog-price-col">@L.T("table.currentPriceShort")</th><th class="numeric catalog-change-col">@L.T("table.changeShort")</th><th class="numeric catalog-percent-col">@L.T("table.percent")</th><th class="numeric">@L.T("table.apiPrice")</th><th>@L.T("table.time")</th><th class="actions-heading">@L.T("table.actions")</th></tr></thead>
                 <tbody>
                     @foreach (var stock in PagedStocks)
                     {
@@ -95,7 +95,7 @@
                             <td><div class="catalog-index-tags">@if (stock.MarketIndexIds.Count == 0) { <span>—</span> } else { @foreach (var id in stock.MarketIndexIds) { <span>@(_marketIndexNameById.TryGetValue(id, out var name) ? name : $"#{id}")</span> } }</div></td>
                             @if (_sortMode != "name")
                             {
-                                <td class="numeric">
+                                <td class="numeric catalog-growth-col">
                                     @if (_performanceLoading) { <span class="catalog-stock-status">…</span> }
                                     else if (_performanceByStockId.TryGetValue(stock.Id, out var changePercent) && changePercent is decimal performance) { <span class="@ProfitClass(performance)">@FormatSignedPercent(performance)</span> }
                                     else { <span class="catalog-stock-status" title="Недостаточно исторических данных">—</span> }
