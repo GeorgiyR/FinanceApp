@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -3466,6 +3467,210 @@ public class StocksControllerTests
         var controller = CreateController(context, canEditStocks: true);
 
         Assert.IsType<NotFoundResult>(await controller.Delete(999));
+    }
+
+    [Fact]
+    public async Task Create_SanitizesAndPersistsCommentHtml()
+    {
+        await using var context = CreateContext();
+        var controller = CreateController(context);
+
+        var result = await controller.Create(new Stock
+        {
+            Ticker = "CMT1",
+            Name = "Comment Corp",
+            CommonName = "Comment",
+            Exchange = "NYSE",
+            CurrentPrice = 10m,
+            CommentHtml = "<p onclick=\"alert(1)\" style=\"color:red\">Hello <strong>world</strong></p><script>alert('x')</script><a href=\"javascript:alert(1)\">bad</a><a href=\"https://example.com\" target=\"_self\">ok</a>"
+        });
+
+        var created = Assert.IsType<CreatedAtActionResult>(result.Result);
+        var stock = Assert.IsType<Stock>(created.Value);
+        Assert.NotNull(stock.CommentHtml);
+        Assert.Contains("<p>Hello <strong>world</strong></p>", stock.CommentHtml);
+        Assert.DoesNotContain("script", stock.CommentHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("onclick", stock.CommentHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("style=", stock.CommentHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("javascript:", stock.CommentHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("href=\"https://example.com\"", stock.CommentHtml);
+        Assert.Contains("rel=\"noopener noreferrer\"", stock.CommentHtml);
+        Assert.Contains("target=\"_blank\"", stock.CommentHtml);
+
+        var persisted = await context.Stocks.SingleAsync(x => x.Id == stock.Id);
+        Assert.Equal(stock.CommentHtml, persisted.CommentHtml);
+    }
+
+    [Fact]
+    public async Task Create_BlankCommentMarkup_IsStoredAsNull()
+    {
+        await using var context = CreateContext();
+        var controller = CreateController(context);
+
+        var result = await controller.Create(new Stock
+        {
+            Ticker = "CMT2",
+            Name = "Blank Comment Corp",
+            CommonName = "Blank",
+            Exchange = "NYSE",
+            CurrentPrice = 10m,
+            CommentHtml = "<p><br></p>"
+        });
+
+        var created = Assert.IsType<CreatedAtActionResult>(result.Result);
+        var stock = Assert.IsType<Stock>(created.Value);
+        Assert.Null(stock.CommentHtml);
+        Assert.Null((await context.Stocks.SingleAsync(x => x.Id == stock.Id)).CommentHtml);
+    }
+
+    [Fact]
+    public async Task UpdateMetadata_OmittedCommentHtml_PreservesStoredComment()
+    {
+        await using var context = CreateContext();
+        var existing = new Stock
+        {
+            Id = 3140,
+            Ticker = "CMT3",
+            Name = "Preserve Comment Corp",
+            CommonName = "Preserve",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 10m,
+            UpdatedAt = DateTime.UtcNow,
+            CommentHtml = "<p>Existing comment</p>"
+        };
+        context.Stocks.Add(existing);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var result = await controller.UpdateMetadata(existing.Id, new UpdateStockMetadataRequest
+        {
+            Name = existing.Name,
+            CommonName = existing.CommonName,
+            CurrentPrice = 11m
+        });
+
+        Assert.IsType<NoContentResult>(result);
+        var persisted = await context.Stocks.SingleAsync(x => x.Id == existing.Id);
+        Assert.Equal("<p>Existing comment</p>", persisted.CommentHtml);
+    }
+
+    [Fact]
+    public async Task UpdateMetadata_CommentHtml_IsSanitizedAndCanBeCleared()
+    {
+        await using var context = CreateContext();
+        var existing = new Stock
+        {
+            Id = 3141,
+            Ticker = "CMT4",
+            Name = "Update Comment Corp",
+            CommonName = "Update",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 10m,
+            UpdatedAt = DateTime.UtcNow,
+            CommentHtml = "<p>Old</p>"
+        };
+        context.Stocks.Add(existing);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var updateResult = await controller.UpdateMetadata(existing.Id, new UpdateStockMetadataRequest
+        {
+            Name = existing.Name,
+            CommonName = existing.CommonName,
+            CurrentPrice = 11m,
+            CommentHtml = "<p onclick=\"x\">New <em>text</em></p><script>bad()</script>"
+        });
+
+        Assert.IsType<NoContentResult>(updateResult);
+        var persisted = await context.Stocks.SingleAsync(x => x.Id == existing.Id);
+        Assert.Equal("<p>New <em>text</em></p>", persisted.CommentHtml);
+
+        var clearResult = await controller.UpdateMetadata(existing.Id, new UpdateStockMetadataRequest
+        {
+            Name = existing.Name,
+            CommonName = existing.CommonName,
+            CurrentPrice = 12m,
+            CommentHtml = "<p><br></p>"
+        });
+
+        Assert.IsType<NoContentResult>(clearResult);
+        var cleared = await context.Stocks.SingleAsync(x => x.Id == existing.Id);
+        Assert.Null(cleared.CommentHtml);
+    }
+
+    [Fact]
+    public async Task UpdateEdit_SanitizesCommentHtml()
+    {
+        await using var context = CreateContext();
+        var stock = new Stock
+        {
+            Id = 3142,
+            Ticker = "CMT5",
+            Name = "Edit Comment Corp",
+            CommonName = "Edit",
+            Exchange = StockExchanges.Nyse,
+            CurrentPrice = 10m,
+            UpdatedAt = DateTime.UtcNow
+        };
+        context.Stocks.Add(stock);
+        await context.SaveChangesAsync();
+        var controller = CreateController(context);
+
+        var result = await controller.UpdateEdit(stock.Id, new UpdateStockEditRequest
+        {
+            Ticker = stock.Ticker,
+            Exchange = stock.Exchange,
+            Name = stock.Name,
+            CommonName = stock.CommonName,
+            CurrentPrice = 12m,
+            CommentHtml = "<div style=\"position:fixed\">Updated</div><img src=\"x\" onerror=\"alert(1)\">",
+            IdentityEditingEnabled = false,
+            RetainProviderSymbol = false
+        });
+
+        Assert.IsType<NoContentResult>(result);
+        var persisted = await context.Stocks.SingleAsync(x => x.Id == stock.Id);
+        Assert.Equal("<div>Updated</div>", persisted.CommentHtml);
+    }
+
+    [Fact]
+    public void CommentRequests_TrackCommentHtmlPresenceFromJson()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        var omittedMetadata = JsonSerializer.Deserialize<UpdateStockMetadataRequest>("{}", options)!;
+        Assert.False(omittedMetadata.HasCommentHtml);
+
+        var explicitNullMetadata = JsonSerializer.Deserialize<UpdateStockMetadataRequest>("{\"commentHtml\":null}", options)!;
+        Assert.True(explicitNullMetadata.HasCommentHtml);
+        Assert.Null(explicitNullMetadata.CommentHtml);
+
+        var withCommentEdit = JsonSerializer.Deserialize<UpdateStockEditRequest>("{\"commentHtml\":\"<p>Hi</p>\"}", options)!;
+        Assert.True(withCommentEdit.HasCommentHtml);
+        Assert.Equal("<p>Hi</p>", withCommentEdit.CommentHtml);
+
+        var omittedEdit = JsonSerializer.Deserialize<UpdateStockEditRequest>("{}", options)!;
+        Assert.False(omittedEdit.HasCommentHtml);
+    }
+
+    [Fact]
+    public void CommentSanitizer_WrapsTablesAndIsIdempotent()
+    {
+        var ok = StockCommentHtmlSanitizer.TrySanitize(
+            "<table><tr><td style=\"width:10px\" colspan=\"2\">A</td></tr></table><script>x</script>",
+            out var sanitized,
+            out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.NotNull(sanitized);
+        Assert.Contains("<div class=\"stock-comment-table-wrap\"><table>", sanitized);
+        Assert.Contains("colspan=\"2\"", sanitized);
+        Assert.DoesNotContain("style=", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("script", sanitized, StringComparison.OrdinalIgnoreCase);
+
+        Assert.True(StockCommentHtmlSanitizer.TrySanitize(sanitized, out var sanitizedAgain, out _));
+        Assert.Equal(sanitized, sanitizedAgain);
     }
 
     private static AppDbContext CreateContext()
