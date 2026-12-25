@@ -25,6 +25,14 @@ public class Stock
     public string? FinanzenNetSlug { get; set; }
 
     /// <summary>
+    /// Optional sanitized HTML comment shown in the stock price panel.
+    /// Stored as MySQL <c>longtext</c> to support large formatted content.
+    /// Null or whitespace means the stock has no comment.
+    /// </summary>
+    [Column(TypeName = "longtext")]
+    public string? CommentHtml { get; set; }
+
+    /// <summary>
     /// Absolute daily change of <see cref="CurrentPrice"/> in the application/normalized currency
     /// (e.g. EUR). Null when not yet populated or unavailable from the provider.
     /// </summary>
