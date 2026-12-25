@@ -73,6 +73,11 @@ public class StocksController : ControllerBase
         stock.FinanzenNetSlug = string.IsNullOrWhiteSpace(stock.FinanzenNetSlug)
             ? null
             : stock.FinanzenNetSlug.Trim();
+        if (!StockCommentHtmlSanitizer.TrySanitize(stock.CommentHtml, out var commentHtml, out var commentError))
+        {
+            return BadRequest(commentError);
+        }
+        stock.CommentHtml = commentHtml;
         stock.Name = (stock.Name ?? string.Empty).Trim();
         stock.CommonName = string.IsNullOrWhiteSpace(stock.CommonName)
             ? stock.Name
@@ -693,6 +698,15 @@ public class StocksController : ControllerBase
             : request.FinanzenNetSlug.Trim();
         var name = (request.Name ?? string.Empty).Trim();
         var commonName = string.IsNullOrWhiteSpace(request.CommonName) ? name : request.CommonName.Trim();
+        var commentHtml = existing.CommentHtml;
+        if (request.HasCommentHtml)
+        {
+            if (!StockCommentHtmlSanitizer.TrySanitize(request.CommentHtml, out var sanitizedCommentHtml, out var commentError))
+            {
+                return BadRequest(commentError);
+            }
+            commentHtml = sanitizedCommentHtml;
+        }
 
         var slugError = ValidateFinanzenNetSlug(finanzenNetSlug);
         if (slugError is not null) return slugError;
@@ -716,6 +730,7 @@ public class StocksController : ControllerBase
         existing.Wkn = wkn;
         existing.Isin = isin;
         existing.FinanzenNetSlug = finanzenNetSlug;
+        existing.CommentHtml = commentHtml;
         existing.IndustryId = industryId;
         existing.SectorId = sectorId;
         existing.UpdatedAt = DateTime.UtcNow;
@@ -935,6 +950,15 @@ public class StocksController : ControllerBase
 
             var name = (request.Name ?? string.Empty).Trim();
             var commonName = string.IsNullOrWhiteSpace(request.CommonName) ? name : request.CommonName.Trim();
+            var commentHtml = stock.CommentHtml;
+            if (request.HasCommentHtml)
+            {
+                if (!StockCommentHtmlSanitizer.TrySanitize(request.CommentHtml, out var sanitizedCommentHtml, out var commentError))
+                {
+                    return new EditMutationResult(ActionResult: BadRequest(commentError));
+                }
+                commentHtml = sanitizedCommentHtml;
+            }
 
             stock.Ticker = newTicker;
             stock.Exchange = newExchange;
@@ -943,6 +967,7 @@ public class StocksController : ControllerBase
             stock.Wkn = wkn;
             stock.Isin = isin;
             stock.FinanzenNetSlug = finanzenNetSlug;
+            stock.CommentHtml = commentHtml;
             stock.IndustryId = industryId;
             stock.SectorId = sectorId;
             stock.UpdatedAt = DateTime.UtcNow;

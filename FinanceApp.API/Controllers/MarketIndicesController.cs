@@ -375,6 +375,7 @@ public class MarketIndicesController : ControllerBase
             Isin = x.Stock.Isin,
             Wkn = x.Stock.Wkn,
             FinanzenNetSlug = x.Stock.FinanzenNetSlug,
+            CommentHtml = x.Stock.CommentHtml,
             CurrentPrice = x.Stock.CurrentPrice,
             CurrentPriceChange = x.Stock.CurrentPriceChange,
             CurrentPriceChangePercent = x.Stock.CurrentPriceChangePercent,
