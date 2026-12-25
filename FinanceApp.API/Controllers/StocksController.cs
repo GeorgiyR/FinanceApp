@@ -287,6 +287,23 @@ public class StocksController : ControllerBase
         }
 
         var stocks = PrepareStocksForResponse(await query.ToListAsync());
+        if (includeCatalog && stocks.Count > 0)
+        {
+            var stockIds = stocks.Select(stock => stock.Id).ToList();
+            var fundamentals = await _context.FundamentalsSnapshots
+                .AsNoTracking()
+                .Where(snapshot => stockIds.Contains(snapshot.StockId))
+                .Select(snapshot => new { snapshot.StockId, snapshot.MarketCap, snapshot.PeRatio })
+                .ToListAsync();
+            var fundamentalsByStockId = fundamentals.ToDictionary(snapshot => snapshot.StockId);
+            foreach (var stock in stocks)
+            {
+                if (!fundamentalsByStockId.TryGetValue(stock.Id, out var snapshot)) continue;
+                stock.MarketCap = snapshot.MarketCap;
+                stock.PeRatio = snapshot.PeRatio;
+            }
+        }
+
         var userTrackedIds = (await UserTrackedStockIds(CurrentUserId).ToListAsync()).ToHashSet();
         foreach (var stock in stocks)
         {
