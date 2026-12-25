@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using FinanceApp.Core.Models;
 
 namespace FinanceApp.API.Models;
@@ -261,6 +262,8 @@ public sealed class UpdateStockPurchaseCandidatePriorityResponse
 /// </summary>
 public sealed class UpdateStockMetadataRequest
 {
+    private string? _commentHtml;
+
     public string Name { get; init; } = string.Empty;
     public string? CommonName { get; init; }
     public string? Wkn { get; init; }
@@ -270,6 +273,23 @@ public sealed class UpdateStockMetadataRequest
     public int? SectorId { get; init; }
     public int? IndustryId { get; init; }
     public List<int>? MarketIndexIds { get; init; }
+
+    /// <summary>
+    /// Sanitized HTML comment. When omitted from JSON, the stored comment is preserved;
+    /// explicitly sending <c>null</c> or an empty value clears it.
+    /// </summary>
+    public string? CommentHtml
+    {
+        get => _commentHtml;
+        init
+        {
+            _commentHtml = value;
+            HasCommentHtml = true;
+        }
+    }
+
+    [JsonIgnore]
+    public bool HasCommentHtml { get; private init; }
 }
 
 public sealed class UpdateStockIdentityRequest
@@ -282,6 +302,8 @@ public sealed class UpdateStockIdentityRequest
 
 public sealed class UpdateStockEditRequest
 {
+    private string? _commentHtml;
+
     public string Ticker { get; init; } = string.Empty;
     public string Exchange { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
@@ -296,6 +318,23 @@ public sealed class UpdateStockEditRequest
     public string ConfirmationText { get; init; } = string.Empty;
     public bool IdentityEditingEnabled { get; init; }
     public bool RetainProviderSymbol { get; init; }
+
+    /// <summary>
+    /// Sanitized HTML comment. When omitted from JSON, the stored comment is preserved;
+    /// explicitly sending <c>null</c> or an empty value clears it.
+    /// </summary>
+    public string? CommentHtml
+    {
+        get => _commentHtml;
+        init
+        {
+            _commentHtml = value;
+            HasCommentHtml = true;
+        }
+    }
+
+    [JsonIgnore]
+    public bool HasCommentHtml { get; private init; }
 }
 
 public sealed class StockIdentityChangeResponse

@@ -79,6 +79,7 @@ public sealed class IndexConstituentDto
     public string? Isin { get; init; }
     public string? Wkn { get; init; }
     public string? FinanzenNetSlug { get; init; }
+    public string? CommentHtml { get; init; }
     public decimal? CurrentPrice { get; init; }
     public decimal? CurrentPriceChange { get; init; }
     public decimal? CurrentPriceChangePercent { get; init; }
