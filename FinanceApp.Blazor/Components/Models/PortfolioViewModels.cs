@@ -25,6 +25,7 @@ public sealed class PortfolioStockViewModel
     public string? Exchange { get; set; }
     public string? Isin { get; set; }
     public string? FinanzenNetSlug { get; set; }
+    public string? CommentHtml { get; set; }
     public decimal CurrentPrice { get; set; }
     public decimal? CurrentPriceChange { get; set; }
     public decimal? CurrentPriceChangePercent { get; set; }

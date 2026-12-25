@@ -16,6 +16,7 @@ public sealed class TrackedStockViewModel
     public string? Wkn { get; set; }
     public string? Isin { get; set; }
     public string? FinanzenNetSlug { get; set; }
+    public string? CommentHtml { get; set; }
     public string? ProviderSymbol { get; set; }
     public int? SectorId { get; set; }
     public int? IndustryId { get; set; }

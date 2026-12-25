@@ -211,6 +211,10 @@
                     <label class="login-field">Текущая цена (€)<InputNumber @bind-Value="_editForm.CurrentPrice" step="0.01" /></label>
                     <label class="login-field">Finanzen.net slug<InputText @bind-Value="_editForm.FinanzenNetSlug" /></label>
                 </div>
+                <div class="stock-edit-comment">
+                    <span class="stock-edit-comment-label">Комментарий</span>
+                    <HtmlEditor @ref="_commentEditor" @bind-Value="_editForm.CommentHtml" />
+                </div>
                 <fieldset class="stock-edit-indices"><legend>Биржевые индексы</legend>
                     @foreach (var index in EditMarketIndices) { <label><input type="checkbox" checked="@_editForm.MarketIndexIds.Contains(index.Id)" @onchange="args => ToggleEditMarketIndex(index.Id, args)" /> @index.Name@(index.IsArchived ? " (архив)" : "")</label> }
                 </fieldset>
@@ -259,6 +263,7 @@
     private bool _identityEditingEnabled;
     private bool _createModalOpen;
     private bool _editSaving;
+    private HtmlEditor? _commentEditor;
     private string? _editError;
     private bool _canEditStocks;
     private const int PageSize = 50;
@@ -438,7 +443,7 @@
         {
             Ticker = stock.Ticker, Exchange = stock.Exchange, Name = stock.Name, CommonName = stock.CommonName,
             CurrentPrice = stock.CurrentPrice, Wkn = stock.Wkn ?? string.Empty, Isin = stock.Isin ?? string.Empty,
-            FinanzenNetSlug = stock.FinanzenNetSlug ?? string.Empty, SectorId = stock.SectorId ?? stock.Sector?.Id,
+            FinanzenNetSlug = stock.FinanzenNetSlug ?? string.Empty, CommentHtml = stock.CommentHtml, SectorId = stock.SectorId ?? stock.Sector?.Id,
             IndustryId = stock.IndustryId ?? stock.Industry?.Id, MarketIndexIds = [.. stock.MarketIndexIds]
         };
     }
@@ -477,6 +482,7 @@
     private async Task SaveStockEditAsync()
     {
         if ((_editingStock is null && !_createModalOpen) || _editSaving) return;
+        if (_commentEditor is not null) _editForm.CommentHtml = await _commentEditor.GetHtmlAsync();
         var stock = _editingStock;
         var ticker = stock is null || _identityEditingEnabled ? _editForm.Ticker.Trim().ToUpperInvariant() : stock.Ticker;
         var exchange = stock is null || _identityEditingEnabled ? _editForm.Exchange.Trim() : stock.Exchange;
@@ -501,6 +507,7 @@
                 wkn = NullIfEmpty(_editForm.Wkn?.Trim().ToUpperInvariant()),
                 isin = NullIfEmpty(_editForm.Isin?.Trim().ToUpperInvariant()),
                 finanzenNetSlug = NullIfEmpty(_editForm.FinanzenNetSlug?.Trim().ToLowerInvariant()),
+                commentHtml = NullIfEmpty(_editForm.CommentHtml),
                 currentPrice = _editForm.CurrentPrice, sectorId = _editForm.SectorId, industryId = _editForm.IndustryId,
                 marketIndexIds = _editForm.MarketIndexIds.Distinct().ToList(), confirmationText,
                 identityEditingEnabled = identityChanged && _identityEditingEnabled, retainProviderSymbol = false
@@ -764,7 +771,7 @@
         quote is not null && quote.QuoteUnitMultiplier != 1m && !string.IsNullOrWhiteSpace(quote.NormalizedQuoteCurrency)
             ? $"Нормализовано: {quote.NormalizedCurrentPrice.ToString("N3", RussianCulture)} {quote.NormalizedQuoteCurrency}"
             : null;
-    private static PortfolioStockViewModel ToHistoryStock(TrackedStockViewModel stock) => new() { Id = stock.Id, Ticker = stock.Ticker, Name = stock.Name, CommonName = stock.CommonName, Exchange = stock.Exchange, Isin = stock.Isin, FinanzenNetSlug = stock.FinanzenNetSlug, CurrentPrice = stock.CurrentPrice, CurrentPriceChange = stock.CurrentPriceChange, CurrentPriceChangePercent = stock.CurrentPriceChangePercent, CurrentPriceAt = stock.CurrentPriceAt };
+    private static PortfolioStockViewModel ToHistoryStock(TrackedStockViewModel stock) => new() { Id = stock.Id, Ticker = stock.Ticker, Name = stock.Name, CommonName = stock.CommonName, Exchange = stock.Exchange, Isin = stock.Isin, FinanzenNetSlug = stock.FinanzenNetSlug, CommentHtml = stock.CommentHtml, CurrentPrice = stock.CurrentPrice, CurrentPriceChange = stock.CurrentPriceChange, CurrentPriceChangePercent = stock.CurrentPriceChangePercent, CurrentPriceAt = stock.CurrentPriceAt };
     private sealed class MeUserViewModel { public bool CanEditStocks { get; set; } }
     private sealed class CatalogStockEditModel
     {
@@ -778,6 +785,7 @@
         [RegularExpression(@"^$|^[A-Za-z0-9]{6}$", ErrorMessage = "WKN должен содержать 6 букв или цифр.")] public string Wkn { get; set; } = string.Empty;
         [RegularExpression(@"^$|^[A-Za-z]{2}[A-Za-z0-9]{10}$", ErrorMessage = "ISIN должен содержать 2 буквы и 10 букв или цифр.")] public string Isin { get; set; } = string.Empty;
         [RegularExpression(@"^$|^[a-z0-9][a-z0-9_-]*$", ErrorMessage = "Некорректный Finanzen.net slug.")] public string FinanzenNetSlug { get; set; } = string.Empty;
+        public string? CommentHtml { get; set; }
         public int? SectorId { get; set; }
         public int? IndustryId { get; set; }
         public List<int> MarketIndexIds { get; set; } = [];

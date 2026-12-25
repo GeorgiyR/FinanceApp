@@ -155,6 +155,10 @@
                     <label class="login-field">Текущая цена (€)<InputNumber @bind-Value="_stockEditForm.CurrentPrice" step="0.01" /></label>
                     <label class="login-field">Finanzen.net slug<InputText @bind-Value="_stockEditForm.FinanzenNetSlug" /></label>
                 </div>
+                <div class="stock-edit-comment">
+                    <span class="stock-edit-comment-label">Комментарий</span>
+                    <HtmlEditor @ref="_commentEditor" @bind-Value="_stockEditForm.CommentHtml" />
+                </div>
                 @if (_marketIndices.Count > 0)
                 {
                     <fieldset class="stock-edit-indices"><legend>Биржевые индексы</legend>
@@ -235,6 +239,7 @@
     private bool _identityEditingEnabled;
     private bool _stockEditSaving;
     private bool _stockModalOpen;
+    private HtmlEditor? _commentEditor;
     private TrackedStockViewModel? _fundamentalsStock;
     private bool _permanentDeleteConfirmationOpen;
     private bool _permanentDeleteSaving;
@@ -725,6 +730,7 @@
             Wkn = stock.Wkn ?? string.Empty,
             Isin = stock.Isin ?? string.Empty,
             FinanzenNetSlug = stock.FinanzenNetSlug ?? string.Empty,
+            CommentHtml = stock.CommentHtml,
             SectorId = stock.SectorId ?? stock.Sector?.Id,
             IndustryId = stock.IndustryId ?? stock.Industry?.Id,
             MarketIndexIds = [.. stock.MarketIndexIds]
@@ -833,6 +839,7 @@
     private async Task SaveStockAsync()
     {
         if (!_stockModalOpen || _stockEditSaving) return;
+        if (_commentEditor is not null) _stockEditForm.CommentHtml = await _commentEditor.GetHtmlAsync();
         var original = _editingStock;
         var ticker = original is null || _identityEditingEnabled ? _stockEditForm.Ticker.Trim().ToUpperInvariant() : original.Ticker;
         var exchange = original is null || _identityEditingEnabled ? _stockEditForm.Exchange.Trim() : original.Exchange;
@@ -860,6 +867,7 @@
                 wkn = NullIfEmpty(_stockEditForm.Wkn?.Trim().ToUpperInvariant()),
                 isin = NullIfEmpty(_stockEditForm.Isin?.Trim().ToUpperInvariant()),
                 finanzenNetSlug = NullIfEmpty(_stockEditForm.FinanzenNetSlug?.Trim().ToLowerInvariant()),
+                commentHtml = NullIfEmpty(_stockEditForm.CommentHtml),
                 currentPrice = _stockEditForm.CurrentPrice,
                 sectorId = _stockEditForm.SectorId,
                 industryId = _stockEditForm.IndustryId,
@@ -932,6 +940,7 @@
         [RegularExpression(@"^$|^[A-Za-z0-9]{6}$", ErrorMessage = "WKN должен содержать 6 букв или цифр.")] public string Wkn { get; set; } = string.Empty;
         [RegularExpression(@"^$|^[A-Za-z]{2}[A-Za-z0-9]{10}$", ErrorMessage = "ISIN должен содержать 2 буквы и 10 букв или цифр.")] public string Isin { get; set; } = string.Empty;
         [RegularExpression(@"^$|^[a-z0-9][a-z0-9_-]*$", ErrorMessage = "Slug может содержать строчные латинские буквы, цифры, дефис и подчёркивание.")] public string FinanzenNetSlug { get; set; } = string.Empty;
+        public string? CommentHtml { get; set; }
         public int? SectorId { get; set; }
         public int? IndustryId { get; set; }
         public List<int> MarketIndexIds { get; set; } = [];

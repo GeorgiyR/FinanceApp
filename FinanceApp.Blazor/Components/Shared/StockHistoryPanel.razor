@@ -129,7 +129,11 @@
         {
             <div class="volume-cap-note">Аукционные объёмы в начале и конце сессии ограничены по шкале; точное значение — во всплывающей подсказке.</div>
         }
-        <TechnicalAnalysisPanel StockId="Stock.Id" />
+        <TechnicalAnalysisPanel StockId="Stock.Id" CommentHtml="@Stock.CommentHtml" />
+    }
+    @if (_historyLoading || !string.IsNullOrWhiteSpace(_historyError) || _history?.Points.Count is null or 0)
+    {
+        <StockCommentSection CommentHtml="@Stock.CommentHtml" />
     }
 </section>
 

@@ -264,6 +264,10 @@
                         <label class="login-field">Текущая цена (€)<InputNumber @bind-Value="_editForm.CurrentPrice" step="0.01" /></label>
                         <label class="login-field">Finanzen.net slug<InputText @bind-Value="_editForm.FinanzenNetSlug" /></label>
                     </div>
+                    <div class="stock-edit-comment">
+                        <span class="stock-edit-comment-label">Комментарий</span>
+                        <HtmlEditor @ref="_commentEditor" @bind-Value="_editForm.CommentHtml" />
+                    </div>
                     <fieldset class="stock-edit-indices">
                         <legend>Биржевые индексы</legend>
                         @foreach (var index in MarketIndices)
@@ -336,6 +340,7 @@
     private bool _editLoading;
     private bool _editSaving;
     private string? _editError;
+    private HtmlEditor? _commentEditor;
 
     private IEnumerable<TrackedIndustryDirectoryViewModel> EditIndustries =>
         Sectors.Where(sector => sector.Id == _editForm.SectorId)
@@ -827,6 +832,7 @@
                     Wkn = stock.Wkn ?? string.Empty,
                     Isin = stock.Isin ?? string.Empty,
                     FinanzenNetSlug = stock.FinanzenNetSlug ?? string.Empty,
+                    CommentHtml = stock.CommentHtml,
                     CurrentPrice = stock.CurrentPrice,
                     SectorId = stock.SectorId,
                     IndustryId = stock.IndustryId,
@@ -894,6 +900,7 @@
         _editError = null;
         try
         {
+            if (_commentEditor is not null) _editForm.CommentHtml = await _commentEditor.GetHtmlAsync();
             using var client = await CreateAuthenticatedClientAsync();
             if (client is null)
             {
@@ -909,6 +916,7 @@
                 wkn = NullIfEmpty(_editForm.Wkn?.Trim().ToUpperInvariant()),
                 isin = NullIfEmpty(_editForm.Isin?.Trim().ToUpperInvariant()),
                 finanzenNetSlug = NullIfEmpty(_editForm.FinanzenNetSlug?.Trim().ToLowerInvariant()),
+                commentHtml = NullIfEmpty(_editForm.CommentHtml),
                 currentPrice = _editForm.CurrentPrice,
                 sectorId = _editForm.SectorId,
                 industryId = _editForm.IndustryId,
@@ -945,7 +953,7 @@
     private static PortfolioStockViewModel ToHistoryStock(IndexConstituentDto constituent) => new()
     {
         Id = constituent.StockId, Ticker = constituent.Ticker, Name = constituent.Name, CommonName = constituent.CommonName, Exchange = constituent.Exchange, Isin = constituent.Isin,
-        FinanzenNetSlug = constituent.FinanzenNetSlug,
+        FinanzenNetSlug = constituent.FinanzenNetSlug, CommentHtml = constituent.CommentHtml,
         CurrentPrice = constituent.CurrentPrice ?? 0m, CurrentPriceChange = constituent.CurrentPriceChange, CurrentPriceChangePercent = constituent.CurrentPriceChangePercent, CurrentPriceAt = constituent.CurrentPriceAt
     };
 
@@ -1046,6 +1054,7 @@
         public string Isin { get; set; } = string.Empty;
         [System.ComponentModel.DataAnnotations.RegularExpression(@"^$|^[a-z0-9][a-z0-9_-]*$", ErrorMessage = "Некорректный Finanzen.net slug.")]
         public string FinanzenNetSlug { get; set; } = string.Empty;
+        public string? CommentHtml { get; set; }
         public int? SectorId { get; set; }
         public int? IndustryId { get; set; }
         public List<int> MarketIndexIds { get; set; } = [];
@@ -1062,6 +1071,7 @@
         public string? Wkn { get; set; }
         public string? Isin { get; set; }
         public string? FinanzenNetSlug { get; set; }
+        public string? CommentHtml { get; set; }
         public int? SectorId { get; set; }
         public int? IndustryId { get; set; }
         public List<int> MarketIndexIds { get; set; } = [];
@@ -1099,6 +1109,7 @@
         public string? ProviderSupersector { get; set; }
         public decimal? WeightPercent { get; set; }
         public string? FinanzenNetSlug { get; set; }
+        public string? CommentHtml { get; set; }
         public decimal? CurrentPrice { get; set; }
         public decimal? CurrentPriceChange { get; set; }
         public decimal? CurrentPriceChangePercent { get; set; }

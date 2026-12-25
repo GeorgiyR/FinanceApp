@@ -1,0 +1,11 @@
+@if (!string.IsNullOrWhiteSpace(CommentHtml))
+{
+    <details class="analysis-details stock-comment-details">
+        <summary>Комментарий</summary>
+        <div class="stock-comment-content">@((MarkupString)CommentHtml)</div>
+    </details>
+}
+
+@code {
+    [Parameter] public string? CommentHtml { get; set; }
+}
