@@ -2848,6 +2848,55 @@ public class StocksControllerTests
     }
 
     [Fact]
+    public async Task GetCatalog_EnrichesStocksWithFundamentalsSnapshotValues()
+    {
+        await using var context = CreateContext();
+        context.Stocks.AddRange(
+            new Stock
+            {
+                Id = 601,
+                Ticker = "FUND1",
+                Name = "Fundamentals One",
+                CommonName = "Fundamentals One",
+                Exchange = StockExchanges.Nyse,
+                CurrentPrice = 10m,
+                UpdatedAt = DateTime.UtcNow,
+                TrackingStatus = StockTrackingStatus.CatalogOnly
+            },
+            new Stock
+            {
+                Id = 602,
+                Ticker = "FUND2",
+                Name = "Fundamentals Two",
+                CommonName = "Fundamentals Two",
+                Exchange = StockExchanges.Nyse,
+                CurrentPrice = 20m,
+                UpdatedAt = DateTime.UtcNow,
+                TrackingStatus = StockTrackingStatus.CatalogOnly
+            });
+        context.FundamentalsSnapshots.Add(new CompanyFundamentalsSnapshot
+        {
+            StockId = 601,
+            SourceSymbol = "FUND1",
+            MarketCap = 123_000_000_000m,
+            PeRatio = 17.4m,
+            FetchedAtUtc = DateTime.UtcNow
+        });
+        await context.SaveChangesAsync();
+
+        var controller = CreateController(context);
+        var result = await controller.GetCatalog();
+
+        var stocks = Assert.IsAssignableFrom<IEnumerable<Stock>>(result.Value).ToList();
+        var withSnapshot = Assert.Single(stocks, stock => stock.Id == 601);
+        Assert.Equal(123_000_000_000m, withSnapshot.MarketCap);
+        Assert.Equal(17.4m, withSnapshot.PeRatio);
+        var withoutSnapshot = Assert.Single(stocks, stock => stock.Id == 602);
+        Assert.Null(withoutSnapshot.MarketCap);
+        Assert.Null(withoutSnapshot.PeRatio);
+    }
+
+    [Fact]
     public async Task GetCatalogPerformance_1w_UsesCurrentPriceAsEndpoint_WhenItIsNewerThanHistory()
     {
         await using var context = CreateContext();
