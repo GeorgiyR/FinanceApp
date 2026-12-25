@@ -113,4 +113,12 @@ public class Stock
 
     [NotMapped]
     public List<int>? MarketIndexIds { get; set; }
+
+    /// <summary>Latest snapshot market capitalization. Populated by catalog responses; not persisted.</summary>
+    [NotMapped]
+    public decimal? MarketCap { get; set; }
+
+    /// <summary>Latest snapshot trailing P/E ratio. Populated by catalog responses; not persisted.</summary>
+    [NotMapped]
+    public decimal? PeRatio { get; set; }
 }
