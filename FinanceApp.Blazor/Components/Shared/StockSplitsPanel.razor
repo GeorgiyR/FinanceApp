@@ -83,8 +83,12 @@
                             <td>@split.SplitDate.ToString("dd.MM.yyyy", RussianCulture)</td>
                             <td class="numeric">@split.Factor.ToString("0.######", RussianCulture)</td>
                             <td class="stock-splits-actions">
-                                <button type="button" class="stocks-toolbar-button" @onclick="() => BeginEdit(split)" disabled="@_saving">@L.T("splits.edit")</button>
-                                <button type="button" class="stocks-toolbar-button stock-splits-delete" @onclick="() => DeleteAsync(split)" disabled="@_saving">@L.T("splits.delete")</button>
+                                <button type="button" class="action-icon-button" title="@L.T("splits.edit")" aria-label="@L.T("splits.edit") @split.Ticker" @onclick="() => BeginEdit(split)" disabled="@_saving">
+                                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg>
+                                </button>
+                                <button type="button" class="action-icon-button action-delete-button" title="@L.T("splits.delete")" aria-label="@L.T("splits.delete") @split.Ticker" @onclick="() => DeleteAsync(split)" disabled="@_saving">
+                                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg>
+                                </button>
                             </td>
                         </tr>
                     }
