@@ -407,15 +407,46 @@ public class CatalogFundamentalsRefreshHostedServiceTests
         {
             await using var scope = Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var periodEnd = fetchedAtUtc.Date.AddMonths(-3);
             db.FundamentalsSnapshots.Add(new CompanyFundamentalsSnapshot
             {
                 StockId = stockId,
                 SourceSymbol = $"S{stockId}",
                 MarketCap = marketCap,
+                EnterpriseValue = marketCap - 10m,
+                TotalDebt = 10m,
+                CashAndEquivalents = 5m,
+                PeRatio = 15m,
                 Currency = "USD",
                 Source = "Yahoo Finance",
                 AsOfDate = fetchedAtUtc.Date,
-                FetchedAtUtc = fetchedAtUtc
+                FetchedAtUtc = fetchedAtUtc,
+                Periods =
+                [
+                    new FinancialPeriod
+                    {
+                        PeriodType = PeriodType.Quarterly,
+                        PeriodEndDate = periodEnd,
+                        Revenue = 10m,
+                        Ebitda = 3m,
+                        TotalAssets = 100m,
+                        FreeCashFlow = 5m,
+                        Source = "Yahoo Finance",
+                        AsOfDate = periodEnd,
+                        FetchedAtUtc = fetchedAtUtc
+                    }
+                ],
+                EarningsEvents =
+                [
+                    new EarningsEvent
+                    {
+                        FiscalPeriodEnd = periodEnd,
+                        ReportDate = fetchedAtUtc.Date.AddDays(10),
+                        DateStatus = EarningsDateStatus.Estimated,
+                        Source = "Yahoo Finance",
+                        FetchedAtUtc = fetchedAtUtc
+                    }
+                ]
             });
             await db.SaveChangesAsync();
         }

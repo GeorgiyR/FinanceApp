@@ -12,6 +12,76 @@ public class YahooFundamentalsServiceTests
     private const string ValidMinimalPayload =
         """{"quoteSummary":{"result":[{"summaryDetail":{"marketCap":{"raw":123456},"currency":"USD"}}]}}""";
 
+    private const string CompleteCoreModulesPayload =
+        """
+        {
+          "quoteSummary": {
+            "result": [
+              {
+                "summaryDetail": { "marketCap": { "raw": 1000 }, "trailingPE": { "raw": 20 }, "currency": "USD" },
+                "financialData": { "totalDebt": { "raw": 100 }, "totalCash": { "raw": 50 }, "financialCurrency": "USD" },
+                "defaultKeyStatistics": { "enterpriseValue": { "raw": 900 } },
+                "incomeStatementHistoryQuarterly": {
+                  "incomeStatementHistory": [
+                    { "endDate": { "raw": 1775001600 }, "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 } }
+                  ]
+                },
+                "balanceSheetHistoryQuarterly": {
+                  "balanceSheetStatements": [
+                    { "endDate": { "raw": 1775001600 }, "totalAssets": { "raw": 500 }, "totalLiab": { "raw": 200 } }
+                  ]
+                },
+                "cashflowStatementQuarterly": {
+                  "cashflowStatements": [
+                    { "endDate": { "raw": 1775001600 }, "totalCashFromOperatingActivities": { "raw": 30 }, "capitalExpenditures": { "raw": -10 } }
+                  ]
+                },
+                "earningsHistory": {
+                  "history": [
+                    {
+                      "quarter": { "raw": 1775001600, "fmt": "1Q2026" },
+                      "epsActual": { "raw": 1.0 },
+                      "epsEstimate": { "raw": 0.9 },
+                      "revenueEstimate": { "raw": 80 },
+                      "revenueActual": { "raw": 90 }
+                    }
+                  ]
+                },
+                "calendarEvents": {
+                  "earnings": {
+                    "earningsDate": [ { "raw": 1776001600 } ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+        """;
+
+    private const string MissingBalanceAndCashFlowPayload =
+        """
+        {
+          "quoteSummary": {
+            "result": [
+              {
+                "summaryDetail": { "marketCap": { "raw": 1000 }, "trailingPE": { "raw": 20 }, "currency": "USD" },
+                "financialData": { "totalDebt": { "raw": 100 }, "totalCash": { "raw": 50 }, "financialCurrency": "USD" },
+                "incomeStatementHistoryQuarterly": {
+                  "incomeStatementHistory": [
+                    { "endDate": { "raw": 1775001600 }, "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 } }
+                  ]
+                },
+                "earningsHistory": {
+                  "history": [
+                    { "quarter": { "raw": 1775001600, "fmt": "1Q2026" }, "epsActual": { "raw": 1.0 } }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+        """;
+
     [Fact]
     public async Task GetFundamentalsAsync_UsesCookieAndUrlEncodedCrumbPair()
     {
@@ -24,6 +94,7 @@ public class YahooFundamentalsServiceTests
         var result = await service.GetFundamentalsAsync("STX");
 
         Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
         Assert.Equal(123456m, result.Snapshot!.MarketCap);
         var request = Assert.Single(coordinator.Requests);
         Assert.Contains("crumb=ab%2Bc%2F%3D%3D", request.Url);
@@ -130,8 +201,48 @@ public class YahooFundamentalsServiceTests
         var result = await service.GetFundamentalsAsync("STX");
 
         Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
         Assert.NotNull(result.Snapshot);
         Assert.Equal(987654m, result.Snapshot!.TotalDebt);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_CompleteCoreModules_SetsIsComplete()
+    {
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, CompleteCoreModulesPayload);
+        var sessions = new StubYahooSessionService(
+            YahooSessionAcquisitionResult.Success(new YahooSession("A1=sessionCookie", "crumb", DateTimeOffset.UtcNow.AddMinutes(20))));
+        var service = CreateService(coordinator, sessions);
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(1000m, result.Snapshot!.MarketCap);
+        Assert.Equal(100m, result.Snapshot.TotalDebt);
+        Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
+        Assert.Contains(result.Snapshot.Periods, period => period.Revenue == 100m && period.TotalAssets == 500m && period.FreeCashFlow == 20m);
+        Assert.Contains(result.Snapshot.EarningsEvents, earningsEvent => earningsEvent.ReportDate.HasValue);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_MissingCoreModule_IsAcceptedButNotComplete()
+    {
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, MissingBalanceAndCashFlowPayload);
+        var sessions = new StubYahooSessionService(
+            YahooSessionAcquisitionResult.Success(new YahooSession("A1=sessionCookie", "crumb", DateTimeOffset.UtcNow.AddMinutes(20))));
+        var service = CreateService(coordinator, sessions);
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(1000m, result.Snapshot!.MarketCap);
+        Assert.Equal(100m, result.Snapshot.TotalDebt);
     }
 
     [Fact]

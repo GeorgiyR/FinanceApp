@@ -138,6 +138,7 @@ public class FundamentalsServiceTests
         await context.SaveChangesAsync();
 
         var originalAsOfDate = existing.AsOfDate;
+        var originalFetchedAtUtc = existing.FetchedAtUtc;
         var provider = new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(new CompanyFundamentalsSnapshot
         {
             SourceSymbol = "AAPL",
@@ -152,7 +153,8 @@ public class FundamentalsServiceTests
             .Include(x => x.EarningsEvents)
             .SingleAsync(x => x.StockId == 1);
 
-        Assert.Equal(FundamentalsState.Fresh, result.State);
+        Assert.Equal(FundamentalsState.Stale, result.State);
+        Assert.NotNull(result.WarningMessage);
         Assert.Equal(222m, persisted.MarketCap);
         Assert.Equal(90m, persisted.EnterpriseValue);
         Assert.Equal(50m, persisted.TotalDebt);
@@ -171,9 +173,71 @@ public class FundamentalsServiceTests
         Assert.Equal("USD", persisted.Currency);
         Assert.Equal("AAPL", persisted.SourceSymbol);
         Assert.Equal(originalAsOfDate, persisted.AsOfDate);
-        Assert.Equal(FixedNow.UtcDateTime, persisted.FetchedAtUtc);
+        Assert.Equal(originalFetchedAtUtc, persisted.FetchedAtUtc);
         Assert.Equal(2, persisted.Periods.Count);
         Assert.Equal(2, persisted.EarningsEvents.Count);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_PartialResponseWithoutExistingSnapshot_ReturnsStaleAndGetRetriesUntilComplete()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        await context.SaveChangesAsync();
+
+        var callCount = 0;
+        var provider = new StubYahooFundamentalsService(_ =>
+        {
+            callCount++;
+            return callCount == 1
+                ? YahooFundamentalsResult.Success(new CompanyFundamentalsSnapshot
+                {
+                    SourceSymbol = "AAPL",
+                    MarketCap = 111m,
+                    FetchedAtUtc = FixedNow.UtcDateTime
+                })
+                : SuccessSnapshot("AAPL", FixedNow.UtcDateTime, 222m);
+        });
+        var service = CreateService(context, provider);
+
+        var first = await service.GetFundamentalsAsync(1);
+        Assert.Equal(FundamentalsState.Stale, first.State);
+        Assert.NotNull(first.WarningMessage);
+        Assert.NotNull(first.Snapshot);
+        Assert.Equal(111m, first.Snapshot!.MarketCap);
+
+        var second = await service.GetFundamentalsAsync(1);
+        Assert.Equal(2, callCount);
+        Assert.Equal(FundamentalsState.Fresh, second.State);
+        Assert.Null(second.WarningMessage);
+        Assert.Equal(222m, second.Snapshot!.MarketCap);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_IncompleteSnapshotWithinCacheDuration_RefreshesInsteadOfReturningFresh()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        context.FundamentalsSnapshots.Add(new CompanyFundamentalsSnapshot
+        {
+            StockId = 1,
+            SourceSymbol = "AAPL",
+            MarketCap = 111m,
+            Currency = "USD",
+            Source = "Yahoo Finance",
+            AsOfDate = FixedNow.AddHours(-1).UtcDateTime.Date,
+            FetchedAtUtc = FixedNow.AddHours(-1).UtcDateTime
+        });
+        await context.SaveChangesAsync();
+
+        var provider = new StubYahooFundamentalsService(_ => SuccessSnapshot("AAPL", FixedNow.UtcDateTime, 222m));
+        var service = CreateService(context, provider);
+
+        var result = await service.GetFundamentalsAsync(1);
+
+        Assert.Single(provider.RequestedSymbols);
+        Assert.Equal(FundamentalsState.Fresh, result.State);
+        Assert.Equal(222m, result.Snapshot!.MarketCap);
     }
 
     [Fact]
@@ -717,6 +781,384 @@ public class FundamentalsServiceTests
         Assert.Equal(EarningsDateStatus.Confirmed, event2026Q2.DateStatus);
     }
 
+    [Fact]
+    public async Task RefreshFundamentalsAsync_DuplicateExistingPeriods_MergesIntoSameRowsWithoutDataLossOrNewDuplicates()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var snapshot = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        var originalQuarter = snapshot.Periods.Single(x =>
+            x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 6, 30));
+        originalQuarter.Revenue = 70m;
+        originalQuarter.Ebitda = null;
+        originalQuarter.FreeCashFlow = null;
+        originalQuarter.TotalAssets = null;
+        originalQuarter.TotalLiabilities = null;
+        snapshot.Periods.Add(new FinancialPeriod
+        {
+            PeriodType = PeriodType.Quarterly,
+            PeriodEndDate = new DateTime(2026, 6, 30),
+            FiscalYear = 2026,
+            FiscalQuarter = 2,
+            ReportedCurrency = "USD",
+            Ebitda = 30m,
+            TotalAssets = 200m,
+            TotalLiabilities = 120m,
+            FreeCashFlow = 15m,
+            Source = "Yahoo Finance",
+            AsOfDate = new DateTime(2026, 6, 30),
+            FetchedAtUtc = FixedNow.AddDays(-2).UtcDateTime
+        });
+        context.FundamentalsSnapshots.Add(snapshot);
+        await context.SaveChangesAsync();
+
+        var originalPeriodIds = await context.FinancialPeriods
+            .Where(x => x.SnapshotId == snapshot.Id)
+            .Select(x => x.Id)
+            .OrderBy(x => x)
+            .ToArrayAsync();
+        Assert.Equal(3, originalPeriodIds.Length);
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 222m, stockId: 1);
+        providerSnapshot.EarningsEvents.Clear();
+        var providerPeriod = providerSnapshot.Periods.Single();
+        providerPeriod.PeriodEndDate = new DateTime(2026, 6, 30);
+        providerPeriod.FiscalYear = 2026;
+        providerPeriod.FiscalQuarter = 2;
+        providerPeriod.Revenue = 82m;
+        providerPeriod.NetIncome = 11m;
+        providerPeriod.Ebitda = 32m;
+        providerPeriod.TotalAssets = null;
+        providerPeriod.FreeCashFlow = null;
+
+        var provider = new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(providerSnapshot));
+        var service = CreateService(context, provider);
+
+        var result = await service.RefreshFundamentalsAsync(1);
+        Assert.Equal(FundamentalsState.Stale, result.State);
+
+        for (var refresh = 0; refresh < 2; refresh++)
+        {
+            if (refresh > 0)
+            {
+                await service.RefreshFundamentalsAsync(1);
+            }
+
+            var persisted = await context.FundamentalsSnapshots
+                .Include(x => x.Periods)
+                .SingleAsync(x => x.StockId == 1);
+
+            Assert.Equal(originalPeriodIds, persisted.Periods.Select(x => x.Id).OrderBy(x => x).ToArray());
+            var duplicates = persisted.Periods
+                .Where(x => x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 6, 30))
+                .OrderBy(x => x.Id)
+                .ToList();
+            Assert.Equal(2, duplicates.Count);
+            Assert.All(duplicates, period =>
+            {
+                Assert.Equal(82m, period.Revenue);
+                Assert.Equal(11m, period.NetIncome);
+                Assert.Equal(32m, period.Ebitda);
+            });
+            Assert.Equal(25m, duplicates[0].OperatingIncome);
+            Assert.Equal(1.2m, duplicates[0].EpsReported);
+            Assert.Equal(50m, duplicates[0].TotalDebt);
+            Assert.Equal(15m, duplicates[1].FreeCashFlow);
+            Assert.Equal(200m, duplicates[1].TotalAssets);
+            Assert.Equal(120m, duplicates[1].TotalLiabilities);
+        }
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_EarningsSameFiscalPeriodEnd_PreservesKnownReportDateAndMergesValues()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        existing.EarningsEvents.Clear();
+        existing.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 6, 30),
+            FiscalPeriod = "2026-06-30",
+            ReportDate = new DateTime(2026, 7, 15),
+            ReportDateEnd = new DateTime(2026, 7, 15),
+            DateStatus = EarningsDateStatus.Confirmed,
+            EpsEstimate = 1.1m,
+            EpsReported = 1.2m,
+            RevenueEstimate = 70m,
+            RevenueReported = 80m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.AddDays(-2).UtcDateTime
+        });
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 222m, stockId: 1);
+        providerSnapshot.EarningsEvents.Clear();
+        providerSnapshot.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 6, 30),
+            FiscalPeriod = null,
+            ReportDate = null,
+            DateStatus = EarningsDateStatus.Estimated,
+            EpsEstimate = 1.3m,
+            EpsReported = 1.25m,
+            RevenueEstimate = 72m,
+            RevenueReported = 82m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.UtcDateTime
+        });
+
+        var service = CreateService(context, new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(providerSnapshot)));
+
+        var result = await service.RefreshFundamentalsAsync(1);
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.EarningsEvents)
+            .SingleAsync(x => x.StockId == 1);
+
+        Assert.Equal(FundamentalsState.Fresh, result.State);
+        var earningsEvent = Assert.Single(persisted.EarningsEvents);
+        Assert.Equal(new DateTime(2026, 6, 30), earningsEvent.FiscalPeriodEnd);
+        Assert.Equal("2026-06-30", earningsEvent.FiscalPeriod);
+        Assert.Equal(new DateTime(2026, 7, 15), earningsEvent.ReportDate);
+        Assert.Equal(EarningsDateStatus.Confirmed, earningsEvent.DateStatus);
+        Assert.Equal(1.3m, earningsEvent.EpsEstimate);
+        Assert.Equal(1.25m, earningsEvent.EpsReported);
+        Assert.Equal(72m, earningsEvent.RevenueEstimate);
+        Assert.Equal(82m, earningsEvent.RevenueReported);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_EarningsSameFiscalPeriodWithoutPeriodEnd_PreservesReportDateAndMergesValues()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        existing.EarningsEvents.Clear();
+        existing.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 6, 30),
+            FiscalPeriod = "2026-06-30",
+            ReportDate = new DateTime(2026, 7, 15),
+            DateStatus = EarningsDateStatus.Confirmed,
+            EpsReported = 1.2m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.AddDays(-2).UtcDateTime
+        });
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 222m, stockId: 1);
+        providerSnapshot.EarningsEvents.Clear();
+        providerSnapshot.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriod = "2026-06-30",
+            DateStatus = EarningsDateStatus.Estimated,
+            EpsEstimate = 1.25m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.UtcDateTime
+        });
+
+        var service = CreateService(context, new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(providerSnapshot)));
+
+        await service.RefreshFundamentalsAsync(1);
+
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.EarningsEvents)
+            .SingleAsync(x => x.StockId == 1);
+
+        var earningsEvent = Assert.Single(persisted.EarningsEvents);
+        Assert.Equal(new DateTime(2026, 6, 30), earningsEvent.FiscalPeriodEnd);
+        Assert.Equal(new DateTime(2026, 7, 15), earningsEvent.ReportDate);
+        Assert.Equal(EarningsDateStatus.Confirmed, earningsEvent.DateStatus);
+        Assert.Equal(1.2m, earningsEvent.EpsReported);
+        Assert.Equal(1.25m, earningsEvent.EpsEstimate);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_NewConfirmedReportDate_UpdatesExistingSameEvent()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        existing.EarningsEvents.Clear();
+        existing.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 6, 30),
+            FiscalPeriod = "2026-06-30",
+            ReportDate = new DateTime(2026, 7, 15),
+            ReportDateEnd = new DateTime(2026, 7, 15),
+            DateStatus = EarningsDateStatus.Estimated,
+            EpsEstimate = 1.1m,
+            EpsReported = 1.05m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.AddDays(-2).UtcDateTime
+        });
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 222m, stockId: 1);
+        providerSnapshot.EarningsEvents.Clear();
+        providerSnapshot.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 6, 30),
+            FiscalPeriod = "2026-06-30",
+            ReportDate = new DateTime(2026, 7, 16),
+            ReportDateEnd = new DateTime(2026, 7, 16),
+            DateStatus = EarningsDateStatus.Confirmed,
+            EpsEstimate = 1.2m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.UtcDateTime
+        });
+
+        var service = CreateService(context, new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(providerSnapshot)));
+
+        await service.RefreshFundamentalsAsync(1);
+
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.EarningsEvents)
+            .SingleAsync(x => x.StockId == 1);
+
+        var earningsEvent = Assert.Single(persisted.EarningsEvents);
+        Assert.Equal(new DateTime(2026, 7, 16), earningsEvent.ReportDate);
+        Assert.Equal(new DateTime(2026, 7, 16), earningsEvent.ReportDateEnd);
+        Assert.Equal(EarningsDateStatus.Confirmed, earningsEvent.DateStatus);
+        Assert.Equal(1.2m, earningsEvent.EpsEstimate);
+        Assert.Equal(1.05m, earningsEvent.EpsReported);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_DifferentEventsWithSameReportDate_AreNotMergedAndDoNotDuplicate()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        existing.EarningsEvents.Clear();
+        existing.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 6, 30),
+            FiscalPeriod = "2026-06-30",
+            ReportDate = new DateTime(2026, 7, 15),
+            DateStatus = EarningsDateStatus.Confirmed,
+            EpsReported = 1.2m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.AddDays(-2).UtcDateTime
+        });
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 222m, stockId: 1);
+        providerSnapshot.EarningsEvents.Clear();
+        providerSnapshot.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 9, 30),
+            FiscalPeriod = "2026-09-30",
+            ReportDate = new DateTime(2026, 7, 15),
+            DateStatus = EarningsDateStatus.Estimated,
+            EpsEstimate = 0.5m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.UtcDateTime
+        });
+
+        var service = CreateService(context, new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(providerSnapshot)));
+
+        await service.RefreshFundamentalsAsync(1);
+        await service.RefreshFundamentalsAsync(1);
+
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.EarningsEvents)
+            .SingleAsync(x => x.StockId == 1);
+
+        Assert.Equal(2, persisted.EarningsEvents.Count);
+        var juneEvent = persisted.EarningsEvents.Single(x => x.FiscalPeriod == "2026-06-30");
+        Assert.Equal(new DateTime(2026, 7, 15), juneEvent.ReportDate);
+        Assert.Equal(1.2m, juneEvent.EpsReported);
+        var septemberEvent = persisted.EarningsEvents.Single(x => x.FiscalPeriod == "2026-09-30");
+        Assert.Equal(new DateTime(2026, 7, 15), septemberEvent.ReportDate);
+        Assert.Equal(0.5m, septemberEvent.EpsEstimate);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_DateOnlyProviderEvent_DoesNotMergeIntoFiscallyIdentifiedEvent()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        existing.EarningsEvents.Clear();
+        existing.EarningsEvents.Add(new EarningsEvent
+        {
+            FiscalPeriodEnd = new DateTime(2026, 6, 30),
+            FiscalPeriod = "2026-06-30",
+            ReportDate = new DateTime(2026, 7, 15),
+            DateStatus = EarningsDateStatus.Confirmed,
+            EpsEstimate = 1.1m,
+            EpsReported = 1.2m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.AddDays(-2).UtcDateTime
+        });
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 222m, stockId: 1);
+        providerSnapshot.EarningsEvents.Clear();
+        providerSnapshot.EarningsEvents.Add(new EarningsEvent
+        {
+            ReportDate = new DateTime(2026, 7, 15),
+            DateStatus = EarningsDateStatus.Estimated,
+            EpsEstimate = 9.9m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.UtcDateTime
+        });
+
+        var service = CreateService(context, new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(providerSnapshot)));
+
+        await service.RefreshFundamentalsAsync(1);
+
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.EarningsEvents)
+            .SingleAsync(x => x.StockId == 1);
+
+        var earningsEvent = Assert.Single(persisted.EarningsEvents);
+        Assert.Equal(new DateTime(2026, 6, 30), earningsEvent.FiscalPeriodEnd);
+        Assert.Equal(new DateTime(2026, 7, 15), earningsEvent.ReportDate);
+        Assert.Equal(EarningsDateStatus.Confirmed, earningsEvent.DateStatus);
+        Assert.Equal(1.1m, earningsEvent.EpsEstimate);
+        Assert.Equal(1.2m, earningsEvent.EpsReported);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_RepeatedDateOnlyProviderEvent_DoesNotDuplicate()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        context.FundamentalsSnapshots.Add(CreateSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, 100m, stockId: 1));
+        await context.SaveChangesAsync();
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 222m, stockId: 1);
+        providerSnapshot.EarningsEvents.Clear();
+        providerSnapshot.EarningsEvents.Add(new EarningsEvent
+        {
+            ReportDate = new DateTime(2026, 8, 22),
+            DateStatus = EarningsDateStatus.Estimated,
+            EpsEstimate = 1.4m,
+            Source = "Yahoo Finance",
+            FetchedAtUtc = FixedNow.UtcDateTime
+        });
+
+        var service = CreateService(context, new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(providerSnapshot)));
+
+        await service.RefreshFundamentalsAsync(1);
+        await service.RefreshFundamentalsAsync(1);
+
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.EarningsEvents)
+            .SingleAsync(x => x.StockId == 1);
+
+        var earningsEvent = Assert.Single(persisted.EarningsEvents);
+        Assert.Equal(new DateTime(2026, 8, 22), earningsEvent.ReportDate);
+        Assert.Equal(1.4m, earningsEvent.EpsEstimate);
+    }
+
     private static AppDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -750,6 +1192,20 @@ public class FundamentalsServiceTests
             StockId = stockId,
             SourceSymbol = symbol,
             MarketCap = marketCap,
+            EnterpriseValue = marketCap - 10m,
+            TotalDebt = 10m,
+            CashAndEquivalents = 5m,
+            RevenueTtm = 10m,
+            NetIncomeTtm = 2m,
+            EbitdaTtm = 3m,
+            OperatingIncomeTtm = 2.5m,
+            FreeCashFlowTtm = 5m,
+            TotalAssets = 100m,
+            TotalLiabilities = 60m,
+            PeRatio = 15m,
+            ForwardPeRatio = 14m,
+            PbRatio = 2m,
+            DividendYield = 0.01m,
             Currency = "USD",
             Source = "Yahoo Finance",
             AsOfDate = fetchedAtUtc.Date,
@@ -761,6 +1217,10 @@ public class FundamentalsServiceTests
                     PeriodType = PeriodType.Quarterly,
                     PeriodEndDate = fetchedAtUtc.Date.AddMonths(-3),
                     Revenue = 10m,
+                    NetIncome = 2m,
+                    Ebitda = 3m,
+                    TotalAssets = 100m,
+                    FreeCashFlow = 5m,
                     Source = "Yahoo Finance",
                     AsOfDate = fetchedAtUtc.Date.AddMonths(-3),
                     FetchedAtUtc = fetchedAtUtc
