@@ -459,16 +459,15 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
     private static List<FinancialPeriod> BuildPeriods(JsonElement result, DateTime fetchedAtUtc)
     {
         var periods = new Dictionary<string, FinancialPeriod>(StringComparer.Ordinal);
-        var fiscalIdentities = BuildFiscalIdentityByPeriodEnd(result);
 
-        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistory", "incomeStatementHistory"), PeriodType.Annual, fetchedAtUtc, fiscalIdentities);
-        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistoryQuarterly", "incomeStatementHistory"), PeriodType.Quarterly, fetchedAtUtc, fiscalIdentities);
-        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistory", "balanceSheetStatements"), PeriodType.Annual, fetchedAtUtc, fiscalIdentities);
-        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistoryQuarterly", "balanceSheetStatements"), PeriodType.Quarterly, fetchedAtUtc, fiscalIdentities);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatement", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc, fiscalIdentities);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc, fiscalIdentities);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistory", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc, fiscalIdentities);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistoryQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc, fiscalIdentities);
+        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistory", "incomeStatementHistory"), PeriodType.Annual, fetchedAtUtc);
+        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistoryQuarterly", "incomeStatementHistory"), PeriodType.Quarterly, fetchedAtUtc);
+        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistory", "balanceSheetStatements"), PeriodType.Annual, fetchedAtUtc);
+        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistoryQuarterly", "balanceSheetStatements"), PeriodType.Quarterly, fetchedAtUtc);
+        MergeCashflows(periods, GetStatementArray(result, "cashflowStatement", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc);
+        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc);
+        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistory", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc);
+        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistoryQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc);
 
         return periods.Values
             .Where(x => x.PeriodEndDate.HasValue)
@@ -481,8 +480,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         IDictionary<string, FinancialPeriod> periods,
         JsonElement? statements,
         PeriodType periodType,
-        DateTime fetchedAtUtc,
-        IReadOnlyDictionary<DateTime, (int FiscalYear, int FiscalQuarter)> fiscalIdentities)
+        DateTime fetchedAtUtc)
     {
         if (statements is not { ValueKind: JsonValueKind.Array })
         {
@@ -491,7 +489,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var statement in statements.Value.EnumerateArray())
         {
-            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc, fiscalIdentities);
+            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc);
             if (period is null)
             {
                 continue;
@@ -509,8 +507,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         IDictionary<string, FinancialPeriod> periods,
         JsonElement? statements,
         PeriodType periodType,
-        DateTime fetchedAtUtc,
-        IReadOnlyDictionary<DateTime, (int FiscalYear, int FiscalQuarter)> fiscalIdentities)
+        DateTime fetchedAtUtc)
     {
         if (statements is not { ValueKind: JsonValueKind.Array })
         {
@@ -519,7 +516,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var statement in statements.Value.EnumerateArray())
         {
-            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc, fiscalIdentities);
+            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc);
             if (period is null)
             {
                 continue;
@@ -538,8 +535,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         IDictionary<string, FinancialPeriod> periods,
         JsonElement? statements,
         PeriodType periodType,
-        DateTime fetchedAtUtc,
-        IReadOnlyDictionary<DateTime, (int FiscalYear, int FiscalQuarter)> fiscalIdentities)
+        DateTime fetchedAtUtc)
     {
         if (statements is not { ValueKind: JsonValueKind.Array })
         {
@@ -548,7 +544,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var statement in statements.Value.EnumerateArray())
         {
-            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc, fiscalIdentities);
+            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc);
             if (period is null)
             {
                 continue;
@@ -574,8 +570,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         IDictionary<string, FinancialPeriod> periods,
         JsonElement statement,
         PeriodType periodType,
-        DateTime fetchedAtUtc,
-        IReadOnlyDictionary<DateTime, (int FiscalYear, int FiscalQuarter)> fiscalIdentities)
+        DateTime fetchedAtUtc)
     {
         var periodEndDate = GetRawDateTime(statement, "endDate");
         if (!periodEndDate.HasValue)
@@ -583,11 +578,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             return null;
         }
 
-        var periodIdentity = ResolveFiscalIdentity(
-            statement,
-            periodType,
-            periodEndDate.Value.Date,
-            fiscalIdentities);
+        var periodIdentity = ResolveFiscalIdentity(statement, periodType);
         var key = CreatePeriodKey(periodType, periodEndDate.Value);
         if (periods.TryGetValue(key, out var existing))
         {
@@ -609,62 +600,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         return period;
     }
 
-    private static Dictionary<DateTime, (int FiscalYear, int FiscalQuarter)> BuildFiscalIdentityByPeriodEnd(JsonElement result)
-    {
-        var identities = new Dictionary<DateTime, (int FiscalYear, int FiscalQuarter)>();
-        var ambiguousDates = new HashSet<DateTime>();
-        var earningsHistory = GetStatementArray(result, "earningsHistory", "history");
-        if (earningsHistory is not { ValueKind: JsonValueKind.Array })
-        {
-            return identities;
-        }
-
-        foreach (var entry in earningsHistory.Value.EnumerateArray())
-        {
-            if (entry.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            var periodEnd = GetRawDateTime(entry, "quarter")?.Date;
-            if (!periodEnd.HasValue)
-            {
-                continue;
-            }
-
-            if (!TryParseFiscalQuarterLabel(
-                    GetOptionalString(entry, "quarter", "fmt"),
-                    out var fiscalYear,
-                    out var fiscalQuarter))
-            {
-                continue;
-            }
-
-            if (ambiguousDates.Contains(periodEnd.Value))
-            {
-                continue;
-            }
-
-            var identity = (FiscalYear: fiscalYear, FiscalQuarter: fiscalQuarter);
-            if (identities.TryGetValue(periodEnd.Value, out var existing) && existing != identity)
-            {
-                identities.Remove(periodEnd.Value);
-                ambiguousDates.Add(periodEnd.Value);
-                continue;
-            }
-
-            identities[periodEnd.Value] = identity;
-        }
-
-        return identities;
-    }
-
     private static (int? FiscalYear, int? FiscalQuarter) ResolveFiscalIdentity(
         JsonElement statement,
-        PeriodType periodType,
-        DateTime periodEndDate,
-        IReadOnlyDictionary<DateTime, (int FiscalYear, int FiscalQuarter)> fiscalIdentities)
+        PeriodType periodType)
     {
+        // Yahoo quoteSummary statement modules do not carry fiscalYear/fiscalQuarter.
+        // Accept them only when the provider explicitly supplies them; never infer
+        // fiscal identity from period end dates or from earningsHistory.
         var directFiscalYear = GetRawInt(statement, "fiscalYear");
         var directFiscalQuarter = GetRawInt(statement, "fiscalQuarter");
         if (directFiscalYear is int fiscalYear &&
@@ -679,12 +621,6 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             {
                 return (fiscalYear, fiscalQuarter);
             }
-        }
-
-        if (periodType == PeriodType.Quarterly &&
-            fiscalIdentities.TryGetValue(periodEndDate, out var earningsIdentity))
-        {
-            return (earningsIdentity.FiscalYear, earningsIdentity.FiscalQuarter);
         }
 
         return (null, null);
@@ -714,33 +650,6 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             period.FiscalYear = null;
             period.FiscalQuarter = null;
         }
-    }
-
-    private static bool TryParseFiscalQuarterLabel(
-        string? value,
-        out int fiscalYear,
-        out int fiscalQuarter)
-    {
-        fiscalYear = 0;
-        fiscalQuarter = 0;
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        var trimmed = value.Trim();
-        if (trimmed.Length != 6 ||
-            trimmed[0] is < '1' or > '4' ||
-            (trimmed[1] != 'Q' && trimmed[1] != 'q') ||
-            !int.TryParse(trimmed.AsSpan(2, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedYear) ||
-            parsedYear is < 1900 or > 2200)
-        {
-            return false;
-        }
-
-        fiscalQuarter = trimmed[0] - '0';
-        fiscalYear = parsedYear;
-        return true;
     }
 
     private static int? GetRawInt(JsonElement? element, params string[] propertyPath)

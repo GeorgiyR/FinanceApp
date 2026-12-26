@@ -220,9 +220,35 @@ public static class TtmCalculator
 
     private static bool ValidateFiscalSequence(IReadOnlyList<QuarterGroup> quarters)
     {
-        var ordinals = quarters
-            .Select(quarter => quarter.Identity!.Value.Ordinal)
-            .ToList();
+        if (quarters.Count != RequiredQuarterCount)
+        {
+            return false;
+        }
+
+        var ordinals = new List<int>(RequiredQuarterCount);
+        for (var index = 0; index < quarters.Count; index++)
+        {
+            var quarter = quarters[index];
+            if (!IsPlausibleDate(quarter.EndDate) || quarter.Identity is not { } identity)
+            {
+                return false;
+            }
+
+            if (identity.FiscalYear is < MinPlausibleYear or > MaxPlausibleYear ||
+                identity.FiscalQuarter is < 1 or > 4)
+            {
+                return false;
+            }
+
+            // Groups are ordered by descending date. Dates must remain strictly ordered and
+            // must not disagree with the fiscal sequence.
+            if (index > 0 && quarter.EndDate >= quarters[index - 1].EndDate)
+            {
+                return false;
+            }
+
+            ordinals.Add(identity.Ordinal);
+        }
 
         if (ordinals.Distinct().Count() != RequiredQuarterCount)
         {
@@ -231,13 +257,16 @@ public static class TtmCalculator
 
         for (var index = 0; index < ordinals.Count - 1; index++)
         {
+            // Reliable fiscal identities are sufficient on their own: consecutive quarters
+            // may have non-standard calendar intervals (13/14-week quarters, 4-4-5, etc.).
+            // Q4 -> Q1 across the fiscal-year boundary is contiguous in this ordinal scheme.
             if (ordinals[index] - ordinals[index + 1] != 1)
             {
                 return false;
             }
         }
 
-        return ValidateQuarterDateProgression(quarters);
+        return true;
     }
 
     private static bool ValidateQuarterDateProgression(IReadOnlyList<QuarterGroup> quarters)
@@ -315,27 +344,29 @@ public static class TtmCalculator
         }
 
         var latestAnnualGroup = annualGroups[0];
+        var latestAnnualPeriods = latestAnnualGroup.ToList();
+        if (!TryResolveAnnualFiscalYear(latestAnnualPeriods, out var annualFiscalYear))
+        {
+            return null;
+        }
+
         if (!IsCurrentAnnualPeriod(latestAnnualGroup.Key, referenceDate))
         {
             return null;
         }
 
-        // An annual period that is older than the latest reported quarter does not
-        // describe trailing twelve months as of the current reporting cycle.
-        var latestQuarterlyDate = periods
-            .Where(period => period.PeriodType == PeriodType.Quarterly && period.PeriodEndDate.HasValue)
-            .Select(period => period.PeriodEndDate!.Value.Date)
-            .Where(date => IsPlausibleDate(date) && date <= referenceDate)
-            .DefaultIfEmpty(DateTime.MinValue)
-            .Max();
-
-        if (latestQuarterlyDate != DateTime.MinValue &&
-            latestQuarterlyDate > latestAnnualGroup.Key.AddDays(MaxQuarterEndCalendarDriftDays))
+        if (annualFiscalYear.HasValue &&
+            !IsAnnualFiscalYearConsistentWithPeriodEnd(annualFiscalYear.Value, latestAnnualGroup.Key))
         {
             return null;
         }
 
-        return GetAnnualValue(latestAnnualGroup.ToList(), selector);
+        if (!IsAnnualCurrentAgainstQuarterlyData(periods, referenceDate, latestAnnualGroup.Key, annualFiscalYear))
+        {
+            return null;
+        }
+
+        return GetAnnualValue(latestAnnualPeriods, selector);
     }
 
     private static bool IsCurrentAnnualPeriod(DateTime annualEndDate, DateTime referenceDate)
@@ -347,6 +378,113 @@ public static class TtmCalculator
 
         var earliestAllowedDate = referenceDate.AddMonths(-MaxAnnualFallbackAgeMonths);
         return annualEndDate > earliestAllowedDate;
+    }
+
+    private static bool TryResolveAnnualFiscalYear(
+        IReadOnlyList<FinancialPeriod> periods,
+        out int? fiscalYear)
+    {
+        fiscalYear = null;
+        if (!periods.Any(period => period.FiscalYear.HasValue || period.FiscalQuarter.HasValue))
+        {
+            return true;
+        }
+
+        int? resolvedYear = null;
+        foreach (var period in periods)
+        {
+            if (period.FiscalYear is not int year ||
+                year < MinPlausibleYear ||
+                year > MaxPlausibleYear)
+            {
+                return false;
+            }
+
+            if (period.FiscalQuarter is int quarter && (quarter < 1 || quarter > 4))
+            {
+                return false;
+            }
+
+            if (resolvedYear.HasValue && resolvedYear.Value != year)
+            {
+                return false;
+            }
+
+            resolvedYear = year;
+        }
+
+        fiscalYear = resolvedYear;
+        return true;
+    }
+
+    private static bool IsAnnualFiscalYearConsistentWithPeriodEnd(int fiscalYear, DateTime annualEndDate)
+    {
+        // Company labels commonly refer either to the calendar year in which the fiscal
+        // year ends (FY2025 ending 2025) or in which it starts (FY2025 ending early 2026).
+        var endYear = annualEndDate.Year;
+        return endYear == fiscalYear || endYear == fiscalYear + 1;
+    }
+
+    private static bool IsAnnualCurrentAgainstQuarterlyData(
+        IReadOnlyList<FinancialPeriod> periods,
+        DateTime referenceDate,
+        DateTime annualEndDate,
+        int? annualFiscalYear)
+    {
+        var quarterlyPeriods = periods
+            .Where(period =>
+                period.PeriodType == PeriodType.Quarterly &&
+                period.PeriodEndDate.HasValue &&
+                IsPlausibleDate(period.PeriodEndDate.Value.Date) &&
+                period.PeriodEndDate.Value.Date <= referenceDate)
+            .ToList();
+
+        if (quarterlyPeriods.Count == 0)
+        {
+            return true;
+        }
+
+        // An annual period that is older than the latest reported quarter does not
+        // describe trailing twelve months as of the current reporting cycle.
+        var latestQuarterlyDate = quarterlyPeriods
+            .Select(period => period.PeriodEndDate!.Value.Date)
+            .Max();
+        if (latestQuarterlyDate > annualEndDate.AddDays(MaxQuarterEndCalendarDriftDays))
+        {
+            return false;
+        }
+
+        var identifiedQuarters = new List<FiscalIdentity>();
+        foreach (var period in quarterlyPeriods)
+        {
+            var (state, identity) = ReadFiscalIdentity(period);
+            if (state == FiscalIdentityState.Invalid)
+            {
+                return false;
+            }
+
+            if (state == FiscalIdentityState.Valid && identity.HasValue)
+            {
+                identifiedQuarters.Add(identity.Value);
+            }
+        }
+
+        if (identifiedQuarters.Count == 0)
+        {
+            return true;
+        }
+
+        // Reliable quarterly fiscal identities cannot be reconciled with an annual period
+        // whose own fiscal year is unknown.
+        if (!annualFiscalYear.HasValue)
+        {
+            return false;
+        }
+
+        // Annual fiscal year Y covers up to Q4 of Y. Any already-reported quarter from a
+        // later fiscal year is fresher data and must not be replaced by the annual fallback.
+        var latestAnnualQuarterOrdinal = annualFiscalYear.Value * 4 + (RequiredQuarterCount - 1);
+        return identifiedQuarters.All(quarter => quarter.Ordinal <= latestAnnualQuarterOrdinal);
     }
 
     private static decimal? GetAnnualValue(
