@@ -18,6 +18,7 @@
                 var currentPrice = item.Stock?.CurrentPrice ?? 0m;
                 var profitLoss = (currentPrice - item.BuyPrice) * item.Quantity;
                 var profitPercent = item.BuyPrice > 0m ? (currentPrice - item.BuyPrice) / item.BuyPrice * 100m : 0m;
+                var stalePriceClass = IsPriceOlderThan24Hours(item.Stock?.CurrentPriceAt) ? "stale-price-cell" : string.Empty;
                 <tr>
                     <td class="ticker-cell">
                         @if (!string.IsNullOrWhiteSpace(item.Stock?.Ticker))
@@ -35,11 +36,11 @@
                     <td>@(item.Stock?.Name ?? "—")</td>
                     <td class="numeric">@item.Quantity.ToString("N0", RussianCulture)</td>
                     <td class="numeric buy-price-col">@FormatMoney(item.BuyPrice)</td>
-                    <td class="numeric">@FormatMoney(currentPrice)</td>
-                    <td class="numeric @ProfitClass(item.Stock?.CurrentPriceChange ?? 0m)">@(item.Stock?.CurrentPriceChange is decimal change ? FormatSignedMoney(change) : "—")</td>
-                    <td class="numeric @ProfitClass(item.Stock?.CurrentPriceChangePercent ?? 0m)">@(item.Stock?.CurrentPriceChangePercent is decimal percent ? FormatSignedPercent(percent) : "—")</td>
-                    <td class="numeric @ProfitClass(item.Stock?.CurrentPriceChange is decimal positionChange ? positionChange * item.Quantity : 0m)">
-                        @(item.Stock?.CurrentPriceAt?.Date == DateTime.UtcNow.Date && item.Stock.CurrentPriceChange is decimal dailyChange ? FormatSignedMoney(dailyChange * item.Quantity) : "—")
+                    <td class="numeric @stalePriceClass">@FormatMoney(currentPrice)</td>
+                    <td class="numeric @ProfitClass(item.Stock?.CurrentPriceChange ?? 0m) @stalePriceClass">@(item.Stock?.CurrentPriceChange is decimal change ? FormatSignedMoney(change) : "—")</td>
+                    <td class="numeric @ProfitClass(item.Stock?.CurrentPriceChangePercent ?? 0m) @stalePriceClass">@(item.Stock?.CurrentPriceChangePercent is decimal percent ? FormatSignedPercent(percent) : "—")</td>
+                    <td class="numeric @ProfitClass(item.Stock?.CurrentPriceChange is decimal positionChange ? positionChange * item.Quantity : 0m) @stalePriceClass">
+                        @(item.Stock is { CurrentPriceAt: not null, CurrentPriceChange: decimal dailyChange } ? FormatSignedMoney(dailyChange * item.Quantity) : "—")
                     </td>
                     <td class="numeric current-value-col">@FormatMoney(currentPrice * item.Quantity)</td>
                     <td class="numeric @ProfitClass(profitLoss)">@FormatSignedMoney(profitLoss)</td>
@@ -86,6 +87,17 @@
     private static string FormatSignedMoney(decimal value) => $"{(value >= 0m ? "+" : "")}{FormatMoney(value)}";
     private static string FormatSignedPercent(decimal value) => $"{(value >= 0m ? "+" : "")}{value.ToString("N2", RussianCulture)}%";
     private static string ProfitClass(decimal value) => value > 0m ? "positive" : value < 0m ? "negative" : string.Empty;
+    private static bool IsPriceOlderThan24Hours(DateTime? priceAt)
+    {
+        if (priceAt is not DateTime value) return false;
+        var utc = value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+        };
+        return DateTime.UtcNow - utc > TimeSpan.FromHours(24);
+    }
 
     public void Dispose()
     {
