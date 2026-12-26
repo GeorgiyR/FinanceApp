@@ -1,5 +1,4 @@
 @page "/sectors"
-@using System.ComponentModel.DataAnnotations
 @using System.Net
 @using System.Net.Http.Headers
 @using System.Net.Http.Json
@@ -13,34 +12,34 @@
 
 <div class="tracked-stocks-page directories-page">
     <div class="tracked-stocks-heading">
-        <div><h1>Секторы и отрасли</h1><p>Управление справочником секторов и отраслей.</p></div>
+        <div><h1>@L.T("sectors.title")</h1><p>@L.T("sectors.subtitle")</p></div>
         <div class="catalog-heading-actions">
-            <button type="button" class="portfolio-refresh-button" @onclick="ToggleIncludeArchivedAsync" disabled="@_loading">@(_includeArchived ? "Скрыть архивные" : "Показать архивные")</button>
-            <button type="button" class="portfolio-primary-button" @onclick="OpenAddSector" disabled="@_loading">＋ Добавить сектор</button>
+            <button type="button" class="portfolio-refresh-button" @onclick="ToggleIncludeArchivedAsync" disabled="@(_loading || !_isAdmin)">@L.T(_includeArchived ? "sectors.hideArchived" : "sectors.showArchived")</button>
+            <button type="button" class="portfolio-primary-button" @onclick="OpenAddSector" disabled="@(_loading || !_isAdmin)">＋ @L.T("sectors.add")</button>
         </div>
     </div>
 
     <div class="tracked-stocks-toolbar">
         <div class="search-field">
-            <input type="search" placeholder="Поиск по сектору или отрасли..." aria-label="Поиск по сектору или отрасли" value="@_search" @oninput="OnSearchChanged" />
+            <input type="search" placeholder="@L.T("sectors.searchPlaceholder")" aria-label="@L.T("sectors.searchAria")" value="@_search" @oninput="OnSearchChanged" />
             @if (!string.IsNullOrEmpty(_search)) { <SearchClearButton OnClick="ClearSearch" /> }
         </div>
-        <span>Найдено: @FilteredSectors.Count() из @_sectors.Count</span>
+        <span>@L.T("sectors.found") @FilteredSectors.Count() @L.T("sectors.of") @_sectors.Count</span>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(_notice)) { <div class="tracked-stocks-notice" role="status">@_notice</div> }
 
     @if (_loading)
     {
-        <div class="portfolio-state">Загрузка справочника…</div>
+        <div class="portfolio-state">@L.T("sectors.loading")</div>
     }
     else if (!string.IsNullOrWhiteSpace(_error))
     {
-        <div class="portfolio-state portfolio-state-error" role="alert"><p>@_error</p><button type="button" class="portfolio-refresh-button" @onclick="LoadAsync">Повторить</button></div>
+        <div class="portfolio-state portfolio-state-error" role="alert"><p>@_error</p><button type="button" class="portfolio-refresh-button" @onclick="LoadAsync">@L.T("common.retry")</button></div>
     }
     else if (!FilteredSectors.Any())
     {
-        <div class="portfolio-state">Нет данных</div>
+        <div class="portfolio-state">@L.T("sectors.empty")</div>
     }
     else
     {
@@ -58,31 +57,31 @@
                                     <span class="ticker-chart-caret @(expanded ? "expanded" : "")">›</span>
                                     <strong>@sector.Name</strong>
                                 </button>
-                                @if (sector.IsArchived) { <span class="directory-archive-tag">Архив</span> }
+                                @if (sector.IsArchived) { <span class="directory-archive-tag">@L.T("sectors.archiveTag")</span> }
                             </td>
                             <td class="numeric"><span class="directory-count-badge">@sector.Industries.Count</span></td>
                             <td class="numeric"><span class="directory-stock-count">@sector.StockCount</span></td>
                             <td class="directory-actions">
                                 <div class="directory-action-buttons">
-                                    <button type="button" class="action-icon-button" title="Редактировать сектор" aria-label="Редактировать сектор @sector.Name" @onclick="() => OpenEditSector(sector)" disabled="@_actionSaving">
+                                    <button type="button" class="action-icon-button" title="@L.T("sectors.editSector")" aria-label="@Tr("sectors.editSectorAria", sector.Name)" @onclick="() => OpenEditSector(sector)" disabled="@(!_isAdmin || _actionSaving)">
                                         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg>
                                     </button>
-                                    <button type="button" class="action-icon-button" title="Добавить отрасль" aria-label="Добавить отрасль в @sector.Name" @onclick="() => OpenAddIndustry(sector)" disabled="@(_actionSaving || sector.IsArchived)">
+                                    <button type="button" class="action-icon-button" title="@L.T("sectors.addIndustry")" aria-label="@Tr("sectors.addIndustryAria", sector.Name)" @onclick="() => OpenAddIndustry(sector)" disabled="@(!_isAdmin || _actionSaving || sector.IsArchived)">
                                         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" /></svg>
                                     </button>
                                     @if (sector.IsArchived)
                                     {
-                                        <button type="button" class="action-icon-button" title="Восстановить сектор" aria-label="Восстановить сектор @sector.Name" @onclick="() => RestoreSectorAsync(sector)" disabled="@_actionSaving">
+                                        <button type="button" class="action-icon-button" title="@L.T("sectors.restoreSector")" aria-label="@Tr("sectors.restoreSectorAria", sector.Name)" @onclick="() => RestoreSectorAsync(sector)" disabled="@(!_isAdmin || _actionSaving)">
                                             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5a6.2 6.2 0 1 1-.4 4.4M4.5 7.5V3.7m0 3.8h3.8" /></svg>
                                         </button>
                                     }
                                     else
                                     {
-                                        <button type="button" class="action-icon-button" title="Архивировать сектор" aria-label="Архивировать сектор @sector.Name" @onclick="() => ArchiveSectorAsync(sector)" disabled="@_actionSaving">
+                                        <button type="button" class="action-icon-button" title="@L.T("sectors.archiveSector")" aria-label="@Tr("sectors.archiveSectorAria", sector.Name)" @onclick="() => ArchiveSectorAsync(sector)" disabled="@(!_isAdmin || _actionSaving)">
                                             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM4 8v8h12V8M8 11h4" /></svg>
                                         </button>
                                     }
-                                    <button type="button" class="action-icon-button action-delete-button" title="@(sector.Industries.Count > 0 ? "Нельзя удалить: содержит отрасли" : "Удалить сектор")" aria-label="Удалить сектор @sector.Name" disabled="@(_actionSaving || sector.Industries.Count > 0)" @onclick="() => DeleteSectorAsync(sector)">
+                                    <button type="button" class="action-icon-button action-delete-button" title="@(sector.Industries.Count > 0 ? L.T("sectors.deleteSectorBlocked") : L.T("sectors.deleteSector"))" aria-label="@Tr("sectors.deleteSectorAria", sector.Name)" disabled="@(!_isAdmin || _actionSaving || sector.Industries.Count > 0)" @onclick="() => DeleteSectorAsync(sector)">
                                         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10" /></svg>
                                     </button>
                                 </div>
@@ -94,7 +93,7 @@
                                 <td colspan="4">
                                     @if (entry.Industries.Count == 0)
                                     {
-                                        <div class="directory-empty">Нет отраслей</div>
+                                        <div class="directory-empty">@L.T("sectors.emptyIndustries")</div>
                                     }
                                     else
                                     {
@@ -106,30 +105,30 @@
                                                     <tr class="@(industry.IsArchived ? "directory-row-archived" : "")">
                                                         <td>
                                                             <span>@industry.Name</span>
-                                                            @if (industry.IsArchived) { <span class="directory-archive-tag">Архив</span> }
+                                                            @if (industry.IsArchived) { <span class="directory-archive-tag">@L.T("sectors.archiveTag")</span> }
                                                         </td>
                                                         <td class="numeric"><span class="directory-stock-count">@industry.StockCount</span></td>
                                                         <td class="directory-actions">
                                                             <div class="directory-action-buttons">
-                                                                <button type="button" class="action-icon-button" title="Редактировать" aria-label="Редактировать отрасль @industry.Name" @onclick="() => OpenEditIndustry(sector.Id, industry)" disabled="@_actionSaving">
+                                                                <button type="button" class="action-icon-button" title="@L.T("sectors.editIndustry")" aria-label="@Tr("sectors.editIndustryAria", industry.Name)" @onclick="() => OpenEditIndustry(sector.Id, industry)" disabled="@(!_isAdmin || _actionSaving)">
                                                                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg>
                                                                 </button>
-                                                                <button type="button" class="action-icon-button" title="Перенести в другой сектор" aria-label="Перенести отрасль @industry.Name" @onclick="() => OpenMoveIndustry(industry)" disabled="@_actionSaving">
+                                                                <button type="button" class="action-icon-button" title="@L.T("sectors.moveIndustry")" aria-label="@Tr("sectors.moveIndustryAria", industry.Name)" @onclick="() => OpenMoveIndustry(industry)" disabled="@(!_isAdmin || _actionSaving)">
                                                                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13M12 6l4 4-4 4" /></svg>
                                                                 </button>
                                                                 @if (industry.IsArchived)
                                                                 {
-                                                                    <button type="button" class="action-icon-button" title="Восстановить" aria-label="Восстановить отрасль @industry.Name" @onclick="() => RestoreIndustryAsync(industry)" disabled="@(_actionSaving || sector.IsArchived)">
+                                                                    <button type="button" class="action-icon-button" title="@L.T("sectors.restoreIndustry")" aria-label="@Tr("sectors.restoreIndustryAria", industry.Name)" @onclick="() => RestoreIndustryAsync(industry)" disabled="@(!_isAdmin || _actionSaving || sector.IsArchived)">
                                                                         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 7.5a6.2 6.2 0 1 1-.4 4.4M4.5 7.5V3.7m0 3.8h3.8" /></svg>
                                                                     </button>
                                                                 }
                                                                 else
                                                                 {
-                                                                    <button type="button" class="action-icon-button" title="Архивировать" aria-label="Архивировать отрасль @industry.Name" @onclick="() => ArchiveIndustryAsync(industry)" disabled="@_actionSaving">
+                                                                    <button type="button" class="action-icon-button" title="@L.T("sectors.archiveIndustry")" aria-label="@Tr("sectors.archiveIndustryAria", industry.Name)" @onclick="() => ArchiveIndustryAsync(industry)" disabled="@(!_isAdmin || _actionSaving)">
                                                                         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM4 8v8h12V8M8 11h4" /></svg>
                                                                     </button>
                                                                 }
-                                                                <button type="button" class="action-icon-button action-delete-button" title="@(industry.StockCount > 0 ? $"Нельзя удалить: используется в {industry.StockCount} акциях" : "Удалить")" aria-label="Удалить отрасль @industry.Name" disabled="@(_actionSaving || industry.StockCount > 0)" @onclick="() => DeleteIndustryAsync(industry)">
+                                                                <button type="button" class="action-icon-button action-delete-button" title="@(industry.StockCount > 0 ? Tr("sectors.deleteIndustryBlocked", industry.StockCount) : L.T("sectors.deleteIndustry"))" aria-label="@Tr("sectors.deleteIndustryAria", industry.Name)" disabled="@(!_isAdmin || _actionSaving || industry.StockCount > 0)" @onclick="() => DeleteIndustryAsync(industry)">
                                                                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10" /></svg>
                                                                 </button>
                                                             </div>
@@ -153,16 +152,14 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseSectorModal">
         <section class="action-dialog directory-dialog" role="dialog" aria-modal="true" aria-labelledby="sector-modal-title" @onclick:stopPropagation>
-            <h2 id="sector-modal-title">@(_editingSector is null ? "Добавить сектор" : "Редактировать сектор")</h2>
+            <h2 id="sector-modal-title">@L.T(_editingSector is null ? "sectors.add" : "sectors.editSector")</h2>
             <EditForm Model="@_sectorForm" OnValidSubmit="SaveSectorAsync" FormName="sector-edit-form">
-                <DataAnnotationsValidator />
-                <ValidationSummary />
                 @if (!string.IsNullOrWhiteSpace(_modalError)) { <div class="directory-modal-error" role="alert">@_modalError</div> }
-                <label class="login-field">Название<InputText @bind-Value="_sectorForm.Name" maxlength="200" disabled="@_saving" /></label>
-                <label class="login-field">Порядок сортировки<InputNumber @bind-Value="_sectorForm.SortOrder" min="0" disabled="@_saving" /></label>
+                <label class="login-field">@L.T("sectors.name")<InputText @bind-Value="_sectorForm.Name" maxlength="200" disabled="@_saving" /></label>
+                <label class="login-field">@L.T("sectors.sortOrder")<InputNumber @bind-Value="_sectorForm.SortOrder" min="0" disabled="@_saving" /></label>
                 <footer class="dialog-actions">
-                    <button type="button" class="dialog-secondary-button" @onclick="CloseSectorModal" disabled="@_saving">Отмена</button>
-                    <button type="submit" class="portfolio-primary-button" disabled="@_saving">@(_saving ? "Сохранение…" : "Сохранить")</button>
+                    <button type="button" class="dialog-secondary-button" @onclick="CloseSectorModal" disabled="@(!_isAdmin || _saving)">@L.T("common.cancel")</button>
+                    <button type="submit" class="portfolio-primary-button" disabled="@(!_isAdmin || _saving)">@L.T(_saving ? "sectors.saving" : "common.save")</button>
                 </footer>
             </EditForm>
         </section>
@@ -173,16 +170,14 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseIndustryModal">
         <section class="action-dialog directory-dialog" role="dialog" aria-modal="true" aria-labelledby="industry-modal-title" @onclick:stopPropagation>
-            <h2 id="industry-modal-title">@(_editingIndustry is null ? "Добавить отрасль" : "Редактировать отрасль")</h2>
+            <h2 id="industry-modal-title">@L.T(_editingIndustry is null ? "sectors.addIndustry" : "sectors.editIndustry")</h2>
             <EditForm Model="@_industryForm" OnValidSubmit="SaveIndustryAsync" FormName="industry-edit-form">
-                <DataAnnotationsValidator />
-                <ValidationSummary />
                 @if (!string.IsNullOrWhiteSpace(_modalError)) { <div class="directory-modal-error" role="alert">@_modalError</div> }
-                <label class="login-field">Название<InputText @bind-Value="_industryForm.Name" maxlength="200" disabled="@_saving" /></label>
-                <label class="login-field">Порядок сортировки<InputNumber @bind-Value="_industryForm.SortOrder" min="0" disabled="@_saving" /></label>
+                <label class="login-field">@L.T("sectors.name")<InputText @bind-Value="_industryForm.Name" maxlength="200" disabled="@_saving" /></label>
+                <label class="login-field">@L.T("sectors.sortOrder")<InputNumber @bind-Value="_industryForm.SortOrder" min="0" disabled="@_saving" /></label>
                 <footer class="dialog-actions">
-                    <button type="button" class="dialog-secondary-button" @onclick="CloseIndustryModal" disabled="@_saving">Отмена</button>
-                    <button type="submit" class="portfolio-primary-button" disabled="@_saving">@(_saving ? "Сохранение…" : "Сохранить")</button>
+                    <button type="button" class="dialog-secondary-button" @onclick="CloseIndustryModal" disabled="@(!_isAdmin || _saving)">@L.T("common.cancel")</button>
+                    <button type="submit" class="portfolio-primary-button" disabled="@(!_isAdmin || _saving)">@L.T(_saving ? "sectors.saving" : "common.save")</button>
                 </footer>
             </EditForm>
         </section>
@@ -193,16 +188,14 @@
 {
     <div class="dialog-backdrop" role="presentation" @onclick="CloseMoveModal">
         <section class="action-dialog directory-dialog" role="dialog" aria-modal="true" aria-labelledby="move-industry-title" @onclick:stopPropagation>
-            <h2 id="move-industry-title">Перенести отрасль</h2>
+            <h2 id="move-industry-title">@L.T("sectors.moveIndustryTitle")</h2>
             @if (_movingIndustry is not null) { <p class="action-dialog-subtitle">@_movingIndustry.Name</p> }
             <EditForm Model="@_moveForm" OnValidSubmit="MoveIndustryAsync" FormName="move-industry-form">
-                <DataAnnotationsValidator />
-                <ValidationSummary />
                 @if (!string.IsNullOrWhiteSpace(_modalError)) { <div class="directory-modal-error" role="alert">@_modalError</div> }
                 <label class="login-field">
-                    Целевой сектор
+                    @L.T("sectors.targetSector")
                     <InputSelect TValue="int?" @bind-Value="_moveForm.TargetSectorId" disabled="@_saving">
-                        <option value="">Выберите сектор</option>
+                        <option value="">@L.T("sectors.chooseSector")</option>
                         @foreach (var sector in MoveTargetSectors)
                         {
                             <option value="@sector.Id">@sector.Name</option>
@@ -210,8 +203,8 @@
                     </InputSelect>
                 </label>
                 <footer class="dialog-actions">
-                    <button type="button" class="dialog-secondary-button" @onclick="CloseMoveModal" disabled="@_saving">Отмена</button>
-                    <button type="submit" class="portfolio-primary-button" disabled="@_saving">@(_saving ? "Перенос…" : "Перенести")</button>
+                    <button type="button" class="dialog-secondary-button" @onclick="CloseMoveModal" disabled="@(!_isAdmin || _saving)">@L.T("common.cancel")</button>
+                    <button type="submit" class="portfolio-primary-button" disabled="@(!_isAdmin || _saving)">@L.T(_saving ? "sectors.moving" : "sectors.move")</button>
                 </footer>
             </EditForm>
         </section>
@@ -227,6 +220,7 @@
     private bool _loading = true;
     private bool _actionSaving;
     private bool _saving;
+    private bool _isAdmin;
     private string? _error;
     private string? _notice;
     private string? _modalError;
@@ -268,6 +262,8 @@
 
     private void OnLanguageChanged() => InvokeAsync(StateHasChanged);
 
+    private string Tr(string key, params object[] args) => string.Format(L.T(key), args);
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender) await LoadAsync();
@@ -276,14 +272,21 @@
     private async Task LoadAsync()
     {
         _loading = true;
+        _isAdmin = false;
         _error = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _error = "Войдите в приложение, чтобы увидеть справочник."; return; }
-            using var response = await client.GetAsync($"Sectors?includeArchived={(_includeArchived ? "true" : "false")}");
-            if (response.StatusCode == HttpStatusCode.Unauthorized) { _error = "Войдите в приложение, чтобы увидеть справочник."; return; }
-            if (!response.IsSuccessStatusCode) { _error = $"Не удалось загрузить справочник (HTTP {(int)response.StatusCode})."; return; }
+            if (client is null) { _error = L.T("sectors.login"); return; }
+            var meTask = client.GetAsync("Users/me");
+            var sectorsTask = client.GetAsync($"Sectors?includeArchived={(_includeArchived ? "true" : "false")}");
+            await Task.WhenAll(meTask, sectorsTask);
+            using var meResponse = await meTask;
+            using var response = await sectorsTask;
+            if (response.StatusCode == HttpStatusCode.Unauthorized) { _error = L.T("sectors.login"); return; }
+            if (!response.IsSuccessStatusCode) { _error = $"{L.T("sectors.loadError")} (HTTP {(int)response.StatusCode})."; return; }
+            _isAdmin = meResponse.IsSuccessStatusCode
+                && (await meResponse.Content.ReadFromJsonAsync<MeUserViewModel>(JsonOptions))?.IsAdmin == true;
             var sectors = await response.Content.ReadFromJsonAsync<List<SectorDto>>(JsonOptions) ?? [];
             _sectors.Clear();
             _sectors.AddRange(sectors
@@ -292,7 +295,7 @@
             _expandedSectorIds.Clear();
             foreach (var sector in FilteredSectors) _expandedSectorIds.Add(sector.Sector.Id);
         }
-        catch { _error = "Не удалось связаться с API."; }
+        catch { _error = L.T("sectors.apiError"); }
         finally { _loading = false; await InvokeAsync(StateHasChanged); }
     }
 
@@ -312,7 +315,7 @@
 
     private async Task ToggleIncludeArchivedAsync()
     {
-        if (_loading) return;
+        if (_loading || !_isAdmin) return;
         _includeArchived = !_includeArchived;
         await LoadAsync();
     }
@@ -333,6 +336,7 @@
 
     private void OpenAddSector()
     {
+        if (!_isAdmin) return;
         _editingSector = null;
         _sectorForm = new SectorFormModel { SortOrder = (_sectors.Count + 1) * 10 };
         _modalError = null;
@@ -341,6 +345,7 @@
 
     private void OpenEditSector(SectorDto sector)
     {
+        if (!_isAdmin) return;
         _editingSector = sector;
         _sectorForm = new SectorFormModel { Name = sector.Name, SortOrder = sector.SortOrder };
         _modalError = null;
@@ -356,23 +361,27 @@
 
     private async Task SaveSectorAsync()
     {
-        if (_saving) return;
+        if (_saving || !_isAdmin) return;
+        var name = _sectorForm.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name)) { _modalError = L.T("sectors.validationNameRequired"); return; }
+        if (name.Length > 200) { _modalError = L.T("sectors.validationNameLength"); return; }
+        if (_sectorForm.SortOrder < 0) { _modalError = L.T("sectors.validationSortOrder"); return; }
         _saving = true;
         _modalError = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _modalError = "Войдите в приложение и повторите попытку."; return; }
-            var payload = new { name = _sectorForm.Name.Trim(), sortOrder = _sectorForm.SortOrder };
+            if (client is null) { _modalError = L.T("sectors.loginRetry"); return; }
+            var payload = new { name, sortOrder = _sectorForm.SortOrder };
             using var response = _editingSector is null
                 ? await client.PostAsJsonAsync("Sectors", payload)
                 : await client.PutAsJsonAsync($"Sectors/{_editingSector.Id}", payload);
-            if (!response.IsSuccessStatusCode) { _modalError = await GetApiErrorAsync(response, "Ошибка сохранения сектора."); return; }
-            _notice = _editingSector is null ? "Сектор создан" : "Сектор обновлён";
+            if (!response.IsSuccessStatusCode) { _modalError = await GetApiErrorAsync(response, L.T("sectors.saveSectorError")); return; }
+            _notice = L.T(_editingSector is null ? "sectors.noticeSectorCreated" : "sectors.noticeSectorUpdated");
             _sectorModalOpen = false;
             await LoadAsync();
         }
-        catch { _modalError = "Не удалось связаться с API."; }
+        catch { _modalError = L.T("sectors.apiError"); }
         finally { _saving = false; }
     }
 
@@ -381,48 +390,49 @@
 
     private async Task SetSectorArchivedAsync(SectorDto sector, bool archive)
     {
-        if (_actionSaving) return;
+        if (_actionSaving || !_isAdmin) return;
         _actionSaving = true;
         _notice = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _notice = "Войдите в приложение и повторите попытку."; return; }
+            if (client is null) { _notice = L.T("sectors.loginRetry"); return; }
             var action = archive ? "archive" : "restore";
             using var response = await client.PostAsync($"Sectors/{sector.Id}/{action}", null);
             if (!response.IsSuccessStatusCode)
             {
-                _notice = await GetApiErrorAsync(response, archive ? "Ошибка архивирования сектора." : "Ошибка восстановления сектора.");
+                _notice = await GetApiErrorAsync(response, L.T(archive ? "sectors.archiveSectorError" : "sectors.restoreSectorError"));
                 return;
             }
-            _notice = archive ? "Сектор архивирован" : "Сектор восстановлен";
+            _notice = L.T(archive ? "sectors.noticeSectorArchived" : "sectors.noticeSectorRestored");
             await LoadAsync();
         }
-        catch { _notice = "Не удалось связаться с API."; }
+        catch { _notice = L.T("sectors.apiError"); }
         finally { _actionSaving = false; }
     }
 
     private async Task DeleteSectorAsync(SectorDto sector)
     {
-        if (_actionSaving || sector.Industries.Count > 0) return;
-        if (!await JS.InvokeAsync<bool>("confirm", $"Удалить сектор «{sector.Name}»?")) return;
+        if (_actionSaving || !_isAdmin || sector.Industries.Count > 0) return;
+        if (!await JS.InvokeAsync<bool>("confirm", Tr("sectors.confirmDeleteSector", sector.Name))) return;
         _actionSaving = true;
         _notice = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _notice = "Войдите в приложение и повторите попытку."; return; }
+            if (client is null) { _notice = L.T("sectors.loginRetry"); return; }
             using var response = await client.DeleteAsync($"Sectors/{sector.Id}");
-            if (!response.IsSuccessStatusCode) { _notice = await GetApiErrorAsync(response, "Невозможно удалить сектор."); return; }
-            _notice = "Сектор удалён";
+            if (!response.IsSuccessStatusCode) { _notice = await GetApiErrorAsync(response, L.T("sectors.deleteSectorError")); return; }
+            _notice = L.T("sectors.noticeSectorDeleted");
             await LoadAsync();
         }
-        catch { _notice = "Не удалось связаться с API."; }
+        catch { _notice = L.T("sectors.apiError"); }
         finally { _actionSaving = false; }
     }
 
     private void OpenAddIndustry(SectorDto sector)
     {
+        if (!_isAdmin) return;
         _editingIndustry = null;
         _industrySectorId = sector.Id;
         _industryForm = new IndustryFormModel { SortOrder = (sector.Industries.Count + 1) * 10 };
@@ -432,6 +442,7 @@
 
     private void OpenEditIndustry(int sectorId, IndustryDto industry)
     {
+        if (!_isAdmin) return;
         _editingIndustry = industry;
         _industrySectorId = sectorId;
         _industryForm = new IndustryFormModel { Name = industry.Name, SortOrder = industry.SortOrder };
@@ -448,23 +459,27 @@
 
     private async Task SaveIndustryAsync()
     {
-        if (_saving || _industrySectorId is null) return;
+        if (_saving || !_isAdmin || _industrySectorId is null) return;
+        var name = _industryForm.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name)) { _modalError = L.T("sectors.validationNameRequired"); return; }
+        if (name.Length > 200) { _modalError = L.T("sectors.validationNameLength"); return; }
+        if (_industryForm.SortOrder < 0) { _modalError = L.T("sectors.validationSortOrder"); return; }
         _saving = true;
         _modalError = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _modalError = "Войдите в приложение и повторите попытку."; return; }
-            var payload = new { name = _industryForm.Name.Trim(), sortOrder = _industryForm.SortOrder };
+            if (client is null) { _modalError = L.T("sectors.loginRetry"); return; }
+            var payload = new { name, sortOrder = _industryForm.SortOrder };
             using var response = _editingIndustry is null
                 ? await client.PostAsJsonAsync($"Sectors/{_industrySectorId}/industries", payload)
                 : await client.PutAsJsonAsync($"Sectors/{_industrySectorId}/industries/{_editingIndustry.Id}", payload);
-            if (!response.IsSuccessStatusCode) { _modalError = await GetApiErrorAsync(response, "Ошибка сохранения отрасли."); return; }
-            _notice = _editingIndustry is null ? "Отрасль создана" : "Отрасль обновлена";
+            if (!response.IsSuccessStatusCode) { _modalError = await GetApiErrorAsync(response, L.T("sectors.saveIndustryError")); return; }
+            _notice = L.T(_editingIndustry is null ? "sectors.noticeIndustryCreated" : "sectors.noticeIndustryUpdated");
             _industryModalOpen = false;
             await LoadAsync();
         }
-        catch { _modalError = "Не удалось связаться с API."; }
+        catch { _modalError = L.T("sectors.apiError"); }
         finally { _saving = false; }
     }
 
@@ -473,48 +488,49 @@
 
     private async Task SetIndustryArchivedAsync(IndustryDto industry, bool archive)
     {
-        if (_actionSaving) return;
+        if (_actionSaving || !_isAdmin) return;
         _actionSaving = true;
         _notice = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _notice = "Войдите в приложение и повторите попытку."; return; }
+            if (client is null) { _notice = L.T("sectors.loginRetry"); return; }
             var action = archive ? "archive" : "restore";
             using var response = await client.PostAsync($"Sectors/{industry.SectorId}/industries/{industry.Id}/{action}", null);
             if (!response.IsSuccessStatusCode)
             {
-                _notice = await GetApiErrorAsync(response, archive ? "Ошибка архивирования отрасли." : "Ошибка восстановления отрасли.");
+                _notice = await GetApiErrorAsync(response, L.T(archive ? "sectors.archiveIndustryError" : "sectors.restoreIndustryError"));
                 return;
             }
-            _notice = archive ? "Отрасль архивирована" : "Отрасль восстановлена";
+            _notice = L.T(archive ? "sectors.noticeIndustryArchived" : "sectors.noticeIndustryRestored");
             await LoadAsync();
         }
-        catch { _notice = "Не удалось связаться с API."; }
+        catch { _notice = L.T("sectors.apiError"); }
         finally { _actionSaving = false; }
     }
 
     private async Task DeleteIndustryAsync(IndustryDto industry)
     {
-        if (_actionSaving || industry.StockCount > 0) return;
-        if (!await JS.InvokeAsync<bool>("confirm", $"Удалить отрасль «{industry.Name}»?")) return;
+        if (_actionSaving || !_isAdmin || industry.StockCount > 0) return;
+        if (!await JS.InvokeAsync<bool>("confirm", Tr("sectors.confirmDeleteIndustry", industry.Name))) return;
         _actionSaving = true;
         _notice = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _notice = "Войдите в приложение и повторите попытку."; return; }
+            if (client is null) { _notice = L.T("sectors.loginRetry"); return; }
             using var response = await client.DeleteAsync($"Sectors/{industry.SectorId}/industries/{industry.Id}");
-            if (!response.IsSuccessStatusCode) { _notice = await GetApiErrorAsync(response, "Невозможно удалить отрасль."); return; }
-            _notice = "Отрасль удалена";
+            if (!response.IsSuccessStatusCode) { _notice = await GetApiErrorAsync(response, L.T("sectors.deleteIndustryError")); return; }
+            _notice = L.T("sectors.noticeIndustryDeleted");
             await LoadAsync();
         }
-        catch { _notice = "Не удалось связаться с API."; }
+        catch { _notice = L.T("sectors.apiError"); }
         finally { _actionSaving = false; }
     }
 
     private void OpenMoveIndustry(IndustryDto industry)
     {
+        if (!_isAdmin) return;
         _movingIndustry = industry;
         _moveForm = new MoveIndustryFormModel();
         _modalError = null;
@@ -530,22 +546,27 @@
 
     private async Task MoveIndustryAsync()
     {
-        if (_saving || _movingIndustry is null || _moveForm.TargetSectorId is not int targetSectorId) return;
+        if (_saving || !_isAdmin || _movingIndustry is null) return;
+        if (_moveForm.TargetSectorId is not int targetSectorId)
+        {
+            _modalError = L.T("sectors.validationTargetSectorRequired");
+            return;
+        }
         _saving = true;
         _modalError = null;
         try
         {
             using var client = await CreateAuthenticatedClientAsync();
-            if (client is null) { _modalError = "Войдите в приложение и повторите попытку."; return; }
+            if (client is null) { _modalError = L.T("sectors.loginRetry"); return; }
             using var response = await client.PatchAsJsonAsync(
                 $"Sectors/{_movingIndustry.SectorId}/industries/{_movingIndustry.Id}/move",
                 new { targetSectorId });
-            if (!response.IsSuccessStatusCode) { _modalError = await GetApiErrorAsync(response, "Ошибка переноса отрасли."); return; }
-            _notice = "Отрасль перенесена";
+            if (!response.IsSuccessStatusCode) { _modalError = await GetApiErrorAsync(response, L.T("sectors.moveIndustryError")); return; }
+            _notice = L.T("sectors.noticeIndustryMoved");
             _moveModalOpen = false;
             await LoadAsync();
         }
-        catch { _modalError = "Не удалось связаться с API."; }
+        catch { _modalError = L.T("sectors.apiError"); }
         finally { _saving = false; }
     }
 
@@ -605,28 +626,24 @@
 
     private sealed class SectorFormModel
     {
-        [Required(ErrorMessage = "Введите название")]
-        [StringLength(200, ErrorMessage = "Название не должно превышать 200 символов.")]
         public string Name { get; set; } = string.Empty;
-
-        [Range(0, int.MaxValue, ErrorMessage = "Порядок сортировки должен быть неотрицательным.")]
         public int SortOrder { get; set; }
     }
 
     private sealed class IndustryFormModel
     {
-        [Required(ErrorMessage = "Введите название")]
-        [StringLength(200, ErrorMessage = "Название не должно превышать 200 символов.")]
         public string Name { get; set; } = string.Empty;
-
-        [Range(0, int.MaxValue, ErrorMessage = "Порядок сортировки должен быть неотрицательным.")]
         public int SortOrder { get; set; }
     }
 
     private sealed class MoveIndustryFormModel
     {
-        [Required(ErrorMessage = "Выберите сектор")]
         public int? TargetSectorId { get; set; }
+    }
+
+    private sealed class MeUserViewModel
+    {
+        public bool IsAdmin { get; set; }
     }
 
     public void Dispose()
