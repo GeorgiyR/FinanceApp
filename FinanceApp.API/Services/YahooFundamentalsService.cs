@@ -16,18 +16,24 @@ public sealed record YahooFundamentalsResult(
     CompanyFundamentalsSnapshot? Snapshot,
     int StatusCode,
     string? ErrorMessage,
-    YahooFundamentalsFailureCategory FailureCategory = YahooFundamentalsFailureCategory.None)
+    YahooFundamentalsFailureCategory FailureCategory = YahooFundamentalsFailureCategory.None,
+    bool IsComplete = false)
 {
     public bool IsSuccess => Snapshot is not null;
 
-    public static YahooFundamentalsResult Success(CompanyFundamentalsSnapshot snapshot) =>
-        new(snapshot, StatusCodes.Status200OK, null, YahooFundamentalsFailureCategory.None);
+    public static YahooFundamentalsResult Success(CompanyFundamentalsSnapshot snapshot, bool? isComplete = null) =>
+        new(
+            snapshot,
+            StatusCodes.Status200OK,
+            null,
+            YahooFundamentalsFailureCategory.None,
+            isComplete ?? FundamentalsCompleteness.IsComplete(snapshot));
 
     public static YahooFundamentalsResult Failure(
         int statusCode,
         string errorMessage,
         YahooFundamentalsFailureCategory failureCategory = YahooFundamentalsFailureCategory.ProviderRequestFailed) =>
-        new(null, statusCode, errorMessage, failureCategory);
+        new(null, statusCode, errorMessage, failureCategory, false);
 }
 
 public enum YahooFundamentalsFailureCategory

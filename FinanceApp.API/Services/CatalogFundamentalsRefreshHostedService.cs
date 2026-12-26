@@ -566,17 +566,17 @@ public sealed class CatalogFundamentalsRefreshHostedService : BackgroundService,
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var fetchedAt = await db.FundamentalsSnapshots
+        var snapshot = await db.FundamentalsSnapshots
             .AsNoTracking()
-            .Where(x => x.StockId == stockId)
-            .Select(x => (DateTime?)x.FetchedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (!fetchedAt.HasValue)
+            .Include(x => x.Periods)
+            .Include(x => x.EarningsEvents)
+            .FirstOrDefaultAsync(x => x.StockId == stockId, cancellationToken);
+        if (snapshot is null || !FundamentalsCompleteness.IsComplete(snapshot))
         {
             return false;
         }
 
-        return _timeProvider.GetUtcNow().UtcDateTime - fetchedAt.Value <= _options.FreshnessThreshold;
+        return _timeProvider.GetUtcNow().UtcDateTime - snapshot.FetchedAtUtc <= _options.FreshnessThreshold;
     }
 
     private async Task ApplyResultAsync(int runId, int stockId, StepOutcome outcome, CancellationToken cancellationToken)

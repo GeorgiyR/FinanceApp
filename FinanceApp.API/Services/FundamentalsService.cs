@@ -37,6 +37,9 @@ public sealed record FundamentalsResult(
 
 public sealed class FundamentalsService : IFundamentalsService
 {
+    private const string IncompleteFundamentalsWarning =
+        "Получены неполные фундаментальные данные. Показаны доступные и сохранённые значения; снимок не считается актуальным.";
+
     private static readonly ConcurrentDictionary<int, RefreshLockEntry> StockRefreshLocks = new();
 
     private readonly AppDbContext _dbContext;
@@ -114,7 +117,26 @@ public sealed class FundamentalsService : IFundamentalsService
                     };
             }
 
-            var persisted = await UpsertSnapshotAsync(stockId, providerResult.Snapshot, trackedSnapshot, ct);
+            var responseIsComplete = providerResult.IsComplete &&
+                FundamentalsCompleteness.IsComplete(providerResult.Snapshot);
+            var persisted = await UpsertSnapshotAsync(
+                stockId,
+                providerResult.Snapshot,
+                trackedSnapshot,
+                advanceFetchedAt: responseIsComplete,
+                ct);
+            if (!responseIsComplete || !FundamentalsCompleteness.IsComplete(persisted))
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals refresh for stock {StockId} via symbol {SourceSymbol} returned incomplete data; snapshot remains stale.",
+                    stockId,
+                    sourceSymbol);
+                return FundamentalsResult.FromSnapshot(
+                    persisted,
+                    FundamentalsState.Stale,
+                    IncompleteFundamentalsWarning);
+            }
+
             return FundamentalsResult.FromSnapshot(persisted, FundamentalsState.Fresh);
         }
         finally
@@ -171,6 +193,11 @@ public sealed class FundamentalsService : IFundamentalsService
 
     private bool IsFresh(CompanyFundamentalsSnapshot snapshot)
     {
+        if (!FundamentalsCompleteness.IsComplete(snapshot))
+        {
+            return false;
+        }
+
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var fundamentalsFresh = now - snapshot.FetchedAtUtc <= _options.FundamentalsCacheDuration;
         if (!fundamentalsFresh)
@@ -217,6 +244,7 @@ public sealed class FundamentalsService : IFundamentalsService
         int stockId,
         CompanyFundamentalsSnapshot providerSnapshot,
         CompanyFundamentalsSnapshot? existing,
+        bool advanceFetchedAt,
         CancellationToken ct)
     {
         providerSnapshot.StockId = stockId;
@@ -259,7 +287,10 @@ public sealed class FundamentalsService : IFundamentalsService
         }
 
         existing.AsOfDate = providerSnapshot.AsOfDate ?? existing.AsOfDate;
-        existing.FetchedAtUtc = providerSnapshot.FetchedAtUtc;
+        if (advanceFetchedAt)
+        {
+            existing.FetchedAtUtc = providerSnapshot.FetchedAtUtc;
+        }
 
         MergePeriods(existing, providerSnapshot.Periods);
         MergeEarningsEvents(existing, providerSnapshot.EarningsEvents);
@@ -268,14 +299,14 @@ public sealed class FundamentalsService : IFundamentalsService
         return existing;
     }
 
-    private static void MergePeriods(
+    private void MergePeriods(
         CompanyFundamentalsSnapshot existing,
         IEnumerable<FinancialPeriod> providerPeriods)
     {
         var periodsByKey = existing.Periods
             .Where(x => x.PeriodEndDate.HasValue)
-            .GroupBy(x => (x.PeriodType, x.PeriodEndDate!.Value.Date))
-            .ToDictionary(x => x.Key, x => x.First());
+            .GroupBy(x => (PeriodType: x.PeriodType, PeriodEndDate: x.PeriodEndDate!.Value.Date))
+            .ToDictionary(x => x.Key, x => x.ToList());
 
         foreach (var providerPeriod in providerPeriods)
         {
@@ -284,15 +315,29 @@ public sealed class FundamentalsService : IFundamentalsService
                 continue;
             }
 
-            var key = (providerPeriod.PeriodType, providerPeriod.PeriodEndDate.Value.Date);
-            if (periodsByKey.TryGetValue(key, out var existingPeriod))
+            var key = (PeriodType: providerPeriod.PeriodType, PeriodEndDate: providerPeriod.PeriodEndDate.Value.Date);
+            if (periodsByKey.TryGetValue(key, out var existingPeriods) && existingPeriods.Count > 0)
             {
-                MergePeriod(existingPeriod, providerPeriod);
+                if (existingPeriods.Count > 1)
+                {
+                    _logger.LogWarning(
+                        "Found {DuplicateCount} duplicate financial periods for snapshot {StockId} key {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; merging provider values into all rows without deleting data.",
+                        existingPeriods.Count,
+                        existing.Id,
+                        key.PeriodType,
+                        key.PeriodEndDate);
+                }
+
+                foreach (var existingPeriod in existingPeriods)
+                {
+                    MergePeriod(existingPeriod, providerPeriod);
+                }
+
                 continue;
             }
 
             existing.Periods.Add(providerPeriod);
-            periodsByKey[key] = providerPeriod;
+            periodsByKey[key] = [providerPeriod];
         }
     }
 
@@ -328,16 +373,26 @@ public sealed class FundamentalsService : IFundamentalsService
         }
     }
 
-    private static void MergeEarningsEvents(
+    private void MergeEarningsEvents(
         CompanyFundamentalsSnapshot existing,
         IEnumerable<EarningsEvent> providerEvents)
     {
         var existingEvents = existing.EarningsEvents.ToList();
-        var matchedEvents = new HashSet<EarningsEvent>();
 
         foreach (var providerEvent in providerEvents)
         {
-            var target = FindMatchingEarningsEvent(existingEvents, matchedEvents, providerEvent);
+            var target = FindMatchingEarningsEvent(existingEvents, providerEvent, out var ambiguous);
+            if (ambiguous)
+            {
+                _logger.LogWarning(
+                    "Skipping ambiguous earnings event for snapshot {StockId} periodEnd={FiscalPeriodEnd} fiscalPeriod={FiscalPeriod} reportDate={ReportDate}; existing data preserved.",
+                    existing.Id,
+                    providerEvent.FiscalPeriodEnd?.ToString("yyyy-MM-dd") ?? "none",
+                    providerEvent.FiscalPeriod ?? "none",
+                    providerEvent.ReportDate?.ToString("yyyy-MM-dd") ?? "none");
+                continue;
+            }
+
             if (target is null)
             {
                 existing.EarningsEvents.Add(providerEvent);
@@ -345,81 +400,124 @@ public sealed class FundamentalsService : IFundamentalsService
                 continue;
             }
 
-            matchedEvents.Add(target);
             MergeEarningsEvent(target, providerEvent);
         }
     }
 
     private static EarningsEvent? FindMatchingEarningsEvent(
         IReadOnlyList<EarningsEvent> existingEvents,
-        HashSet<EarningsEvent> matchedEvents,
-        EarningsEvent providerEvent)
+        EarningsEvent providerEvent,
+        out bool ambiguous)
     {
-        var candidates = existingEvents
-            .OrderBy(x => matchedEvents.Contains(x) ? 1 : 0)
-            .ToList();
-
+        ambiguous = false;
         var providerPeriodEnd = providerEvent.FiscalPeriodEnd?.Date;
-        var providerReportDate = providerEvent.ReportDate?.Date;
         var providerFiscalPeriod = NormalizeFiscalPeriod(providerEvent.FiscalPeriod);
+        var providerReportDate = providerEvent.ReportDate?.Date;
+        var providerHasFiscalIdentity = providerPeriodEnd.HasValue || !string.IsNullOrEmpty(providerFiscalPeriod);
 
-        if (providerPeriodEnd.HasValue)
+        if (providerHasFiscalIdentity)
         {
-            var byExactPeriod = candidates.FirstOrDefault(x =>
-                x.FiscalPeriodEnd?.Date == providerPeriodEnd &&
-                string.Equals(NormalizeFiscalPeriod(x.FiscalPeriod), providerFiscalPeriod, StringComparison.OrdinalIgnoreCase));
-            if (byExactPeriod is not null)
+            var fiscalCandidates = existingEvents
+                .Where(x => HasCompatibleFiscalIdentity(x, providerPeriodEnd, providerFiscalPeriod) &&
+                            SharesFiscalIdentity(x, providerPeriodEnd, providerFiscalPeriod))
+                .ToList();
+            if (fiscalCandidates.Count == 1)
             {
-                return byExactPeriod;
+                return fiscalCandidates[0];
             }
+
+            if (fiscalCandidates.Count > 1)
+            {
+                ambiguous = true;
+                return null;
+            }
+
+            if (providerReportDate.HasValue)
+            {
+                var dateOnlyCandidates = existingEvents
+                    .Where(x => x.ReportDate?.Date == providerReportDate && !HasFiscalIdentity(x))
+                    .ToList();
+                if (dateOnlyCandidates.Count == 1)
+                {
+                    return dateOnlyCandidates[0];
+                }
+
+                if (dateOnlyCandidates.Count > 1)
+                {
+                    ambiguous = true;
+                    return null;
+                }
+            }
+
+            return null;
         }
 
-        if (providerReportDate.HasValue)
+        if (!providerReportDate.HasValue)
         {
-            var byReportDate = candidates.FirstOrDefault(x =>
-                x.ReportDate?.Date == providerReportDate &&
-                AreFiscalPeriodsCompatible(providerFiscalPeriod, NormalizeFiscalPeriod(x.FiscalPeriod)));
-            if (byReportDate is not null)
-            {
-                return byReportDate;
-            }
+            return null;
         }
 
-        if (providerPeriodEnd.HasValue)
+        var providerDateMatches = existingEvents
+            .Where(x => x.ReportDate?.Date == providerReportDate)
+            .ToList();
+        if (providerDateMatches.Count == 0)
         {
-            var byPeriodEnd = candidates.FirstOrDefault(x =>
-                x.FiscalPeriodEnd?.Date == providerPeriodEnd &&
-                AreFiscalPeriodsCompatible(providerFiscalPeriod, NormalizeFiscalPeriod(x.FiscalPeriod)));
-            if (byPeriodEnd is not null)
-            {
-                return byPeriodEnd;
-            }
+            return null;
         }
 
-        if (!providerReportDate.HasValue && !string.IsNullOrEmpty(providerFiscalPeriod))
+        if (providerDateMatches.Count == 1 && !HasFiscalIdentity(providerDateMatches[0]))
         {
-            var byFiscalPeriod = candidates.FirstOrDefault(x =>
-                !x.ReportDate.HasValue &&
-                string.Equals(NormalizeFiscalPeriod(x.FiscalPeriod), providerFiscalPeriod, StringComparison.OrdinalIgnoreCase) &&
-                (!x.FiscalPeriodEnd.HasValue ||
-                 !providerPeriodEnd.HasValue ||
-                 x.FiscalPeriodEnd.Value.Date == providerPeriodEnd.Value));
-            if (byFiscalPeriod is not null)
-            {
-                return byFiscalPeriod;
-            }
+            return providerDateMatches[0];
         }
 
+        // A report date alone is not enough to merge into a fiscally identified event
+        // or to pick one of several events sharing the same date.
+        ambiguous = true;
         return null;
     }
 
     private static string? NormalizeFiscalPeriod(string? fiscalPeriod) =>
         string.IsNullOrWhiteSpace(fiscalPeriod) ? null : fiscalPeriod.Trim();
 
-    private static bool AreFiscalPeriodsCompatible(string? left, string? right) =>
-        string.IsNullOrEmpty(left) ||
-        string.IsNullOrEmpty(right) ||
-        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    private static bool HasFiscalIdentity(EarningsEvent earningsEvent) =>
+        earningsEvent.FiscalPeriodEnd.HasValue ||
+        !string.IsNullOrEmpty(NormalizeFiscalPeriod(earningsEvent.FiscalPeriod));
+
+    private static bool HasCompatibleFiscalIdentity(
+        EarningsEvent existing,
+        DateTime? providerPeriodEnd,
+        string? providerFiscalPeriod)
+    {
+        var existingPeriodEnd = existing.FiscalPeriodEnd?.Date;
+        if (existingPeriodEnd.HasValue &&
+            providerPeriodEnd.HasValue &&
+            existingPeriodEnd.Value != providerPeriodEnd.Value)
+        {
+            return false;
+        }
+
+        var existingFiscalPeriod = NormalizeFiscalPeriod(existing.FiscalPeriod);
+        return string.IsNullOrEmpty(existingFiscalPeriod) ||
+               string.IsNullOrEmpty(providerFiscalPeriod) ||
+               string.Equals(existingFiscalPeriod, providerFiscalPeriod, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool SharesFiscalIdentity(
+        EarningsEvent existing,
+        DateTime? providerPeriodEnd,
+        string? providerFiscalPeriod)
+    {
+        var existingPeriodEnd = existing.FiscalPeriodEnd?.Date;
+        var samePeriodEnd = existingPeriodEnd.HasValue &&
+                            providerPeriodEnd.HasValue &&
+                            existingPeriodEnd.Value == providerPeriodEnd.Value;
+        var existingFiscalPeriod = NormalizeFiscalPeriod(existing.FiscalPeriod);
+        var sameFiscalPeriod = !string.IsNullOrEmpty(existingFiscalPeriod) &&
+                               !string.IsNullOrEmpty(providerFiscalPeriod) &&
+                               string.Equals(existingFiscalPeriod, providerFiscalPeriod, StringComparison.OrdinalIgnoreCase);
+
+        return samePeriodEnd || sameFiscalPeriod;
+    }
 
     private static void MergeEarningsEvent(EarningsEvent existing, EarningsEvent provider)
     {
