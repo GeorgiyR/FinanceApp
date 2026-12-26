@@ -464,6 +464,114 @@ public class YahooFundamentalsServiceTests
     }
 
     [Fact]
+    public async Task GetFundamentalsAsync_OldAnnualWithinFifteenMonths_IsNotUsed()
+    {
+        var currentTime = new FixedTimeProvider(new DateTimeOffset(2026, 2, 15, 0, 0, 0, TimeSpan.Zero));
+        var incomeQuarterly = BuildIncomeModule(
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+        var incomeAnnual = BuildIncomeModule(("2024-12-31", 100m, 15m, 20m, 18m));
+
+        var result = await GetFundamentalsAsync(
+            BuildCorePayload(
+                incomeQuarterly: incomeQuarterly,
+                incomeAnnual: incomeAnnual,
+                balanceQuarterly: null,
+                cashflowQuarterly: null,
+                earningsHistory: null,
+                calendarEvents: null),
+            currentTime);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Null(result.Snapshot!.RevenueTtm);
+        Assert.Null(result.Snapshot.NetIncomeTtm);
+        Assert.Null(result.Snapshot.EbitdaTtm);
+        Assert.Null(result.Snapshot.OperatingIncomeTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_WithoutFiscalIdentity_DoesNotInventFiscalYearOrQuarter()
+    {
+        var income = BuildIncomeModule(
+            ("2025-03-31", 10m, 1m, 3m, 2m),
+            ("2025-06-30", 20m, 2m, 4m, 3m),
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+        Assert.All(result.Snapshot.Periods, period =>
+        {
+            Assert.Null(period.FiscalYear);
+            Assert.Null(period.FiscalQuarter);
+        });
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_EarningsHistoryFiscalLabel_OverridesCalendarQuarter()
+    {
+        var income = BuildIncomeModule(("2026-04-01", 100m, 10m, null, null));
+        var earningsHistory = BuildEarningsHistoryModule(("2026-04-01", "1Q2026"));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: earningsHistory,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        var period = Assert.Single(result.Snapshot!.Periods);
+        Assert.Equal(new DateTime(2026, 4, 1), period.PeriodEndDate);
+        Assert.Equal(2026, period.FiscalYear);
+        Assert.Equal(1, period.FiscalQuarter);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_NonCalendarFiscalQuarters_CalculatesTtmUsingFiscalIdentity()
+    {
+        var currentTime = new FixedTimeProvider(new DateTimeOffset(2025, 9, 15, 0, 0, 0, TimeSpan.Zero));
+        var income = BuildIncomeModule(
+            ("2024-10-31", 10m, 1m, 3m, 2m),
+            ("2025-01-31", 20m, 2m, 4m, 3m),
+            ("2025-04-30", 30m, 3m, 5m, 4m),
+            ("2025-07-31", 40m, 4m, 6m, 5m));
+        var earningsHistory = BuildEarningsHistoryModule(
+            ("2024-10-31", "3Q2025"),
+            ("2025-01-31", "4Q2025"),
+            ("2025-04-30", "1Q2026"),
+            ("2025-07-31", "2Q2026"));
+
+        var result = await GetFundamentalsAsync(
+            BuildCorePayload(
+                incomeQuarterly: income,
+                balanceQuarterly: null,
+                cashflowQuarterly: null,
+                earningsHistory: earningsHistory,
+                calendarEvents: null),
+            currentTime);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+        var januaryPeriod = Assert.Single(
+            result.Snapshot.Periods,
+            period => period.PeriodEndDate == new DateTime(2025, 1, 31));
+        Assert.Equal(2025, januaryPeriod.FiscalYear);
+        Assert.Equal(4, januaryPeriod.FiscalQuarter);
+    }
+
+    [Fact]
     public async Task GetFundamentalsAsync_UsesCookieAndUrlEncodedCrumbPair()
     {
         var coordinator = new StubYahooRequestCoordinator();
@@ -747,6 +855,19 @@ public class YahooFundamentalsServiceTests
         });
 
         return "{\"cashflowStatements\":[" + string.Join(",", entries) + "]}";
+    }
+
+    private static string BuildEarningsHistoryModule(
+        params (string QuarterDate, string FiscalLabel)[] entries)
+    {
+        var items = entries.Select(entry =>
+        {
+            var date = DateTime.ParseExact(entry.QuarterDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None);
+            var raw = new DateTimeOffset(date, TimeSpan.Zero).ToUnixTimeSeconds();
+            return $"{{\"quarter\":{{\"raw\":{raw},\"fmt\":\"{entry.FiscalLabel}\"}},\"epsActual\":{{\"raw\":1}}}}";
+        });
+
+        return "{\"history\":[" + string.Join(",", items) + "]}";
     }
 
     private static void AddDecimalField(List<string> fields, string name, decimal? value)

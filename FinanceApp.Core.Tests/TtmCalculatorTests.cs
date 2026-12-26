@@ -66,7 +66,7 @@ public class TtmCalculatorTests
     }
 
     [Fact]
-    public void Calculate_DuplicateQuarter_DoesNotInflateTtm()
+    public void Calculate_DuplicateQuarterWithoutConfirmedIdentity_ReturnsNull()
     {
         var periods = new[]
         {
@@ -77,11 +77,26 @@ public class TtmCalculatorTests
             Quarter(new DateTime(2025, 12, 31), revenue: 40m)
         };
 
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_DuplicateQuarterWithConfirmedFiscalIdentity_DoesNotInflateTtm()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
         Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
     }
 
     [Fact]
-    public void Calculate_ConflictingDuplicateQuarter_ReturnsNull()
+    public void Calculate_ConflictingDuplicateQuarterWithoutIdentity_ReturnsNull()
     {
         var periods = new[]
         {
@@ -90,6 +105,37 @@ public class TtmCalculatorTests
             Quarter(new DateTime(2025, 6, 30), revenue: 25m),
             Quarter(new DateTime(2025, 9, 30), revenue: 30m),
             Quarter(new DateTime(2025, 12, 31), revenue: 40m)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_ConflictingDuplicateQuarterWithConfirmedIdentity_OnlyAffectsConflictingIndicator()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, netIncome: 1m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, netIncome: 2m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 6, 30), revenue: 25m, netIncome: 2m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, netIncome: 3m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, netIncome: 4m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+        Assert.Equal(10m, TtmCalculator.Calculate(periods, period => period.NetIncome, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_DuplicateQuarterWithConflictingFiscalIdentities_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
         };
 
         Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
@@ -258,17 +304,163 @@ public class TtmCalculatorTests
         Assert.Empty(TtmCalculator.GetLatestConsecutiveQuarters(withGap));
     }
 
+    [Fact]
+    public void Calculate_FiscalIdentityAcrossFiscalYearBoundary_AcceptsConsecutiveQuarters()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 7, 31), revenue: 40m, fiscalYear: 2026, fiscalQuarter: 2),
+            Quarter(new DateTime(2024, 10, 31), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 4, 30), revenue: 30m, fiscalYear: 2026, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 1, 31), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, new DateTime(2025, 9, 15)));
+    }
+
+    [Fact]
+    public void Calculate_FiscalIdentityWithGap_ReturnsNullEvenWhenDatesLookQuarterly()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, fiscalYear: 2024, fiscalQuarter: 4),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_MixedFiscalIdentityPresence_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_DateFallback_RejectsWideDayGapsNotAlignedToQuarterMonths()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2024, 1, 1), revenue: 10m),
+            Quarter(new DateTime(2024, 4, 20), revenue: 20m), // 110 days, 19 days after +3 months
+            Quarter(new DateTime(2024, 8, 8), revenue: 30m),  // 110 days
+            Quarter(new DateTime(2024, 11, 26), revenue: 40m) // 110 days
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, new DateTime(2025, 2, 15)));
+    }
+
+    [Fact]
+    public void Calculate_FutureQuarterDate_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 6, 30), revenue: 10m),
+            Quarter(new DateTime(2025, 9, 30), revenue: 20m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 30m),
+            Quarter(new DateTime(2026, 3, 31), revenue: 40m)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, new DateTime(2026, 2, 15)));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackOlderThanTwelveMonthsWithinFifteenMonths_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2024, 12, 31), revenue: 100m),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m)
+        };
+
+        // 13.5 months old as of 2026-02-15: accepted by the old 15-month cap, rejected now.
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_FutureAnnualPeriod_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2026, 12, 31), revenue: 100m)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackOlderThanLatestQuarter_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2025, 6, 30), revenue: 100m),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackDuplicateIdentity_RequiresConfirmedFiscalYear()
+    {
+        var confirmedPeriods = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalYear: 2025),
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalYear: 2025)
+        };
+        var unconfirmedPeriods = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 100m),
+            Annual(new DateTime(2025, 12, 31), revenue: 100m)
+        };
+
+        Assert.Equal(100m, TtmCalculator.Calculate(confirmedPeriods, period => period.Revenue, AsOf));
+        Assert.Null(TtmCalculator.Calculate(unconfirmedPeriods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_IncompleteQuarterlyWithStaleAnnual_ReturnsNullForMissingIndicatorOnly()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2024, 12, 31), revenue: 100m, netIncome: 20m),
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, netIncome: 1m),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, netIncome: 3m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, netIncome: 4m)
+        };
+
+        Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.NetIncome, AsOf));
+    }
+
     private static FinancialPeriod Quarter(
         DateTime endDate,
         decimal? revenue = null,
         decimal? netIncome = null,
         decimal? ebitda = null,
         decimal? operatingIncome = null,
-        decimal? freeCashFlow = null) =>
+        decimal? freeCashFlow = null,
+        int? fiscalYear = null,
+        int? fiscalQuarter = null) =>
         new()
         {
             PeriodType = PeriodType.Quarterly,
             PeriodEndDate = endDate,
+            FiscalYear = fiscalYear,
+            FiscalQuarter = fiscalQuarter,
             Revenue = revenue,
             NetIncome = netIncome,
             Ebitda = ebitda,
@@ -282,11 +474,13 @@ public class TtmCalculatorTests
         decimal? netIncome = null,
         decimal? ebitda = null,
         decimal? operatingIncome = null,
-        decimal? freeCashFlow = null) =>
+        decimal? freeCashFlow = null,
+        int? fiscalYear = null) =>
         new()
         {
             PeriodType = PeriodType.Annual,
             PeriodEndDate = endDate,
+            FiscalYear = fiscalYear,
             Revenue = revenue,
             NetIncome = netIncome,
             Ebitda = ebitda,
