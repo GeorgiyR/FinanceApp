@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using FinanceApp.API.Services;
 using FinanceApp.Core.Models;
@@ -265,6 +266,204 @@ public class YahooFundamentalsServiceTests
     }
 
     [Fact]
+    public async Task GetFundamentalsAsync_FourConsecutiveQuarters_CalculatesAllTtmIndicators()
+    {
+        var income = BuildIncomeModule(
+            ("2025-03-31", 10m, 1m, 3m, 2m),
+            ("2025-06-30", 20m, 2m, 4m, 3m),
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+        var cashflow = BuildCashflowModule(
+            ("2025-03-31", 4m),
+            ("2025-06-30", 5m),
+            ("2025-09-30", 6m),
+            ("2025-12-31", 7m));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: cashflow,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+        Assert.Equal(10m, result.Snapshot.NetIncomeTtm);
+        Assert.Equal(18m, result.Snapshot.EbitdaTtm);
+        Assert.Equal(14m, result.Snapshot.OperatingIncomeTtm);
+        Assert.Equal(22m, result.Snapshot.FreeCashFlowTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_ThreeQuarters_DoesNotCalculateTtm()
+    {
+        var income = BuildIncomeModule(
+            ("2025-06-30", 20m, 2m, 4m, 3m),
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Null(result.Snapshot!.RevenueTtm);
+        Assert.Null(result.Snapshot.NetIncomeTtm);
+        Assert.Null(result.Snapshot.EbitdaTtm);
+        Assert.Null(result.Snapshot.OperatingIncomeTtm);
+        Assert.Null(result.Snapshot.FreeCashFlowTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FourQuartersWithMissingQuarter_DoesNotCalculateTtm()
+    {
+        var income = BuildIncomeModule(
+            ("2024-12-31", 5m, 1m, 1m, 1m),
+            ("2025-03-31", 10m, 1m, 2m, 2m),
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Snapshot!.RevenueTtm);
+        Assert.Null(result.Snapshot.NetIncomeTtm);
+        Assert.Null(result.Snapshot.EbitdaTtm);
+        Assert.Null(result.Snapshot.OperatingIncomeTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_DuplicateQuarter_DoesNotInflateTtm()
+    {
+        var income = BuildIncomeModule(
+            ("2025-03-31", 10m, 1m, 3m, 2m),
+            ("2025-06-30", 20m, 2m, 4m, 3m),
+            ("2025-06-30", 20m, 2m, 4m, 3m),
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+        Assert.Equal(4, result.Snapshot.Periods.Count);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_DifferentQuarterLengths_AcceptsValidSequence()
+    {
+        var income = BuildIncomeModule(
+            ("2025-01-31", 10m, 1m, 3m, 2m),
+            ("2025-04-25", 20m, 2m, 4m, 3m),
+            ("2025-07-25", 30m, 3m, 5m, 4m),
+            ("2025-11-01", 40m, 4m, 6m, 5m));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_TtmIndicators_AreCalculatedIndependently()
+    {
+        var income = BuildIncomeModule(
+            ("2025-03-31", 10m, 1m, null, 2m),
+            ("2025-06-30", 20m, null, 4m, 3m),
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+        Assert.Null(result.Snapshot.NetIncomeTtm);
+        Assert.Null(result.Snapshot.EbitdaTtm);
+        Assert.Equal(14m, result.Snapshot.OperatingIncomeTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_AnnualFallback_UsesRecentAnnualPeriod()
+    {
+        var currentTime = new FixedTimeProvider(new DateTimeOffset(2026, 2, 15, 0, 0, 0, TimeSpan.Zero));
+        var incomeQuarterly = BuildIncomeModule(
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+        var incomeAnnual = BuildIncomeModule(("2025-12-31", 100m, 15m, 20m, 18m));
+
+        var result = await GetFundamentalsAsync(
+            BuildCorePayload(
+                incomeQuarterly: incomeQuarterly,
+                incomeAnnual: incomeAnnual,
+                balanceQuarterly: null,
+                cashflowQuarterly: null,
+                earningsHistory: null,
+                calendarEvents: null),
+            currentTime);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+        Assert.Equal(15m, result.Snapshot.NetIncomeTtm);
+        Assert.Equal(20m, result.Snapshot.EbitdaTtm);
+        Assert.Equal(18m, result.Snapshot.OperatingIncomeTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_StaleAnnualFallback_IsNotUsed()
+    {
+        var currentTime = new FixedTimeProvider(new DateTimeOffset(2026, 2, 15, 0, 0, 0, TimeSpan.Zero));
+        var incomeQuarterly = BuildIncomeModule(
+            ("2025-09-30", 30m, 3m, 5m, 4m),
+            ("2025-12-31", 40m, 4m, 6m, 5m));
+        var incomeAnnual = BuildIncomeModule(("2023-12-31", 100m, 15m, 20m, 18m));
+
+        var result = await GetFundamentalsAsync(
+            BuildCorePayload(
+                incomeQuarterly: incomeQuarterly,
+                incomeAnnual: incomeAnnual,
+                balanceQuarterly: null,
+                cashflowQuarterly: null,
+                earningsHistory: null,
+                calendarEvents: null),
+            currentTime);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Null(result.Snapshot!.RevenueTtm);
+        Assert.Null(result.Snapshot.NetIncomeTtm);
+        Assert.Null(result.Snapshot.EbitdaTtm);
+        Assert.Null(result.Snapshot.OperatingIncomeTtm);
+    }
+
+    [Fact]
     public async Task GetFundamentalsAsync_UsesCookieAndUrlEncodedCrumbPair()
     {
         var coordinator = new StubYahooRequestCoordinator();
@@ -482,13 +681,15 @@ public class YahooFundamentalsServiceTests
         Assert.DoesNotContain("newSecretCrumb", joined, StringComparison.Ordinal);
     }
 
-    private static async Task<YahooFundamentalsResult> GetFundamentalsAsync(string payload)
+    private static async Task<YahooFundamentalsResult> GetFundamentalsAsync(
+        string payload,
+        TimeProvider? timeProvider = null)
     {
         var coordinator = new StubYahooRequestCoordinator();
         coordinator.Enqueue(HttpStatusCode.OK, payload);
         var sessions = new StubYahooSessionService(
             YahooSessionAcquisitionResult.Success(new YahooSession("A1=sessionCookie", "crumb", DateTimeOffset.UtcNow.AddMinutes(20))));
-        var service = CreateService(coordinator, sessions);
+        var service = CreateService(coordinator, sessions, timeProvider: timeProvider);
         return await service.GetFundamentalsAsync("STX");
     }
 
@@ -500,7 +701,9 @@ public class YahooFundamentalsServiceTests
         string? balanceQuarterly = DefaultBalanceQuarterlyModule,
         string? cashflowQuarterly = DefaultCashflowQuarterlyModule,
         string? earningsHistory = DefaultEarningsHistoryModule,
-        string? calendarEvents = DefaultCalendarEventsModule)
+        string? calendarEvents = DefaultCalendarEventsModule,
+        string? incomeAnnual = null,
+        string? cashflowAnnual = null)
     {
         var modules = new List<string>();
         AddModule(modules, "summaryDetail", summaryDetail);
@@ -509,10 +712,51 @@ public class YahooFundamentalsServiceTests
         AddModule(modules, "incomeStatementHistoryQuarterly", incomeQuarterly);
         AddModule(modules, "balanceSheetHistoryQuarterly", balanceQuarterly);
         AddModule(modules, "cashflowStatementQuarterly", cashflowQuarterly);
+        AddModule(modules, "incomeStatementHistory", incomeAnnual);
+        AddModule(modules, "cashflowStatementHistory", cashflowAnnual);
         AddModule(modules, "earningsHistory", earningsHistory);
         AddModule(modules, "calendarEvents", calendarEvents);
 
         return "{\"quoteSummary\":{\"result\":[{" + string.Join(",", modules) + "}]}}";
+    }
+
+    private static string BuildIncomeModule(
+        params (string EndDate, decimal? Revenue, decimal? NetIncome, decimal? Ebitda, decimal? OperatingIncome)[] quarters)
+    {
+        var entries = quarters.Select(quarter =>
+        {
+            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"" };
+            AddDecimalField(fields, "totalRevenue", quarter.Revenue);
+            AddDecimalField(fields, "netIncome", quarter.NetIncome);
+            AddDecimalField(fields, "ebitda", quarter.Ebitda);
+            AddDecimalField(fields, "operatingIncome", quarter.OperatingIncome);
+            return "{" + string.Join(",", fields) + "}";
+        });
+
+        return "{\"incomeStatementHistory\":[" + string.Join(",", entries) + "]}";
+    }
+
+    private static string BuildCashflowModule(
+        params (string EndDate, decimal? FreeCashFlow)[] quarters)
+    {
+        var entries = quarters.Select(quarter =>
+        {
+            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"" };
+            AddDecimalField(fields, "freeCashFlow", quarter.FreeCashFlow);
+            return "{" + string.Join(",", fields) + "}";
+        });
+
+        return "{\"cashflowStatements\":[" + string.Join(",", entries) + "]}";
+    }
+
+    private static void AddDecimalField(List<string> fields, string name, decimal? value)
+    {
+        if (!value.HasValue)
+        {
+            return;
+        }
+
+        fields.Add($"\"{name}\":{{\"raw\":{value.Value.ToString(CultureInfo.InvariantCulture)}}}");
     }
 
     private static void AddModule(List<string> modules, string moduleName, string? moduleJson)
@@ -526,13 +770,14 @@ public class YahooFundamentalsServiceTests
     private static YahooFundamentalsService CreateService(
         StubYahooRequestCoordinator coordinator,
         StubYahooSessionService sessionService,
-        ILogger<YahooFundamentalsService>? logger = null)
+        ILogger<YahooFundamentalsService>? logger = null,
+        TimeProvider? timeProvider = null)
     {
         return new YahooFundamentalsService(
             coordinator,
             sessionService,
             logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<YahooFundamentalsService>.Instance,
-            TimeProvider.System);
+            timeProvider ?? TimeProvider.System);
     }
 
     private sealed class StubYahooRequestCoordinator : IYahooRequestCoordinator
@@ -590,6 +835,11 @@ public class YahooFundamentalsServiceTests
             InvalidateCalls++;
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 
     private sealed class ListLogger<T> : ILogger<T>
