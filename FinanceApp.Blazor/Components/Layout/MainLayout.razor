@@ -11,7 +11,7 @@
 
 <div class="app-shell @(_sidebarCollapsed ? "sidebar-collapsed" : "")">
     <aside class="app-sidebar">
-        <a class="brand" href="/stockpilot/">StockMetric</a>
+        <a class="brand" href="/stockpilot/">Stock&Metric</a>
         <SidebarNav Collapsed="_sidebarCollapsed" OnExpandRequested="ExpandSidebar" />
         <div class="sidebar-language-switch" role="group" aria-label="Язык / Sprache">
             <button type="button" class="@(L.Language == UiLanguageService.Russian ? "active" : "")" @onclick="() => SetLanguageAsync(UiLanguageService.Russian)">RU</button>
