@@ -17,17 +17,22 @@ public sealed record YahooFundamentalsResult(
     int StatusCode,
     string? ErrorMessage,
     YahooFundamentalsFailureCategory FailureCategory = YahooFundamentalsFailureCategory.None,
-    bool IsComplete = false)
+    bool IsComplete = false,
+    YahooFundamentalsModuleReport? ModuleReport = null)
 {
     public bool IsSuccess => Snapshot is not null;
 
-    public static YahooFundamentalsResult Success(CompanyFundamentalsSnapshot snapshot, bool? isComplete = null) =>
+    public static YahooFundamentalsResult Success(
+        CompanyFundamentalsSnapshot snapshot,
+        bool? isComplete = null,
+        YahooFundamentalsModuleReport? moduleReport = null) =>
         new(
             snapshot,
             StatusCodes.Status200OK,
             null,
             YahooFundamentalsFailureCategory.None,
-            isComplete ?? FundamentalsCompleteness.IsComplete(snapshot));
+            isComplete ?? moduleReport?.IsComplete ?? FundamentalsCompleteness.IsComplete(snapshot),
+            moduleReport);
 
     public static YahooFundamentalsResult Failure(
         int statusCode,
@@ -59,6 +64,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
     private const string ProviderName = "Yahoo Finance";
     private const string Modules =
         "summaryDetail,financialData,defaultKeyStatistics,incomeStatementHistory,incomeStatementHistoryQuarterly,earningsHistory,earningsTrend,cashflowStatement,cashflowStatementQuarterly,cashflowStatementHistory,cashflowStatementHistoryQuarterly,balanceSheetHistory,balanceSheetHistoryQuarterly,calendarEvents";
+    private static readonly string[] RequestedModules = Modules.Split(',');
 
     private readonly IYahooRequestCoordinator _yahooRequestCoordinator;
     private readonly IYahooSessionService _yahooSessionService;
@@ -329,6 +335,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             var fetchedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
             var periods = BuildPeriods(result, fetchedAtUtc);
             var earningsEvents = BuildEarningsEvents(result, fetchedAtUtc);
+            var moduleReport = AssessFundamentalsModules(result);
 
             var summaryDetail = GetModule(result, "summaryDetail");
             var financialData = GetModule(result, "financialData");
@@ -382,7 +389,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     YahooFundamentalsFailureCategory.InvalidProviderResponse);
             }
 
-            return YahooFundamentalsResult.Success(snapshot);
+            return YahooFundamentalsResult.Success(snapshot, moduleReport.IsComplete, moduleReport);
         }
         catch (JsonException)
         {
@@ -716,6 +723,372 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             .ThenBy(x => x.FiscalPeriod)
             .ToList();
     }
+
+    private static YahooFundamentalsModuleReport AssessFundamentalsModules(JsonElement result)
+    {
+        var statuses = new Dictionary<string, YahooFundamentalsModuleStatus>(StringComparer.Ordinal);
+        foreach (var moduleName in RequestedModules)
+        {
+            statuses[moduleName] = YahooFundamentalsModuleStatus.Missing;
+        }
+
+        statuses["summaryDetail"] = AssessFlatModule(
+            result,
+            "summaryDetail",
+            module => HasAnyRawDecimal(module, "marketCap", "enterpriseValue", "trailingPE", "forwardPE", "priceToBook", "dividendYield"),
+            module => HasAllRawDecimals(module, "marketCap", "trailingPE", "priceToBook"));
+        statuses["defaultKeyStatistics"] = AssessFlatModule(
+            result,
+            "defaultKeyStatistics",
+            module => HasAnyRawDecimal(module, "enterpriseValue", "priceToBook"),
+            module => HasAllRawDecimals(module, "enterpriseValue", "priceToBook"));
+        statuses["financialData"] = AssessFlatModule(
+            result,
+            "financialData",
+            module => HasAnyRawDecimal(module, "totalDebt", "totalCash", "freeCashflow", "ebitda"),
+            module => HasAllRawDecimals(module, "totalDebt", "totalCash"));
+
+        statuses["incomeStatementHistory"] = AssessStatementModule(
+            result,
+            "incomeStatementHistory",
+            "incomeStatementHistory",
+            IsUsefulIncomeStatementEntry,
+            IsCompleteIncomeStatementEntry);
+        statuses["incomeStatementHistoryQuarterly"] = AssessStatementModule(
+            result,
+            "incomeStatementHistoryQuarterly",
+            "incomeStatementHistory",
+            IsUsefulIncomeStatementEntry,
+            IsCompleteIncomeStatementEntry);
+        statuses["balanceSheetHistory"] = AssessStatementModule(
+            result,
+            "balanceSheetHistory",
+            "balanceSheetStatements",
+            IsUsefulBalanceSheetEntry,
+            IsCompleteBalanceSheetEntry);
+        statuses["balanceSheetHistoryQuarterly"] = AssessStatementModule(
+            result,
+            "balanceSheetHistoryQuarterly",
+            "balanceSheetStatements",
+            IsUsefulBalanceSheetEntry,
+            IsCompleteBalanceSheetEntry);
+        statuses["cashflowStatement"] = AssessStatementModule(
+            result,
+            "cashflowStatement",
+            "cashflowStatements",
+            IsUsefulCashFlowEntry,
+            IsCompleteCashFlowEntry);
+        statuses["cashflowStatementQuarterly"] = AssessStatementModule(
+            result,
+            "cashflowStatementQuarterly",
+            "cashflowStatements",
+            IsUsefulCashFlowEntry,
+            IsCompleteCashFlowEntry);
+        statuses["cashflowStatementHistory"] = AssessStatementModule(
+            result,
+            "cashflowStatementHistory",
+            "cashflowStatements",
+            IsUsefulCashFlowEntry,
+            IsCompleteCashFlowEntry);
+        statuses["cashflowStatementHistoryQuarterly"] = AssessStatementModule(
+            result,
+            "cashflowStatementHistoryQuarterly",
+            "cashflowStatements",
+            IsUsefulCashFlowEntry,
+            IsCompleteCashFlowEntry);
+        statuses["earningsHistory"] = AssessStatementModule(
+            result,
+            "earningsHistory",
+            "history",
+            IsUsefulEarningsHistoryEntry,
+            IsCompleteEarningsHistoryEntry);
+        statuses["earningsTrend"] = AssessStatementModule(
+            result,
+            "earningsTrend",
+            "trend",
+            IsUsefulEarningsTrendEntry,
+            IsCompleteEarningsTrendEntry);
+        statuses["calendarEvents"] = AssessCalendarEventsModule(result);
+
+        var summaryDetail = GetModule(result, "summaryDetail");
+        var defaultKeyStatistics = GetModule(result, "defaultKeyStatistics");
+        var financialData = GetModule(result, "financialData");
+
+        var hasValuationMetrics =
+            HasAnyRawDecimal(summaryDetail, "marketCap", "enterpriseValue", "trailingPE", "forwardPE", "priceToBook", "dividendYield") ||
+            HasAnyRawDecimal(defaultKeyStatistics, "enterpriseValue", "priceToBook");
+        var hasFinancialData =
+            GetRawDecimal(financialData, "totalDebt").HasValue ||
+            GetRawDecimal(financialData, "totalCash").HasValue;
+        var hasIncomeStatementData =
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["incomeStatementHistory"]) ||
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["incomeStatementHistoryQuarterly"]);
+        var hasBalanceSheetData =
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["balanceSheetHistory"]) ||
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["balanceSheetHistoryQuarterly"]);
+        var hasCashFlowData =
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatement"]) ||
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementQuarterly"]) ||
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementHistory"]) ||
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementHistoryQuarterly"]);
+        var hasEarningsData =
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["earningsHistory"]) ||
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["earningsTrend"]) ||
+            YahooFundamentalsModuleReport.IsUsableStatus(statuses["calendarEvents"]);
+
+        return new YahooFundamentalsModuleReport(
+            statuses,
+            hasValuationMetrics,
+            hasFinancialData,
+            hasIncomeStatementData,
+            hasBalanceSheetData,
+            hasCashFlowData,
+            hasEarningsData);
+    }
+
+    private static YahooFundamentalsModuleStatus AssessFlatModule(
+        JsonElement result,
+        string moduleName,
+        Func<JsonElement, bool> hasUsefulData,
+        Func<JsonElement, bool> isComplete)
+    {
+        if (!TryGetPresentModule(result, moduleName, out var module))
+        {
+            return YahooFundamentalsModuleStatus.Missing;
+        }
+
+        if (module.ValueKind == JsonValueKind.Null)
+        {
+            return YahooFundamentalsModuleStatus.Empty;
+        }
+
+        if (module.ValueKind != JsonValueKind.Object)
+        {
+            return YahooFundamentalsModuleStatus.Failed;
+        }
+
+        if (hasUsefulData(module))
+        {
+            return isComplete(module)
+                ? YahooFundamentalsModuleStatus.Available
+                : YahooFundamentalsModuleStatus.PartialData;
+        }
+
+        return HasModuleError(module)
+            ? YahooFundamentalsModuleStatus.Failed
+            : YahooFundamentalsModuleStatus.Empty;
+    }
+
+    private static YahooFundamentalsModuleStatus AssessStatementModule(
+        JsonElement result,
+        string moduleName,
+        string arrayProperty,
+        Func<JsonElement, bool> hasUsefulEntry,
+        Func<JsonElement, bool> isCompleteEntry)
+    {
+        if (!TryGetPresentModule(result, moduleName, out var module))
+        {
+            return YahooFundamentalsModuleStatus.Missing;
+        }
+
+        if (module.ValueKind == JsonValueKind.Null)
+        {
+            return YahooFundamentalsModuleStatus.Empty;
+        }
+
+        if (module.ValueKind != JsonValueKind.Object)
+        {
+            return YahooFundamentalsModuleStatus.Failed;
+        }
+
+        var hasError = HasModuleError(module);
+        if (!module.TryGetProperty(arrayProperty, out var statements) ||
+            statements.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return hasError
+                ? YahooFundamentalsModuleStatus.Failed
+                : YahooFundamentalsModuleStatus.Empty;
+        }
+
+        if (statements.ValueKind != JsonValueKind.Array)
+        {
+            return YahooFundamentalsModuleStatus.Failed;
+        }
+
+        if (statements.GetArrayLength() == 0)
+        {
+            return hasError
+                ? YahooFundamentalsModuleStatus.Failed
+                : YahooFundamentalsModuleStatus.Empty;
+        }
+
+        var objectCount = 0;
+        var usefulCount = 0;
+        var hasCompleteEntry = false;
+        foreach (var entry in statements.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            objectCount++;
+            if (!hasUsefulEntry(entry))
+            {
+                continue;
+            }
+
+            usefulCount++;
+            if (isCompleteEntry(entry))
+            {
+                hasCompleteEntry = true;
+            }
+        }
+
+        if (usefulCount > 0)
+        {
+            return hasCompleteEntry
+                ? YahooFundamentalsModuleStatus.Available
+                : YahooFundamentalsModuleStatus.PartialData;
+        }
+
+        if (objectCount == 0)
+        {
+            return YahooFundamentalsModuleStatus.Failed;
+        }
+
+        return hasError
+            ? YahooFundamentalsModuleStatus.Failed
+            : YahooFundamentalsModuleStatus.Empty;
+    }
+
+    private static YahooFundamentalsModuleStatus AssessCalendarEventsModule(JsonElement result)
+    {
+        if (!TryGetPresentModule(result, "calendarEvents", out var module))
+        {
+            return YahooFundamentalsModuleStatus.Missing;
+        }
+
+        if (module.ValueKind == JsonValueKind.Null)
+        {
+            return YahooFundamentalsModuleStatus.Empty;
+        }
+
+        if (module.ValueKind != JsonValueKind.Object)
+        {
+            return YahooFundamentalsModuleStatus.Failed;
+        }
+
+        var hasError = HasModuleError(module);
+        if (!module.TryGetProperty("earnings", out var earnings) ||
+            earnings.ValueKind == JsonValueKind.Null)
+        {
+            return hasError
+                ? YahooFundamentalsModuleStatus.Failed
+                : YahooFundamentalsModuleStatus.Empty;
+        }
+
+        if (earnings.ValueKind != JsonValueKind.Object)
+        {
+            return YahooFundamentalsModuleStatus.Failed;
+        }
+
+        if (!earnings.TryGetProperty("earningsDate", out var dates) ||
+            dates.ValueKind == JsonValueKind.Null)
+        {
+            return hasError
+                ? YahooFundamentalsModuleStatus.Failed
+                : YahooFundamentalsModuleStatus.Empty;
+        }
+
+        if (dates.ValueKind != JsonValueKind.Array)
+        {
+            return YahooFundamentalsModuleStatus.Failed;
+        }
+
+        var total = dates.GetArrayLength();
+        if (total == 0)
+        {
+            return hasError
+                ? YahooFundamentalsModuleStatus.Failed
+                : YahooFundamentalsModuleStatus.Empty;
+        }
+
+        var validCount = dates.EnumerateArray().Count(entry => GetDateFromElement(entry).HasValue);
+        if (validCount == 0)
+        {
+            return hasError
+                ? YahooFundamentalsModuleStatus.Failed
+                : YahooFundamentalsModuleStatus.Empty;
+        }
+
+        return validCount == total
+            ? YahooFundamentalsModuleStatus.Available
+            : YahooFundamentalsModuleStatus.PartialData;
+    }
+
+    private static bool IsUsefulIncomeStatementEntry(JsonElement entry) =>
+        GetRawDateTime(entry, "endDate").HasValue &&
+        HasAnyRawDecimal(entry, "totalRevenue", "operatingIncome", "netIncome", "ebitda");
+
+    private static bool IsCompleteIncomeStatementEntry(JsonElement entry) =>
+        IsUsefulIncomeStatementEntry(entry) &&
+        HasAllRawDecimals(entry, "totalRevenue", "operatingIncome", "netIncome");
+
+    private static bool IsUsefulBalanceSheetEntry(JsonElement entry) =>
+        GetRawDateTime(entry, "endDate").HasValue &&
+        HasAnyRawDecimal(entry, "totalDebt", "totalAssets", "totalLiab", "totalLiabilities");
+
+    private static bool IsCompleteBalanceSheetEntry(JsonElement entry) =>
+        IsUsefulBalanceSheetEntry(entry) &&
+        GetRawDecimal(entry, "totalAssets").HasValue &&
+        (GetRawDecimal(entry, "totalLiab").HasValue || GetRawDecimal(entry, "totalLiabilities").HasValue);
+
+    private static bool IsUsefulCashFlowEntry(JsonElement entry) =>
+        GetRawDateTime(entry, "endDate").HasValue &&
+        HasAnyRawDecimal(entry, "freeCashFlow", "totalCashFromOperatingActivities", "capitalExpenditures");
+
+    private static bool IsCompleteCashFlowEntry(JsonElement entry) =>
+        IsUsefulCashFlowEntry(entry) &&
+        (GetRawDecimal(entry, "freeCashFlow").HasValue ||
+         (GetRawDecimal(entry, "totalCashFromOperatingActivities").HasValue &&
+          GetRawDecimal(entry, "capitalExpenditures").HasValue));
+
+    private static bool IsUsefulEarningsHistoryEntry(JsonElement entry) =>
+        HasAnyRawDecimal(entry, "epsActual", "epsEstimate", "revenueActual", "revenueEstimate");
+
+    private static bool IsCompleteEarningsHistoryEntry(JsonElement entry) =>
+        IsUsefulEarningsHistoryEntry(entry) &&
+        HasAllRawDecimals(entry, "epsActual", "epsEstimate", "revenueActual", "revenueEstimate");
+
+    private static bool IsUsefulEarningsTrendEntry(JsonElement entry) =>
+        !string.IsNullOrWhiteSpace(GetOptionalString(entry, "period")) &&
+        (GetRawDecimal(entry, "earningsEstimate", "avg").HasValue ||
+         GetRawDecimal(entry, "revenueEstimate", "avg").HasValue);
+
+    private static bool IsCompleteEarningsTrendEntry(JsonElement entry) =>
+        IsUsefulEarningsTrendEntry(entry) &&
+        GetRawDateTime(entry, "endDate").HasValue &&
+        GetRawDecimal(entry, "earningsEstimate", "avg").HasValue &&
+        GetRawDecimal(entry, "revenueEstimate", "avg").HasValue;
+
+    private static bool TryGetPresentModule(JsonElement result, string moduleName, out JsonElement module)
+    {
+        module = default;
+        return result.ValueKind == JsonValueKind.Object &&
+               result.TryGetProperty(moduleName, out module);
+    }
+
+    private static bool HasModuleError(JsonElement module) =>
+        module.ValueKind == JsonValueKind.Object &&
+        module.TryGetProperty("error", out var error) &&
+        error.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
+
+    private static bool HasAnyRawDecimal(JsonElement? element, params string[] propertyNames) =>
+        propertyNames.Any(propertyName => GetRawDecimal(element, propertyName).HasValue);
+
+    private static bool HasAllRawDecimals(JsonElement? element, params string[] propertyNames) =>
+        propertyNames.All(propertyName => GetRawDecimal(element, propertyName).HasValue);
 
     private static JsonElement? GetModule(JsonElement result, string moduleName)
     {

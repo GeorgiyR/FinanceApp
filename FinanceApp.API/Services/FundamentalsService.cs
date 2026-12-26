@@ -117,15 +117,14 @@ public sealed class FundamentalsService : IFundamentalsService
                     };
             }
 
-            var responseIsComplete = providerResult.IsComplete &&
-                FundamentalsCompleteness.IsComplete(providerResult.Snapshot);
+            var responseIsComplete = providerResult.IsComplete;
             var persisted = await UpsertSnapshotAsync(
                 stockId,
                 providerResult.Snapshot,
                 trackedSnapshot,
                 advanceFetchedAt: responseIsComplete,
                 ct);
-            if (!responseIsComplete || !FundamentalsCompleteness.IsComplete(persisted))
+            if (!responseIsComplete)
             {
                 _logger.LogWarning(
                     "Yahoo fundamentals refresh for stock {StockId} via symbol {SourceSymbol} returned incomplete data; snapshot remains stale.",
