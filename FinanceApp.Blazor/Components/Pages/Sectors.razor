@@ -81,7 +81,7 @@
                                             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM4 8v8h12V8M8 11h4" /></svg>
                                         </button>
                                     }
-                                    <button type="button" class="action-icon-button action-delete-button" title="@(sector.Industries.Count > 0 ? L.T("sectors.deleteSectorBlocked") : L.T("sectors.deleteSector"))" aria-label="@Tr("sectors.deleteSectorAria", sector.Name)" disabled="@(!_isAdmin || _actionSaving || sector.Industries.Count > 0)" @onclick="() => DeleteSectorAsync(sector)">
+                                    <button type="button" class="action-icon-button action-delete-button" title="@L.T("sectors.deleteSector")" aria-label="@Tr("sectors.deleteSectorAria", sector.Name)" disabled="@(!_isAdmin || _actionSaving)" @onclick="() => DeleteSectorAsync(sector)">
                                         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10" /></svg>
                                     </button>
                                 </div>
@@ -128,7 +128,7 @@
                                                                         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM4 8v8h12V8M8 11h4" /></svg>
                                                                     </button>
                                                                 }
-                                                                <button type="button" class="action-icon-button action-delete-button" title="@(industry.StockCount > 0 ? Tr("sectors.deleteIndustryBlocked", industry.StockCount) : L.T("sectors.deleteIndustry"))" aria-label="@Tr("sectors.deleteIndustryAria", industry.Name)" disabled="@(!_isAdmin || _actionSaving || industry.StockCount > 0)" @onclick="() => DeleteIndustryAsync(industry)">
+                                                                <button type="button" class="action-icon-button action-delete-button" title="@L.T("sectors.deleteIndustry")" aria-label="@Tr("sectors.deleteIndustryAria", industry.Name)" disabled="@(!_isAdmin || _actionSaving)" @onclick="() => DeleteIndustryAsync(industry)">
                                                                     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10" /></svg>
                                                                 </button>
                                                             </div>
@@ -413,7 +413,7 @@
 
     private async Task DeleteSectorAsync(SectorDto sector)
     {
-        if (_actionSaving || !_isAdmin || sector.Industries.Count > 0) return;
+        if (_actionSaving || !_isAdmin) return;
         if (!await JS.InvokeAsync<bool>("confirm", Tr("sectors.confirmDeleteSector", sector.Name))) return;
         _actionSaving = true;
         _notice = null;
@@ -511,7 +511,7 @@
 
     private async Task DeleteIndustryAsync(IndustryDto industry)
     {
-        if (_actionSaving || !_isAdmin || industry.StockCount > 0) return;
+        if (_actionSaving || !_isAdmin) return;
         if (!await JS.InvokeAsync<bool>("confirm", Tr("sectors.confirmDeleteIndustry", industry.Name))) return;
         _actionSaving = true;
         _notice = null;
