@@ -49,9 +49,13 @@ else
         _ => "статус неизвестен",
     };
 
-    private static string Href(EarningsCalendarItem item) => item.IsTracked
-        ? $"/stockpilot/stocks?tq={Uri.EscapeDataString(item.Ticker)}"
-        : $"/stockpilot/stocks/catalog?cq={Uri.EscapeDataString(item.Ticker)}";
+    private static string Href(EarningsCalendarItem item)
+    {
+        var search = string.IsNullOrWhiteSpace(item.Isin) ? item.Ticker : item.Isin.Trim();
+        return item.IsTracked
+            ? $"/stockpilot/stocks?tq={Uri.EscapeDataString(search)}"
+            : $"/stockpilot/stocks/catalog?cq={Uri.EscapeDataString(search)}";
+    }
 
     private static string Number(decimal? value) => value is decimal number
         ? number.ToString("N2", RussianCulture)
@@ -64,6 +68,7 @@ else
         public int StockId { get; set; }
         public string Ticker { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
+        public string? Isin { get; set; }
         public bool IsTracked { get; set; }
         public DateTime? ReportDate { get; set; }
         public DateTime? FiscalPeriodEnd { get; set; }
