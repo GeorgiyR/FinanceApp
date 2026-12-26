@@ -201,8 +201,8 @@ else
     private IReadOnlyList<StockGroup> StockGroups()
     {
         var stocks = _stocks
-            .OrderBy(stock => stock.Ticker, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(stock => stock.Name, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(stock => stock.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(stock => stock.Ticker, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
         if (_viewMode != "year")
@@ -241,8 +241,8 @@ else
             .Select(group => new StockGroup(
                 group.Key,
                 group
-                    .OrderBy(view => view.Stock.Ticker, StringComparer.CurrentCultureIgnoreCase)
-                    .ThenBy(view => view.Stock.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .OrderBy(view => view.Stock.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ThenBy(view => view.Stock.Ticker, StringComparer.CurrentCultureIgnoreCase)
                     .ToList()))
             .ToList();
     }
