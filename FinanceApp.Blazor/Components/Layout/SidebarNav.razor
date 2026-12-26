@@ -65,18 +65,18 @@
             <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H8v14H5.5A1.5 1.5 0 0 1 4 15.5Z" /><path d="M8 3h6.5A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5H8" /><path d="M11 6.5h2.5M11 9.5h2.5" /></svg></span><span class="nav-label">@L.T("nav.directories")</span>
         </summary>
         <div class="nav-children">
-            <NavLink class="nav-link" href="/stockpilot/sectors">Секторы и отрасли</NavLink>
+            <NavLink class="nav-link" href="/stockpilot/sectors">@L.T("nav.sectors")</NavLink>
             <NavLink class="nav-link" href="/stockpilot/stock-splits">@L.T("nav.splits")</NavLink>
             <details class="nav-group nav-group-nested">
-                <summary>Аналитика и показатели</summary>
+                <summary>@L.T("nav.analytics")</summary>
                 <div class="nav-children">
-                    <NavLink class="nav-link" href="/stockpilot/help/analytical-signal">Аналитический сигнал: как читать</NavLink>
-                    <NavLink class="nav-link" href="/stockpilot/help/technical-indicators">Технические показатели в FinanceApp: краткий обзор</NavLink>
-                    <NavLink class="nav-link" href="/stockpilot/help/technical-indicator-formulas">Технические показатели: формулы, примеры и ограничения</NavLink>
-                    <NavLink class="nav-link" href="/stockpilot/help/fundamentals">Фундаментальные показатели и экраны</NavLink>
+                    <NavLink class="nav-link" href="/stockpilot/help/analytical-signal">@L.T("nav.analyticalSignal")</NavLink>
+                    <NavLink class="nav-link" href="/stockpilot/help/technical-indicators">@L.T("nav.technicalIndicators")</NavLink>
+                    <NavLink class="nav-link" href="/stockpilot/help/technical-indicator-formulas">@L.T("nav.technicalIndicatorFormulas")</NavLink>
+                    <NavLink class="nav-link" href="/stockpilot/help/fundamentals">@L.T("nav.fundamentals")</NavLink>
                 </div>
             </details>
-            <NavLink class="nav-link" href="/stockpilot/financial-metrics">Финансовые показатели</NavLink>
+            <NavLink class="nav-link" href="/stockpilot/financial-metrics">@L.T("nav.financialMetrics")</NavLink>
         </div>
     </details>
 
@@ -85,7 +85,7 @@
             <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.5" /><path d="M10 3.2v2.1M10 14.7v2.1M3.2 10h2.1M14.7 10h2.1M5.2 5.2l1.5 1.5M13.3 13.3l1.5 1.5M14.8 5.2l-1.5 1.5M6.7 13.3l-1.5 1.5" /></svg></span><span class="nav-label">@L.T("nav.system")</span>
         </summary>
         <div class="nav-children">
-            <NavLink class="nav-link" href="/stockpilot/system/processes">Журнал процессов</NavLink>
+            <NavLink class="nav-link" href="/stockpilot/system/processes">@L.T("nav.processes")</NavLink>
             @if (_isAdmin)
             {
                 <NavLink class="nav-link" href="/stockpilot/users" Match="NavLinkMatch.All">@L.T("nav.users")</NavLink>

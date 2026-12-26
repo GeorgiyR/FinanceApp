@@ -18,36 +18,39 @@
         </div>
     }
 
-    <form class="stock-splits-form" @onsubmit="SaveAsync" @onsubmit:preventDefault>
-        <label>
-            <span>@L.T("splits.stock")</span>
-            <select @bind="_form.StockId" disabled="@_saving">
-                <option value="">@L.T("splits.chooseStock")</option>
-                @foreach (var stock in _stocks)
+    @if (_isAdmin)
+    {
+        <form class="stock-splits-form" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <label>
+                <span>@L.T("splits.stock")</span>
+                <select @bind="_form.StockId" disabled="@_saving">
+                    <option value="">@L.T("splits.chooseStock")</option>
+                    @foreach (var stock in _stocks)
+                    {
+                        <option value="@stock.Id">@stock.Ticker — @stock.Name</option>
+                    }
+                </select>
+            </label>
+            <label>
+                <span>@L.T("splits.date")</span>
+                <input type="date" @bind="_form.SplitDate" disabled="@_saving" />
+            </label>
+            <label>
+                <span>@L.T("splits.factor")</span>
+                <input type="number" step="0.000001" min="0.000001" @bind="_form.Factor" disabled="@_saving" />
+            </label>
+            <div class="stock-splits-form-actions">
+                <button type="submit" class="portfolio-primary-button" disabled="@_saving">
+                    @(_editingId is null ? L.T("splits.add") : L.T("splits.save"))
+                </button>
+                @if (_editingId is not null)
                 {
-                    <option value="@stock.Id">@stock.Ticker — @stock.Name</option>
+                    <button type="button" class="dialog-secondary-button" @onclick="CancelEdit" disabled="@_saving">@L.T("splits.cancel")</button>
                 }
-            </select>
-        </label>
-        <label>
-            <span>@L.T("splits.date")</span>
-            <input type="date" @bind="_form.SplitDate" disabled="@_saving" />
-        </label>
-        <label>
-            <span>@L.T("splits.factor")</span>
-            <input type="number" step="0.000001" min="0.000001" @bind="_form.Factor" disabled="@_saving" />
-        </label>
-        <div class="stock-splits-form-actions">
-            <button type="submit" class="portfolio-primary-button" disabled="@_saving">
-                @(_editingId is null ? L.T("splits.add") : L.T("splits.save"))
-            </button>
-            @if (_editingId is not null)
-            {
-                <button type="button" class="dialog-secondary-button" @onclick="CancelEdit" disabled="@_saving">@L.T("splits.cancel")</button>
-            }
-        </div>
-    </form>
-    <p class="stock-splits-hint">@L.T("splits.factorHint")</p>
+            </div>
+        </form>
+        <p class="stock-splits-hint">@L.T("splits.factorHint")</p>
+    }
 
     @if (!string.IsNullOrWhiteSpace(_error))
     {
@@ -83,12 +86,15 @@
                             <td>@split.SplitDate.ToString("dd.MM.yyyy", RussianCulture)</td>
                             <td class="numeric">@split.Factor.ToString("0.######", RussianCulture)</td>
                             <td class="stock-splits-actions">
-                                <button type="button" class="action-icon-button" title="@L.T("splits.edit")" aria-label="@L.T("splits.edit") @split.Ticker" @onclick="() => BeginEdit(split)" disabled="@_saving">
-                                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg>
-                                </button>
-                                <button type="button" class="action-icon-button action-delete-button" title="@L.T("splits.delete")" aria-label="@L.T("splits.delete") @split.Ticker" @onclick="() => DeleteAsync(split)" disabled="@_saving">
-                                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg>
-                                </button>
+                                @if (_isAdmin)
+                                {
+                                    <button type="button" class="action-icon-button" title="@L.T("splits.edit")" aria-label="@L.T("splits.edit") @split.Ticker" @onclick="() => BeginEdit(split)" disabled="@_saving">
+                                        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 14.8-.8 3 3-.8L16.8 5.4a1.8 1.8 0 0 0-2.6-2.6L3 14.8Zm9.9-9.9 2.6 2.6" /></svg>
+                                    </button>
+                                    <button type="button" class="action-icon-button action-delete-button" title="@L.T("splits.delete")" aria-label="@L.T("splits.delete") @split.Ticker" @onclick="() => DeleteAsync(split)" disabled="@_saving">
+                                        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14m-9 0V3h4v2m3 0-.8 12H5.8L5 5m3 3v6m4-6v6" /></svg>
+                                    </button>
+                                }
                             </td>
                         </tr>
                     }
@@ -106,6 +112,7 @@
     private readonly SplitForm _form = new();
     private bool _loading = true;
     private bool _saving;
+    private bool _isAdmin;
     private string? _error;
     private int? _editingId;
 
@@ -116,6 +123,7 @@
     private async Task LoadAsync()
     {
         _loading = true;
+        _isAdmin = false;
         _error = null;
         try
         {
@@ -126,10 +134,12 @@
                 return;
             }
 
+            var meTask = client.GetAsync("Users/me");
             var splitsTask = client.GetAsync("stock-splits");
             var stocksTask = client.GetAsync("Stocks/tracked");
-            await Task.WhenAll(splitsTask, stocksTask);
+            await Task.WhenAll(meTask, splitsTask, stocksTask);
 
+            using var meResponse = await meTask;
             using var splitsResponse = await splitsTask;
             using var stocksResponse = await stocksTask;
             if (!splitsResponse.IsSuccessStatusCode)
@@ -137,6 +147,9 @@
                 _error = $"{L.T("splits.error")} (HTTP {(int)splitsResponse.StatusCode}).";
                 return;
             }
+
+            _isAdmin = meResponse.IsSuccessStatusCode
+                && (await meResponse.Content.ReadFromJsonAsync<MeUserViewModel>(JsonOptions))?.IsAdmin == true;
 
             _splits.Clear();
             _splits.AddRange(await splitsResponse.Content.ReadFromJsonAsync<List<StockSplitViewModel>>(JsonOptions) ?? []);
@@ -322,5 +335,10 @@
         public int Id { get; set; }
         public string Ticker { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
+    }
+
+    private sealed class MeUserViewModel
+    {
+        public bool IsAdmin { get; set; }
     }
 }
