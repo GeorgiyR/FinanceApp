@@ -368,6 +368,14 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 EarningsEvents = earningsEvents
             };
 
+            if (!HasMeaningfulFundamentalsData(snapshot))
+            {
+                return YahooFundamentalsResult.Failure(
+                    StatusCodes.Status502BadGateway,
+                    "Fundamentals provider returned an empty or incomplete response.",
+                    YahooFundamentalsFailureCategory.InvalidProviderResponse);
+            }
+
             return YahooFundamentalsResult.Success(snapshot);
         }
         catch (JsonException)
@@ -379,13 +387,54 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         }
     }
 
+    private static bool HasMeaningfulFundamentalsData(CompanyFundamentalsSnapshot snapshot) =>
+        snapshot.MarketCap.HasValue ||
+        snapshot.EnterpriseValue.HasValue ||
+        snapshot.TotalDebt.HasValue ||
+        snapshot.CashAndEquivalents.HasValue ||
+        snapshot.RevenueTtm.HasValue ||
+        snapshot.NetIncomeTtm.HasValue ||
+        snapshot.EbitdaTtm.HasValue ||
+        snapshot.OperatingIncomeTtm.HasValue ||
+        snapshot.FreeCashFlowTtm.HasValue ||
+        snapshot.TotalAssets.HasValue ||
+        snapshot.TotalLiabilities.HasValue ||
+        snapshot.PeRatio.HasValue ||
+        snapshot.ForwardPeRatio.HasValue ||
+        snapshot.PbRatio.HasValue ||
+        snapshot.DividendYield.HasValue ||
+        snapshot.Periods.Any(HasMeaningfulPeriodData) ||
+        snapshot.EarningsEvents.Any(HasMeaningfulEarningsData);
+
+    private static bool HasMeaningfulPeriodData(FinancialPeriod period) =>
+        period.Revenue.HasValue ||
+        period.OperatingIncome.HasValue ||
+        period.NetIncome.HasValue ||
+        period.EpsReported.HasValue ||
+        period.EpsEstimate.HasValue ||
+        period.Ebitda.HasValue ||
+        period.TotalDebt.HasValue ||
+        period.TotalAssets.HasValue ||
+        period.TotalLiabilities.HasValue ||
+        period.FreeCashFlow.HasValue;
+
+    private static bool HasMeaningfulEarningsData(EarningsEvent earningsEvent) =>
+        earningsEvent.ReportDate.HasValue ||
+        earningsEvent.EpsEstimate.HasValue ||
+        earningsEvent.EpsReported.HasValue ||
+        earningsEvent.RevenueEstimate.HasValue ||
+        earningsEvent.RevenueReported.HasValue;
+
     private static bool TryGetQuoteSummaryResult(JsonElement root, out JsonElement result)
     {
         result = default;
-        if (!root.TryGetProperty("quoteSummary", out var quoteSummary) ||
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("quoteSummary", out var quoteSummary) ||
+            quoteSummary.ValueKind != JsonValueKind.Object ||
             !quoteSummary.TryGetProperty("result", out var resultArray) ||
             resultArray.ValueKind != JsonValueKind.Array ||
-            resultArray.GetArrayLength() == 0)
+            resultArray.GetArrayLength() == 0 ||
+            resultArray[0].ValueKind != JsonValueKind.Object)
         {
             return false;
         }
@@ -546,6 +595,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         {
             foreach (var entry in earningsHistory.Value.EnumerateArray())
             {
+                if (entry.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
                 var periodEnd = GetRawDateTime(entry, "quarter")?.Date;
                 var fiscalPeriod = GetOptionalString(entry, "quarter", "fmt");
                 var key = CreateEarningsKey(periodEnd, fiscalPeriod);
@@ -570,6 +624,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         {
             foreach (var entry in earningsTrend.Value.EnumerateArray())
             {
+                if (entry.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
                 var fiscalPeriod = GetOptionalString(entry, "period");
                 if (string.IsNullOrWhiteSpace(fiscalPeriod))
                 {
@@ -654,7 +713,14 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
     private static JsonElement? GetModule(JsonElement result, string moduleName)
     {
-        return result.TryGetProperty(moduleName, out var module) ? module : null;
+        if (result.ValueKind != JsonValueKind.Object ||
+            !result.TryGetProperty(moduleName, out var module) ||
+            module.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return null;
+        }
+
+        return module;
     }
 
     private static JsonElement? GetStatementArray(JsonElement result, string moduleName, params string[] propertyPath)
@@ -667,7 +733,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var path in propertyPath)
         {
-            if (!current.Value.TryGetProperty(path, out var next))
+            if (current.Value.ValueKind != JsonValueKind.Object ||
+                !current.Value.TryGetProperty(path, out var next))
             {
                 return null;
             }
@@ -688,7 +755,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         var current = element.Value;
         foreach (var propertyName in propertyPath)
         {
-            if (!current.TryGetProperty(propertyName, out current))
+            if (current.ValueKind != JsonValueKind.Object ||
+                !current.TryGetProperty(propertyName, out current))
             {
                 return null;
             }
@@ -717,7 +785,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         var current = element;
         foreach (var propertyName in propertyPath)
         {
-            if (!current.TryGetProperty(propertyName, out current))
+            if (current.ValueKind != JsonValueKind.Object ||
+                !current.TryGetProperty(propertyName, out current))
             {
                 return null;
             }
@@ -761,7 +830,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         var current = element.Value;
         foreach (var propertyName in propertyPath)
         {
-            if (!current.TryGetProperty(propertyName, out current))
+            if (current.ValueKind != JsonValueKind.Object ||
+                !current.TryGetProperty(propertyName, out current))
             {
                 return null;
             }

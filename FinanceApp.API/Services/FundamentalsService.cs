@@ -228,117 +228,234 @@ public sealed class FundamentalsService : IFundamentalsService
             return providerSnapshot;
         }
 
-        existing.SourceSymbol = providerSnapshot.SourceSymbol;
-        existing.MarketCap = providerSnapshot.MarketCap;
-        existing.EnterpriseValue = providerSnapshot.EnterpriseValue;
-        existing.TotalDebt = providerSnapshot.TotalDebt;
-        existing.CashAndEquivalents = providerSnapshot.CashAndEquivalents;
-        existing.RevenueTtm = providerSnapshot.RevenueTtm;
-        existing.NetIncomeTtm = providerSnapshot.NetIncomeTtm;
-        existing.EbitdaTtm = providerSnapshot.EbitdaTtm;
-        existing.OperatingIncomeTtm = providerSnapshot.OperatingIncomeTtm;
-        existing.FreeCashFlowTtm = providerSnapshot.FreeCashFlowTtm;
-        existing.TotalAssets = providerSnapshot.TotalAssets;
-        existing.TotalLiabilities = providerSnapshot.TotalLiabilities;
-        existing.PeRatio = providerSnapshot.PeRatio;
-        existing.ForwardPeRatio = providerSnapshot.ForwardPeRatio;
-        existing.PbRatio = providerSnapshot.PbRatio;
-        existing.DividendYield = providerSnapshot.DividendYield;
-        existing.Currency = providerSnapshot.Currency;
-        existing.Source = providerSnapshot.Source;
-        existing.AsOfDate = providerSnapshot.AsOfDate;
+        if (!string.IsNullOrWhiteSpace(providerSnapshot.SourceSymbol))
+        {
+            existing.SourceSymbol = providerSnapshot.SourceSymbol;
+        }
+
+        existing.MarketCap = providerSnapshot.MarketCap ?? existing.MarketCap;
+        existing.EnterpriseValue = providerSnapshot.EnterpriseValue ?? existing.EnterpriseValue;
+        existing.TotalDebt = providerSnapshot.TotalDebt ?? existing.TotalDebt;
+        existing.CashAndEquivalents = providerSnapshot.CashAndEquivalents ?? existing.CashAndEquivalents;
+        existing.RevenueTtm = providerSnapshot.RevenueTtm ?? existing.RevenueTtm;
+        existing.NetIncomeTtm = providerSnapshot.NetIncomeTtm ?? existing.NetIncomeTtm;
+        existing.EbitdaTtm = providerSnapshot.EbitdaTtm ?? existing.EbitdaTtm;
+        existing.OperatingIncomeTtm = providerSnapshot.OperatingIncomeTtm ?? existing.OperatingIncomeTtm;
+        existing.FreeCashFlowTtm = providerSnapshot.FreeCashFlowTtm ?? existing.FreeCashFlowTtm;
+        existing.TotalAssets = providerSnapshot.TotalAssets ?? existing.TotalAssets;
+        existing.TotalLiabilities = providerSnapshot.TotalLiabilities ?? existing.TotalLiabilities;
+        existing.PeRatio = providerSnapshot.PeRatio ?? existing.PeRatio;
+        existing.ForwardPeRatio = providerSnapshot.ForwardPeRatio ?? existing.ForwardPeRatio;
+        existing.PbRatio = providerSnapshot.PbRatio ?? existing.PbRatio;
+        existing.DividendYield = providerSnapshot.DividendYield ?? existing.DividendYield;
+        if (!string.IsNullOrWhiteSpace(providerSnapshot.Currency))
+        {
+            existing.Currency = providerSnapshot.Currency;
+        }
+
+        if (!string.IsNullOrWhiteSpace(providerSnapshot.Source))
+        {
+            existing.Source = providerSnapshot.Source;
+        }
+
+        existing.AsOfDate = providerSnapshot.AsOfDate ?? existing.AsOfDate;
         existing.FetchedAtUtc = providerSnapshot.FetchedAtUtc;
 
-        var oldEarningsEvents = existing.EarningsEvents
-            .Select(x => new EarningsDateHint(
-                x.FiscalPeriodEnd,
-                x.FiscalPeriod,
-                x.ReportDate,
-                x.ReportDateEnd,
-                x.DateStatus,
-                x.EpsEstimate,
-                x.EpsReported,
-                x.RevenueEstimate,
-                x.RevenueReported,
-                x.Source,
-                x.FetchedAtUtc))
-            .ToList();
-
-        _dbContext.FinancialPeriods.RemoveRange(existing.Periods);
-        _dbContext.EarningsEvents.RemoveRange(existing.EarningsEvents);
-        existing.Periods.Clear();
-        existing.EarningsEvents.Clear();
-
-        foreach (var period in providerSnapshot.Periods)
-        {
-            existing.Periods.Add(period);
-        }
-
-        foreach (var earningsEvent in providerSnapshot.EarningsEvents)
-        {
-            if (earningsEvent.ReportDate is null && earningsEvent.FiscalPeriodEnd is DateTime periodEnd)
-            {
-                var hint = oldEarningsEvents.FirstOrDefault(x =>
-                    x.FiscalPeriodEnd == periodEnd && x.FiscalPeriod == earningsEvent.FiscalPeriod);
-                if (hint is not null)
-                {
-                    earningsEvent.ReportDate = hint.ReportDate;
-                    earningsEvent.ReportDateEnd ??= hint.ReportDateEnd;
-                }
-            }
-
-            existing.EarningsEvents.Add(earningsEvent);
-        }
-
-        // Yahoo drops past report dates from calendarEvents once a report is published.
-        // Keep calendar-only events whose actual date was learned in an earlier snapshot.
-        var knownDates = existing.EarningsEvents
-            .Where(x => x.ReportDate.HasValue)
-            .Select(x => x.ReportDate!.Value)
-            .ToHashSet();
-        var knownPeriodEnds = existing.EarningsEvents
-            .Where(x => x.FiscalPeriodEnd.HasValue)
-            .Select(x => x.FiscalPeriodEnd!.Value)
-            .ToHashSet();
-
-        foreach (var hint in oldEarningsEvents.Where(x => x.ReportDate.HasValue))
-        {
-            var date = hint.ReportDate!.Value;
-            if (knownDates.Contains(date) || knownPeriodEnds.Contains(date)) continue;
-
-            existing.EarningsEvents.Add(new EarningsEvent
-            {
-                FiscalPeriodEnd = hint.FiscalPeriodEnd,
-                FiscalPeriod = hint.FiscalPeriod,
-                ReportDate = hint.ReportDate,
-                ReportDateEnd = hint.ReportDateEnd,
-                DateStatus = hint.DateStatus,
-                EpsEstimate = hint.EpsEstimate,
-                EpsReported = hint.EpsReported,
-                RevenueEstimate = hint.RevenueEstimate,
-                RevenueReported = hint.RevenueReported,
-                Source = hint.Source,
-                FetchedAtUtc = hint.FetchedAtUtc,
-            });
-            knownDates.Add(date);
-        }
+        MergePeriods(existing, providerSnapshot.Periods);
+        MergeEarningsEvents(existing, providerSnapshot.EarningsEvents);
 
         await _dbContext.SaveChangesAsync(ct);
         return existing;
     }
 
-    private sealed record EarningsDateHint(
-        DateTime? FiscalPeriodEnd,
-        string? FiscalPeriod,
-        DateTime? ReportDate,
-        DateTime? ReportDateEnd,
-        EarningsDateStatus DateStatus,
-        decimal? EpsEstimate,
-        decimal? EpsReported,
-        decimal? RevenueEstimate,
-        decimal? RevenueReported,
-        string Source,
-        DateTime FetchedAtUtc);
+    private static void MergePeriods(
+        CompanyFundamentalsSnapshot existing,
+        IEnumerable<FinancialPeriod> providerPeriods)
+    {
+        var periodsByKey = existing.Periods
+            .Where(x => x.PeriodEndDate.HasValue)
+            .GroupBy(x => (x.PeriodType, x.PeriodEndDate!.Value.Date))
+            .ToDictionary(x => x.Key, x => x.First());
+
+        foreach (var providerPeriod in providerPeriods)
+        {
+            if (!providerPeriod.PeriodEndDate.HasValue)
+            {
+                continue;
+            }
+
+            var key = (providerPeriod.PeriodType, providerPeriod.PeriodEndDate.Value.Date);
+            if (periodsByKey.TryGetValue(key, out var existingPeriod))
+            {
+                MergePeriod(existingPeriod, providerPeriod);
+                continue;
+            }
+
+            existing.Periods.Add(providerPeriod);
+            periodsByKey[key] = providerPeriod;
+        }
+    }
+
+    private static void MergePeriod(FinancialPeriod existing, FinancialPeriod provider)
+    {
+        existing.PeriodEndDate = provider.PeriodEndDate ?? existing.PeriodEndDate;
+        existing.FiscalYear = provider.FiscalYear ?? existing.FiscalYear;
+        existing.FiscalQuarter = provider.FiscalQuarter ?? existing.FiscalQuarter;
+        if (!string.IsNullOrWhiteSpace(provider.ReportedCurrency))
+        {
+            existing.ReportedCurrency = provider.ReportedCurrency;
+        }
+
+        existing.Revenue = provider.Revenue ?? existing.Revenue;
+        existing.OperatingIncome = provider.OperatingIncome ?? existing.OperatingIncome;
+        existing.NetIncome = provider.NetIncome ?? existing.NetIncome;
+        existing.EpsReported = provider.EpsReported ?? existing.EpsReported;
+        existing.EpsEstimate = provider.EpsEstimate ?? existing.EpsEstimate;
+        existing.Ebitda = provider.Ebitda ?? existing.Ebitda;
+        existing.TotalDebt = provider.TotalDebt ?? existing.TotalDebt;
+        existing.TotalAssets = provider.TotalAssets ?? existing.TotalAssets;
+        existing.TotalLiabilities = provider.TotalLiabilities ?? existing.TotalLiabilities;
+        existing.FreeCashFlow = provider.FreeCashFlow ?? existing.FreeCashFlow;
+        if (!string.IsNullOrWhiteSpace(provider.Source))
+        {
+            existing.Source = provider.Source;
+        }
+
+        existing.AsOfDate = provider.AsOfDate ?? existing.AsOfDate;
+        if (provider.FetchedAtUtc != default)
+        {
+            existing.FetchedAtUtc = provider.FetchedAtUtc;
+        }
+    }
+
+    private static void MergeEarningsEvents(
+        CompanyFundamentalsSnapshot existing,
+        IEnumerable<EarningsEvent> providerEvents)
+    {
+        var existingEvents = existing.EarningsEvents.ToList();
+        var matchedEvents = new HashSet<EarningsEvent>();
+
+        foreach (var providerEvent in providerEvents)
+        {
+            var target = FindMatchingEarningsEvent(existingEvents, matchedEvents, providerEvent);
+            if (target is null)
+            {
+                existing.EarningsEvents.Add(providerEvent);
+                existingEvents.Add(providerEvent);
+                continue;
+            }
+
+            matchedEvents.Add(target);
+            MergeEarningsEvent(target, providerEvent);
+        }
+    }
+
+    private static EarningsEvent? FindMatchingEarningsEvent(
+        IReadOnlyList<EarningsEvent> existingEvents,
+        HashSet<EarningsEvent> matchedEvents,
+        EarningsEvent providerEvent)
+    {
+        var candidates = existingEvents
+            .OrderBy(x => matchedEvents.Contains(x) ? 1 : 0)
+            .ToList();
+
+        var providerPeriodEnd = providerEvent.FiscalPeriodEnd?.Date;
+        var providerReportDate = providerEvent.ReportDate?.Date;
+        var providerFiscalPeriod = NormalizeFiscalPeriod(providerEvent.FiscalPeriod);
+
+        if (providerPeriodEnd.HasValue)
+        {
+            var byExactPeriod = candidates.FirstOrDefault(x =>
+                x.FiscalPeriodEnd?.Date == providerPeriodEnd &&
+                string.Equals(NormalizeFiscalPeriod(x.FiscalPeriod), providerFiscalPeriod, StringComparison.OrdinalIgnoreCase));
+            if (byExactPeriod is not null)
+            {
+                return byExactPeriod;
+            }
+        }
+
+        if (providerReportDate.HasValue)
+        {
+            var byReportDate = candidates.FirstOrDefault(x =>
+                x.ReportDate?.Date == providerReportDate &&
+                AreFiscalPeriodsCompatible(providerFiscalPeriod, NormalizeFiscalPeriod(x.FiscalPeriod)));
+            if (byReportDate is not null)
+            {
+                return byReportDate;
+            }
+        }
+
+        if (providerPeriodEnd.HasValue)
+        {
+            var byPeriodEnd = candidates.FirstOrDefault(x =>
+                x.FiscalPeriodEnd?.Date == providerPeriodEnd &&
+                AreFiscalPeriodsCompatible(providerFiscalPeriod, NormalizeFiscalPeriod(x.FiscalPeriod)));
+            if (byPeriodEnd is not null)
+            {
+                return byPeriodEnd;
+            }
+        }
+
+        if (!providerReportDate.HasValue && !string.IsNullOrEmpty(providerFiscalPeriod))
+        {
+            var byFiscalPeriod = candidates.FirstOrDefault(x =>
+                !x.ReportDate.HasValue &&
+                string.Equals(NormalizeFiscalPeriod(x.FiscalPeriod), providerFiscalPeriod, StringComparison.OrdinalIgnoreCase) &&
+                (!x.FiscalPeriodEnd.HasValue ||
+                 !providerPeriodEnd.HasValue ||
+                 x.FiscalPeriodEnd.Value.Date == providerPeriodEnd.Value));
+            if (byFiscalPeriod is not null)
+            {
+                return byFiscalPeriod;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeFiscalPeriod(string? fiscalPeriod) =>
+        string.IsNullOrWhiteSpace(fiscalPeriod) ? null : fiscalPeriod.Trim();
+
+    private static bool AreFiscalPeriodsCompatible(string? left, string? right) =>
+        string.IsNullOrEmpty(left) ||
+        string.IsNullOrEmpty(right) ||
+        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    private static void MergeEarningsEvent(EarningsEvent existing, EarningsEvent provider)
+    {
+        existing.ReportDate = provider.ReportDate ?? existing.ReportDate;
+        existing.FiscalPeriodEnd = provider.FiscalPeriodEnd ?? existing.FiscalPeriodEnd;
+        existing.ReportDateEnd = provider.ReportDateEnd ?? existing.ReportDateEnd;
+        existing.DateStatus = GetStrongerEarningsDateStatus(existing.DateStatus, provider.DateStatus);
+        existing.EpsEstimate = provider.EpsEstimate ?? existing.EpsEstimate;
+        existing.EpsReported = provider.EpsReported ?? existing.EpsReported;
+        existing.RevenueEstimate = provider.RevenueEstimate ?? existing.RevenueEstimate;
+        existing.RevenueReported = provider.RevenueReported ?? existing.RevenueReported;
+        if (!string.IsNullOrWhiteSpace(provider.FiscalPeriod))
+        {
+            existing.FiscalPeriod = provider.FiscalPeriod;
+        }
+
+        if (!string.IsNullOrWhiteSpace(provider.Source))
+        {
+            existing.Source = provider.Source;
+        }
+
+        if (provider.FetchedAtUtc != default)
+        {
+            existing.FetchedAtUtc = provider.FetchedAtUtc;
+        }
+    }
+
+    private static EarningsDateStatus GetStrongerEarningsDateStatus(EarningsDateStatus left, EarningsDateStatus right) =>
+        GetEarningsDateStatusRank(left) >= GetEarningsDateStatusRank(right) ? left : right;
+
+    private static int GetEarningsDateStatusRank(EarningsDateStatus status) => status switch
+    {
+        EarningsDateStatus.Confirmed => 2,
+        EarningsDateStatus.Estimated => 1,
+        _ => 0
+    };
 
     private sealed class RefreshLockEntry
     {
