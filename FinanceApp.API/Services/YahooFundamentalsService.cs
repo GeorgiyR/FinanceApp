@@ -360,11 +360,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 EnterpriseValue = GetRawDecimal(defaultKeyStatistics, "enterpriseValue") ?? GetRawDecimal(summaryDetail, "enterpriseValue"),
                 TotalDebt = GetRawDecimal(financialData, "totalDebt"),
                 CashAndEquivalents = GetRawDecimal(financialData, "totalCash"),
-                RevenueTtm = SumTtm(quarterlyPeriods, x => x.Revenue) ?? annualPeriods.FirstOrDefault()?.Revenue,
-                NetIncomeTtm = SumTtm(quarterlyPeriods, x => x.NetIncome) ?? annualPeriods.FirstOrDefault()?.NetIncome,
-                EbitdaTtm = SumTtm(quarterlyPeriods, x => x.Ebitda) ?? annualPeriods.FirstOrDefault()?.Ebitda ?? GetRawDecimal(financialData, "ebitda"),
-                OperatingIncomeTtm = SumTtm(quarterlyPeriods, x => x.OperatingIncome) ?? annualPeriods.FirstOrDefault()?.OperatingIncome,
-                FreeCashFlowTtm = SumTtm(quarterlyPeriods, x => x.FreeCashFlow) ?? annualPeriods.FirstOrDefault()?.FreeCashFlow ?? GetRawDecimal(financialData, "freeCashflow"),
+                RevenueTtm = TtmCalculator.Calculate(periods, x => x.Revenue, fetchedAtUtc),
+                NetIncomeTtm = TtmCalculator.Calculate(periods, x => x.NetIncome, fetchedAtUtc),
+                EbitdaTtm = TtmCalculator.Calculate(periods, x => x.Ebitda, fetchedAtUtc),
+                OperatingIncomeTtm = TtmCalculator.Calculate(periods, x => x.OperatingIncome, fetchedAtUtc),
+                FreeCashFlowTtm = TtmCalculator.Calculate(periods, x => x.FreeCashFlow, fetchedAtUtc),
                 TotalAssets = latestBalancePeriod?.TotalAssets,
                 TotalLiabilities = latestBalancePeriod?.TotalLiabilities,
                 PeRatio = GetRawDecimal(summaryDetail, "trailingPE"),
@@ -1222,25 +1222,6 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         }
 
         return current.ValueKind == JsonValueKind.String ? current.GetString() : null;
-    }
-
-    private static decimal? SumTtm(
-        IEnumerable<FinancialPeriod> quarterlyPeriods,
-        Func<FinancialPeriod, decimal?> selector)
-    {
-        var latestFour = quarterlyPeriods
-            .Where(x => x.PeriodEndDate.HasValue)
-            .OrderByDescending(x => x.PeriodEndDate)
-            .Take(4)
-            .Select(selector)
-            .ToList();
-
-        if (latestFour.Count == 0 || latestFour.All(x => !x.HasValue))
-        {
-            return null;
-        }
-
-        return latestFour.Where(x => x.HasValue).Sum(x => x!.Value);
     }
 
     private static DateTime? ResolveAsOfDate(
