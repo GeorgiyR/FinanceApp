@@ -214,6 +214,93 @@ public class FundamentalsServiceTests
     }
 
     [Fact]
+    public async Task RefreshFundamentalsAsync_IncompleteCurrentModules_ReturnsStaleEvenWhenSnapshotsAreStructurallyComplete()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        var originalFetchedAtUtc = existing.FetchedAtUtc;
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var providerSnapshot = CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 333m, stockId: 1);
+        var incompleteReport = CreateModuleReport(hasBalanceSheetData: false);
+        var provider = new StubYahooFundamentalsService(_ =>
+            YahooFundamentalsResult.Success(providerSnapshot, moduleReport: incompleteReport));
+        var service = CreateService(context, provider);
+
+        var result = await service.RefreshFundamentalsAsync(1);
+        var persisted = await context.FundamentalsSnapshots.SingleAsync(x => x.StockId == 1);
+
+        Assert.Equal(FundamentalsState.Stale, result.State);
+        Assert.NotNull(result.WarningMessage);
+        Assert.Equal(333m, persisted.MarketCap);
+        Assert.Equal(originalFetchedAtUtc, persisted.FetchedAtUtc);
+        Assert.Equal(originalFetchedAtUtc, result.Snapshot!.FetchedAtUtc);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_PartialResponsePreservesDataAndFetchedAt_ThenCompleteResponseRestoresFresh()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1);
+        var originalFetchedAtUtc = existing.FetchedAtUtc;
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var callCount = 0;
+        var provider = new StubYahooFundamentalsService(_ =>
+        {
+            callCount++;
+            if (callCount == 1)
+            {
+                return YahooFundamentalsResult.Success(
+                    new CompanyFundamentalsSnapshot
+                    {
+                        SourceSymbol = "AAPL",
+                        MarketCap = 333m,
+                        FetchedAtUtc = FixedNow.UtcDateTime
+                    },
+                    moduleReport: CreateModuleReport(hasBalanceSheetData: false));
+            }
+
+            return YahooFundamentalsResult.Success(
+                CreateSnapshotEntity("AAPL", FixedNow.UtcDateTime, 444m, stockId: 1),
+                moduleReport: CreateModuleReport());
+        });
+        var service = CreateService(context, provider);
+
+        var first = await service.RefreshFundamentalsAsync(1);
+        var afterPartial = await context.FundamentalsSnapshots
+            .Include(x => x.Periods)
+            .Include(x => x.EarningsEvents)
+            .SingleAsync(x => x.StockId == 1);
+
+        Assert.Equal(FundamentalsState.Stale, first.State);
+        Assert.NotNull(first.WarningMessage);
+        Assert.Equal(333m, afterPartial.MarketCap);
+        Assert.Equal(50m, afterPartial.TotalDebt);
+        Assert.Equal(20m, afterPartial.CashAndEquivalents);
+        Assert.Equal(80m, afterPartial.RevenueTtm);
+        Assert.Equal(2, afterPartial.Periods.Count);
+        Assert.Equal(2, afterPartial.EarningsEvents.Count);
+        Assert.Equal(originalFetchedAtUtc, afterPartial.FetchedAtUtc);
+
+        var second = await service.RefreshFundamentalsAsync(1);
+        var afterComplete = await context.FundamentalsSnapshots
+            .Include(x => x.Periods)
+            .SingleAsync(x => x.StockId == 1);
+
+        Assert.Equal(FundamentalsState.Fresh, second.State);
+        Assert.Null(second.WarningMessage);
+        Assert.Equal(444m, afterComplete.MarketCap);
+        Assert.Equal(FixedNow.UtcDateTime, afterComplete.FetchedAtUtc);
+        Assert.Contains(afterComplete.Periods, period => period.Revenue == 80m);
+        Assert.Contains(afterComplete.Periods, period => period.Revenue == 300m);
+    }
+
+    [Fact]
     public async Task GetFundamentalsAsync_IncompleteSnapshotWithinCacheDuration_RefreshesInsteadOfReturningFresh()
     {
         await using var context = CreateContext();
@@ -668,13 +755,15 @@ public class FundamentalsServiceTests
         }));
         var service = CreateService(context, provider);
 
-        await service.RefreshFundamentalsAsync(1);
+        var result = await service.RefreshFundamentalsAsync(1);
 
         var persisted = await context.FundamentalsSnapshots
             .Include(x => x.Periods)
             .Include(x => x.EarningsEvents)
             .SingleAsync(x => x.StockId == 1);
 
+        Assert.Equal(FundamentalsState.Fresh, result.State);
+        Assert.Null(result.WarningMessage);
         Assert.Equal(300m, persisted.MarketCap);
         Assert.Equal(280m, persisted.EnterpriseValue);
         Assert.Equal(60m, persisted.TotalDebt);
@@ -1178,6 +1267,22 @@ public class FundamentalsServiceTests
             }),
             new FixedTimeProvider(FixedNow),
             NullLogger<FundamentalsService>.Instance);
+
+    private static YahooFundamentalsModuleReport CreateModuleReport(
+        bool hasValuationMetrics = true,
+        bool hasFinancialData = true,
+        bool hasIncomeStatementData = true,
+        bool hasBalanceSheetData = true,
+        bool hasCashFlowData = false,
+        bool hasEarningsData = false) =>
+        new(
+            new Dictionary<string, YahooFundamentalsModuleStatus>(),
+            hasValuationMetrics,
+            hasFinancialData,
+            hasIncomeStatementData,
+            hasBalanceSheetData,
+            hasCashFlowData,
+            hasEarningsData);
 
     private static YahooFundamentalsResult SuccessSnapshot(string symbol, DateTime fetchedAtUtc, decimal marketCap, int stockId = 0)
     {

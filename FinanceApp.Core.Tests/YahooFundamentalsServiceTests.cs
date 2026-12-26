@@ -82,6 +82,188 @@ public class YahooFundamentalsServiceTests
         }
         """;
 
+    private const string DefaultSummaryDetailModule =
+        """{"marketCap":{"raw":1000},"trailingPE":{"raw":20},"priceToBook":{"raw":3},"currency":"USD"}""";
+
+    private const string DefaultFinancialDataModule =
+        """{"totalDebt":{"raw":100},"totalCash":{"raw":50},"financialCurrency":"USD"}""";
+
+    private const string DefaultDefaultKeyStatisticsModule =
+        """{"enterpriseValue":{"raw":900},"priceToBook":{"raw":3}}""";
+
+    private const string DefaultIncomeQuarterlyModule =
+        """{"incomeStatementHistory":[{"endDate":{"raw":1775001600},"totalRevenue":{"raw":100},"operatingIncome":{"raw":20},"netIncome":{"raw":10}}]}""";
+
+    private const string DefaultBalanceQuarterlyModule =
+        """{"balanceSheetStatements":[{"endDate":{"raw":1775001600},"totalAssets":{"raw":500},"totalLiab":{"raw":200}}]}""";
+
+    private const string DefaultCashflowQuarterlyModule =
+        """{"cashflowStatements":[{"endDate":{"raw":1775001600},"totalCashFromOperatingActivities":{"raw":30},"capitalExpenditures":{"raw":-10}}]}""";
+
+    private const string DefaultEarningsHistoryModule =
+        """{"history":[{"quarter":{"raw":1775001600,"fmt":"1Q2026"},"epsActual":{"raw":1.0},"epsEstimate":{"raw":0.9},"revenueEstimate":{"raw":80},"revenueActual":{"raw":90}}]}""";
+
+    private const string DefaultCalendarEventsModule =
+        """{"earnings":{"earningsDate":[{"raw":1776001600}]}}""";
+
+    [Fact]
+    public async Task GetFundamentalsAsync_CompletePayload_MarksCoreModulesAvailableAndIsComplete()
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload());
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport!.GetStatus("summaryDetail"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport.GetStatus("financialData"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport.GetStatus("defaultKeyStatistics"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport.GetStatus("incomeStatementHistoryQuarterly"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport.GetStatus("balanceSheetHistoryQuarterly"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport.GetStatus("cashflowStatementQuarterly"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport.GetStatus("earningsHistory"));
+        Assert.True(result.ModuleReport.HasValuationMetrics);
+        Assert.True(result.ModuleReport.HasFinancialData);
+        Assert.True(result.ModuleReport.HasIncomeStatementData);
+        Assert.True(result.ModuleReport.HasBalanceSheetData);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_WithoutEarnings_RemainsComplete()
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport!.GetStatus("earningsHistory"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport.GetStatus("earningsTrend"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport.GetStatus("calendarEvents"));
+        Assert.False(result.ModuleReport.HasEarningsData);
+        Assert.Empty(result.Snapshot!.EarningsEvents);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_WithoutCashFlow_RemainsComplete()
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(cashflowQuarterly: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport!.GetStatus("cashflowStatementQuarterly"));
+        Assert.False(result.ModuleReport.HasCashFlowData);
+        Assert.All(result.Snapshot!.Periods, period => Assert.Null(period.FreeCashFlow));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_DebtWithoutCash_IsPartialModuleButComplete()
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            financialData: """{"totalDebt":{"raw":100}}"""));
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.PartialData, result.ModuleReport!.GetStatus("financialData"));
+        Assert.True(result.ModuleReport.HasFinancialData);
+        Assert.Equal(100m, result.Snapshot!.TotalDebt);
+        Assert.Null(result.Snapshot.CashAndEquivalents);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_CashWithoutDebt_IsPartialModuleButComplete()
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            financialData: """{"totalCash":{"raw":50}}"""));
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.PartialData, result.ModuleReport!.GetStatus("financialData"));
+        Assert.True(result.ModuleReport.HasFinancialData);
+        Assert.Null(result.Snapshot!.TotalDebt);
+        Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_MissingBalanceModule_IsIncomplete()
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(balanceQuarterly: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport!.GetStatus("balanceSheetHistoryQuarterly"));
+        Assert.False(result.ModuleReport.HasBalanceSheetData);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"balanceSheetStatements":[]}""")]
+    [InlineData("""{"balanceSheetStatements":[{"endDate":{"raw":1775001600}}]}""")]
+    public async Task GetFundamentalsAsync_PresentButEmptyModule_IsIncomplete(string balanceModule)
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(balanceQuarterly: balanceModule));
+
+        Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.Empty, result.ModuleReport!.GetStatus("balanceSheetHistoryQuarterly"));
+        Assert.False(result.ModuleReport.HasBalanceSheetData);
+    }
+
+    [Theory]
+    [InlineData("""{"balanceSheetStatements":{"unexpected":"shape"}}""")]
+    [InlineData("""{"error":{"code":"Failed"}}""")]
+    [InlineData("""[]""")]
+    public async Task GetFundamentalsAsync_FailedModule_IsIncomplete(string balanceModule)
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(balanceQuarterly: balanceModule));
+
+        Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.Failed, result.ModuleReport!.GetStatus("balanceSheetHistoryQuarterly"));
+        Assert.False(result.ModuleReport.HasBalanceSheetData);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_PartialModuleIndicators_ArePartialButUsable()
+    {
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            summaryDetail: """{"marketCap":{"raw":1000}}""",
+            incomeQuarterly: """{"incomeStatementHistory":[{"endDate":{"raw":1775001600},"totalRevenue":{"raw":100}}]}"""));
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.PartialData, result.ModuleReport!.GetStatus("summaryDetail"));
+        Assert.Equal(YahooFundamentalsModuleStatus.PartialData, result.ModuleReport.GetStatus("incomeStatementHistoryQuarterly"));
+        Assert.True(result.ModuleReport.HasValuationMetrics);
+        Assert.True(result.ModuleReport.HasIncomeStatementData);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_SingleUsefulModule_AcceptsPartialResponseButIsNotComplete()
+    {
+        var result = await GetFundamentalsAsync(
+            """{"quoteSummary":{"result":[{"financialData":{"totalDebt":{"raw":987654}}}]}}""");
+
+        Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
+        Assert.NotNull(result.ModuleReport);
+        Assert.Equal(YahooFundamentalsModuleStatus.PartialData, result.ModuleReport!.GetStatus("financialData"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport.GetStatus("summaryDetail"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport.GetStatus("incomeStatementHistory"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Missing, result.ModuleReport.GetStatus("balanceSheetHistory"));
+        Assert.True(result.ModuleReport.HasFinancialData);
+        Assert.False(result.ModuleReport.HasValuationMetrics);
+        Assert.False(result.ModuleReport.HasIncomeStatementData);
+        Assert.False(result.ModuleReport.HasBalanceSheetData);
+    }
+
     [Fact]
     public async Task GetFundamentalsAsync_UsesCookieAndUrlEncodedCrumbPair()
     {
@@ -298,6 +480,47 @@ public class YahooFundamentalsServiceTests
         Assert.DoesNotContain("superSecretCrumb", joined, StringComparison.Ordinal);
         Assert.DoesNotContain("newSecretCookie", joined, StringComparison.Ordinal);
         Assert.DoesNotContain("newSecretCrumb", joined, StringComparison.Ordinal);
+    }
+
+    private static async Task<YahooFundamentalsResult> GetFundamentalsAsync(string payload)
+    {
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, payload);
+        var sessions = new StubYahooSessionService(
+            YahooSessionAcquisitionResult.Success(new YahooSession("A1=sessionCookie", "crumb", DateTimeOffset.UtcNow.AddMinutes(20))));
+        var service = CreateService(coordinator, sessions);
+        return await service.GetFundamentalsAsync("STX");
+    }
+
+    private static string BuildCorePayload(
+        string? summaryDetail = DefaultSummaryDetailModule,
+        string? financialData = DefaultFinancialDataModule,
+        string? defaultKeyStatistics = DefaultDefaultKeyStatisticsModule,
+        string? incomeQuarterly = DefaultIncomeQuarterlyModule,
+        string? balanceQuarterly = DefaultBalanceQuarterlyModule,
+        string? cashflowQuarterly = DefaultCashflowQuarterlyModule,
+        string? earningsHistory = DefaultEarningsHistoryModule,
+        string? calendarEvents = DefaultCalendarEventsModule)
+    {
+        var modules = new List<string>();
+        AddModule(modules, "summaryDetail", summaryDetail);
+        AddModule(modules, "financialData", financialData);
+        AddModule(modules, "defaultKeyStatistics", defaultKeyStatistics);
+        AddModule(modules, "incomeStatementHistoryQuarterly", incomeQuarterly);
+        AddModule(modules, "balanceSheetHistoryQuarterly", balanceQuarterly);
+        AddModule(modules, "cashflowStatementQuarterly", cashflowQuarterly);
+        AddModule(modules, "earningsHistory", earningsHistory);
+        AddModule(modules, "calendarEvents", calendarEvents);
+
+        return "{\"quoteSummary\":{\"result\":[{" + string.Join(",", modules) + "}]}}";
+    }
+
+    private static void AddModule(List<string> modules, string moduleName, string? moduleJson)
+    {
+        if (moduleJson is not null)
+        {
+            modules.Add($"\"{moduleName}\":{moduleJson}");
+        }
     }
 
     private static YahooFundamentalsService CreateService(
