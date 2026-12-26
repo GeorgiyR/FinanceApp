@@ -147,6 +147,7 @@ public class StocksController : ControllerBase
                 Id = stock.Id,
                 Ticker = stock.Ticker,
                 Name = stock.Name,
+                Isin = stock.Isin,
                 TrackingStatus = stock.TrackingStatus,
                 ReportDate = earnings.ReportDate,
                 FiscalPeriodEnd = earnings.FiscalPeriodEnd,
@@ -208,6 +209,7 @@ public class StocksController : ControllerBase
             StockId = row.Id,
             Ticker = row.Ticker,
             Name = row.Name,
+            Isin = row.Isin,
             IsTracked = userTrackedIds.Contains(row.Id),
             ReportDate = row.ReportDate,
             FiscalPeriodEnd = row.FiscalPeriodEnd,
@@ -2008,6 +2010,7 @@ public sealed class EarningsCalendarRow
     public int Id { get; set; }
     public string Ticker { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public string? Isin { get; set; }
     public StockTrackingStatus TrackingStatus { get; set; }
     public DateTime? ReportDate { get; set; }
     public DateTime? FiscalPeriodEnd { get; set; }
@@ -2023,6 +2026,7 @@ public sealed class EarningsCalendarItemDto
     public int StockId { get; set; }
     public string Ticker { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public string? Isin { get; set; }
     public bool IsTracked { get; set; }
     public DateTime? ReportDate { get; set; }
     public DateTime? FiscalPeriodEnd { get; set; }
