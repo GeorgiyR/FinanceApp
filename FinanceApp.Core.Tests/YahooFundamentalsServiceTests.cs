@@ -40,11 +40,13 @@ public class YahooFundamentalsServiceTests
                 "earningsHistory": {
                   "history": [
                     {
-                      "quarter": { "raw": 1775001600, "fmt": "1Q2026" },
-                      "epsActual": { "raw": 1.0 },
-                      "epsEstimate": { "raw": 0.9 },
+                      "period": "-1q",
+                      "quarter": { "raw": 1775001600, "fmt": "2026-04-01" },
+                      "epsActual": { "raw": 1.0, "fmt": "1.00" },
+                      "epsEstimate": { "raw": 0.9, "fmt": "0.90" },
                       "revenueEstimate": { "raw": 80 },
-                      "revenueActual": { "raw": 90 }
+                      "revenueActual": { "raw": 90 },
+                      "currency": "USD"
                     }
                   ]
                 },
@@ -74,7 +76,12 @@ public class YahooFundamentalsServiceTests
                 },
                 "earningsHistory": {
                   "history": [
-                    { "quarter": { "raw": 1775001600, "fmt": "1Q2026" }, "epsActual": { "raw": 1.0 } }
+                    {
+                      "period": "-1q",
+                      "quarter": { "raw": 1775001600, "fmt": "2026-04-01" },
+                      "epsActual": { "raw": 1.0, "fmt": "1.00" },
+                      "currency": "USD"
+                    }
                   ]
                 }
               }
@@ -102,7 +109,7 @@ public class YahooFundamentalsServiceTests
         """{"cashflowStatements":[{"endDate":{"raw":1775001600},"totalCashFromOperatingActivities":{"raw":30},"capitalExpenditures":{"raw":-10}}]}""";
 
     private const string DefaultEarningsHistoryModule =
-        """{"history":[{"quarter":{"raw":1775001600,"fmt":"1Q2026"},"epsActual":{"raw":1.0},"epsEstimate":{"raw":0.9},"revenueEstimate":{"raw":80},"revenueActual":{"raw":90}}]}""";
+        """{"history":[{"period":"-1q","quarter":{"raw":1775001600,"fmt":"2026-04-01"},"epsActual":{"raw":1.0,"fmt":"1.00"},"epsEstimate":{"raw":0.9,"fmt":"0.90"},"revenueEstimate":{"raw":80},"revenueActual":{"raw":90},"currency":"USD"}]}""";
 
     private const string DefaultCalendarEventsModule =
         """{"earnings":{"earningsDate":[{"raw":1776001600}]}}""";
@@ -517,10 +524,10 @@ public class YahooFundamentalsServiceTests
     }
 
     [Fact]
-    public async Task GetFundamentalsAsync_EarningsHistoryFiscalLabel_OverridesCalendarQuarter()
+    public async Task GetFundamentalsAsync_RealisticEarningsHistory_DoesNotAssignFiscalIdentity()
     {
         var income = BuildIncomeModule(("2026-04-01", 100m, 10m, null, null));
-        var earningsHistory = BuildEarningsHistoryModule(("2026-04-01", "1Q2026"));
+        var earningsHistory = BuildEarningsHistoryModule(("2026-04-01", "-1q"));
 
         var result = await GetFundamentalsAsync(BuildCorePayload(
             incomeQuarterly: income,
@@ -533,24 +540,82 @@ public class YahooFundamentalsServiceTests
         Assert.NotNull(result.Snapshot);
         var period = Assert.Single(result.Snapshot!.Periods);
         Assert.Equal(new DateTime(2026, 4, 1), period.PeriodEndDate);
-        Assert.Equal(2026, period.FiscalYear);
-        Assert.Equal(1, period.FiscalQuarter);
+        Assert.Null(period.FiscalYear);
+        Assert.Null(period.FiscalQuarter);
+        var earningsEvent = Assert.Single(result.Snapshot.EarningsEvents);
+        Assert.Equal(new DateTime(2026, 4, 1), earningsEvent.FiscalPeriodEnd);
+        Assert.Equal("2026-04-01", earningsEvent.FiscalPeriod);
     }
 
     [Fact]
-    public async Task GetFundamentalsAsync_NonCalendarFiscalQuarters_CalculatesTtmUsingFiscalIdentity()
+    public async Task GetFundamentalsAsync_EarningsHistoryDateMismatch_DoesNotAssignFiscalIdentity()
     {
-        var currentTime = new FixedTimeProvider(new DateTimeOffset(2025, 9, 15, 0, 0, 0, TimeSpan.Zero));
+        var income = BuildIncomeModule(("2026-04-01", 100m, 10m, null, null));
+        var earningsHistory = BuildEarningsHistoryModule(("2026-04-02", "-1q"));
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: earningsHistory,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        var period = Assert.Single(result.Snapshot!.Periods);
+        Assert.Equal(new DateTime(2026, 4, 1), period.PeriodEndDate);
+        Assert.Null(period.FiscalYear);
+        Assert.Null(period.FiscalQuarter);
+        Assert.DoesNotContain(
+            result.Snapshot.EarningsEvents,
+            earningsEvent => earningsEvent.FiscalPeriodEnd == new DateTime(2026, 4, 1));
+        var earningsEvent = Assert.Single(result.Snapshot.EarningsEvents);
+        Assert.Equal(new DateTime(2026, 4, 2), earningsEvent.FiscalPeriodEnd);
+        Assert.Equal("2026-04-02", earningsEvent.FiscalPeriod);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_EarningsHistoryWithoutUsableQuarterData_DoesNotAssignFiscalIdentity()
+    {
+        var income = BuildIncomeModule(
+            ("2025-03-31", 10m, 1m, null, null),
+            ("2025-06-30", 20m, 2m, null, null),
+            ("2025-09-30", 30m, 3m, null, null),
+            ("2025-12-31", 40m, 4m, null, null));
+        const string earningsHistory =
+            """{"history":[{"period":"-1q","epsActual":{"raw":1.0}},{"period":"-2q","quarter":{"fmt":"2025-12-31"},"epsEstimate":{"raw":0.9}}]}""";
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            incomeQuarterly: income,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: earningsHistory,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal(100m, result.Snapshot!.RevenueTtm);
+        Assert.All(result.Snapshot.Periods, period =>
+        {
+            Assert.Null(period.FiscalYear);
+            Assert.Null(period.FiscalQuarter);
+        });
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_NonStandardQuarterIntervalsWithoutExplicitFiscalIdentity_ReturnsNullTtm()
+    {
+        var currentTime = new FixedTimeProvider(new DateTimeOffset(2025, 12, 15, 0, 0, 0, TimeSpan.Zero));
         var income = BuildIncomeModule(
             ("2024-10-31", 10m, 1m, 3m, 2m),
-            ("2025-01-31", 20m, 2m, 4m, 3m),
-            ("2025-04-30", 30m, 3m, 5m, 4m),
-            ("2025-07-31", 40m, 4m, 6m, 5m));
+            ("2025-03-05", 20m, 2m, 4m, 3m),
+            ("2025-07-10", 30m, 3m, 5m, 4m),
+            ("2025-11-15", 40m, 4m, 6m, 5m));
         var earningsHistory = BuildEarningsHistoryModule(
-            ("2024-10-31", "3Q2025"),
-            ("2025-01-31", "4Q2025"),
-            ("2025-04-30", "1Q2026"),
-            ("2025-07-31", "2Q2026"));
+            ("2024-10-31", "-4q"),
+            ("2025-03-05", "-3q"),
+            ("2025-07-10", "-2q"),
+            ("2025-11-15", "-1q"));
 
         var result = await GetFundamentalsAsync(
             BuildCorePayload(
@@ -563,12 +628,47 @@ public class YahooFundamentalsServiceTests
 
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Snapshot);
+        Assert.Null(result.Snapshot!.RevenueTtm);
+        Assert.All(result.Snapshot.Periods, period =>
+        {
+            Assert.Null(period.FiscalYear);
+            Assert.Null(period.FiscalQuarter);
+        });
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_ExplicitStatementFiscalIdentity_AllowsNonStandardQuarterIntervals()
+    {
+        var currentTime = new FixedTimeProvider(new DateTimeOffset(2025, 12, 15, 0, 0, 0, TimeSpan.Zero));
+        const string income =
+            """
+            {"incomeStatementHistory":[
+              {"endDate":"2024-10-31","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":1},"totalRevenue":{"raw":10},"netIncome":{"raw":1}},
+              {"endDate":"2025-03-05","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":2},"totalRevenue":{"raw":20},"netIncome":{"raw":2}},
+              {"endDate":"2025-07-10","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":3},"totalRevenue":{"raw":30},"netIncome":{"raw":3}},
+              {"endDate":"2025-11-15","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":4},"totalRevenue":{"raw":40},"netIncome":{"raw":4}}
+            ]}
+            """;
+
+        var result = await GetFundamentalsAsync(
+            BuildCorePayload(
+                incomeQuarterly: income,
+                balanceQuarterly: null,
+                cashflowQuarterly: null,
+                earningsHistory: null,
+                calendarEvents: null),
+            currentTime);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
         Assert.Equal(100m, result.Snapshot!.RevenueTtm);
-        var januaryPeriod = Assert.Single(
-            result.Snapshot.Periods,
-            period => period.PeriodEndDate == new DateTime(2025, 1, 31));
-        Assert.Equal(2025, januaryPeriod.FiscalYear);
-        Assert.Equal(4, januaryPeriod.FiscalQuarter);
+        Assert.Equal(10m, result.Snapshot.NetIncomeTtm);
+        Assert.Equal(4, result.Snapshot.Periods.Count);
+        Assert.All(result.Snapshot.Periods, period =>
+        {
+            Assert.Equal(2025, period.FiscalYear);
+            Assert.InRange(period.FiscalQuarter ?? 0, 1, 4);
+        });
     }
 
     [Fact]
@@ -858,13 +958,13 @@ public class YahooFundamentalsServiceTests
     }
 
     private static string BuildEarningsHistoryModule(
-        params (string QuarterDate, string FiscalLabel)[] entries)
+        params (string QuarterDate, string Period)[] entries)
     {
         var items = entries.Select(entry =>
         {
             var date = DateTime.ParseExact(entry.QuarterDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None);
             var raw = new DateTimeOffset(date, TimeSpan.Zero).ToUnixTimeSeconds();
-            return $"{{\"quarter\":{{\"raw\":{raw},\"fmt\":\"{entry.FiscalLabel}\"}},\"epsActual\":{{\"raw\":1}}}}";
+            return $"{{\"period\":\"{entry.Period}\",\"quarter\":{{\"raw\":{raw},\"fmt\":\"{entry.QuarterDate}\"}},\"epsActual\":{{\"raw\":1,\"fmt\":\"1.00\"}},\"epsEstimate\":{{\"raw\":0.9,\"fmt\":\"0.90\"}},\"currency\":\"USD\"}}";
         });
 
         return "{\"history\":[" + string.Join(",", items) + "]}";

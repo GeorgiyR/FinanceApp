@@ -319,6 +319,51 @@ public class TtmCalculatorTests
     }
 
     [Fact]
+    public void Calculate_FiscalIdentityWithNonStandardCalendarIntervals_CalculatesTtm()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 1, 15), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            // 110 days after Q1: 20 days off a calendar +3 month heuristic, but fiscal identity is consecutive.
+            Quarter(new DateTime(2025, 5, 5), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 8, 10), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 11, 15), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_WithoutConfirmedFiscalIdentity_UsesConservativeDateCheck()
+    {
+        var nonStandardDates = new[]
+        {
+            Quarter(new DateTime(2025, 1, 15), revenue: 10m),
+            Quarter(new DateTime(2025, 5, 5), revenue: 20m),
+            Quarter(new DateTime(2025, 8, 10), revenue: 30m),
+            Quarter(new DateTime(2025, 11, 15), revenue: 40m)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(nonStandardDates, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_FiscalIdentityWithDatesContradictingSequence_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            // Dates are sorted descending, but the fiscal order is reversed.
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        // Ordinals descending Q1, Q2, Q3, Q4 are not contiguous in the required descending direction.
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
     public void Calculate_FiscalIdentityWithGap_ReturnsNullEvenWhenDatesLookQuarterly()
     {
         var periods = new[]
@@ -330,6 +375,69 @@ public class TtmCalculatorTests
         };
 
         Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_DuplicateFiscalQuarterIdentityOnDistinctDates_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_FiftyThreeWeekFiscalYear_CalculatesTtm()
+    {
+        // Fiscal year 2025 is a 53-week year: 371 days spanning February 2025 - February 2026.
+        // Q4 contains the extra 14th week (98 days from 2025-11-01 to 2026-02-07).
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 5, 3), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 8, 2), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 11, 1), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2026, 2, 7), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+        var asOf = new DateTime(2026, 2, 20);
+
+        Assert.Equal(98, (new DateTime(2026, 2, 7) - new DateTime(2025, 11, 1)).Days);
+        Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, asOf));
+        Assert.Equal(4, TtmCalculator.GetLatestConsecutiveQuarters(periods).Count);
+    }
+
+    [Fact]
+    public void Calculate_FiftyThreeWeekFiscalYearWithMissingQuarter_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 1, 25), revenue: 5m, fiscalYear: 2024, fiscalQuarter: 4),
+            Quarter(new DateTime(2025, 5, 3), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 8, 2), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            // Q3 (ending 2025-11-01) is missing; Q4 of the 53-week year follows Q2.
+            Quarter(new DateTime(2026, 2, 7), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, new DateTime(2026, 2, 20)));
+    }
+
+    [Fact]
+    public void Calculate_FiftyThreeWeekFiscalYearWithDuplicateQuarter_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 5, 3), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 8, 2), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 11, 1), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 11, 8), revenue: 35m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2026, 2, 7), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, new DateTime(2026, 2, 20)));
     }
 
     [Fact]
@@ -446,6 +554,91 @@ public class TtmCalculatorTests
         Assert.Null(TtmCalculator.Calculate(periods, period => period.NetIncome, AsOf));
     }
 
+    [Fact]
+    public void Calculate_AnnualFallbackFiscalYearConsistency_AcceptsFiscalYearEndingNextCalendarYear()
+    {
+        // FY2025 starts in 2025 and ends in January 2026 (crosses the calendar year boundary).
+        var periods = new[]
+        {
+            Annual(new DateTime(2026, 1, 31), revenue: 100m, netIncome: 15m, fiscalYear: 2025)
+        };
+        var asOf = new DateTime(2026, 2, 15);
+
+        Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, asOf));
+        Assert.Equal(15m, TtmCalculator.Calculate(periods, period => period.NetIncome, asOf));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackFiscalYearInconsistentWithPeriodEnd_ReturnsNull()
+    {
+        var staleLabel = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalYear: 2023)
+        };
+        var futureLabel = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalYear: 2027)
+        };
+        var incompleteIdentity = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(staleLabel, period => period.Revenue, AsOf));
+        Assert.Null(TtmCalculator.Calculate(futureLabel, period => period.Revenue, AsOf));
+        Assert.Null(TtmCalculator.Calculate(incompleteIdentity, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackWithNewerFiscalYearQuarter_ReturnsNullEvenWithinDateTolerance()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2026, 1, 31), revenue: 100m, fiscalYear: 2025),
+            // Only 7 days after annual end, but already Q1 of the next fiscal year.
+            Quarter(new DateTime(2026, 2, 7), revenue: 10m, fiscalYear: 2026, fiscalQuarter: 1)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, new DateTime(2026, 2, 15)));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackWithUnconfirmedAnnualIdentityAgainstIdentifiedQuarter_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 100m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackDuplicateWithConflictingFiscalYears_ReturnsNull()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalYear: 2025),
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalYear: 2024)
+        };
+
+        Assert.Null(TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
+    [Fact]
+    public void Calculate_AnnualFallbackSelectsLatestAnnualAndIgnoresFuturePeriod()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2026, 12, 31), revenue: 200m, fiscalYear: 2026),
+            Annual(new DateTime(2025, 12, 31), revenue: 100m, fiscalYear: 2025),
+            Annual(new DateTime(2024, 12, 31), revenue: 90m, fiscalYear: 2024)
+        };
+
+        Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
+    }
+
     private static FinancialPeriod Quarter(
         DateTime endDate,
         decimal? revenue = null,
@@ -475,12 +668,14 @@ public class TtmCalculatorTests
         decimal? ebitda = null,
         decimal? operatingIncome = null,
         decimal? freeCashFlow = null,
-        int? fiscalYear = null) =>
+        int? fiscalYear = null,
+        int? fiscalQuarter = null) =>
         new()
         {
             PeriodType = PeriodType.Annual,
             PeriodEndDate = endDate,
             FiscalYear = fiscalYear,
+            FiscalQuarter = fiscalQuarter,
             Revenue = revenue,
             NetIncome = netIncome,
             Ebitda = ebitda,
