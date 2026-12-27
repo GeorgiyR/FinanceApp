@@ -468,27 +468,29 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             // never convert or silently relabel a different reporting currency.
             var financialDataCurrency = GetOptionalString(financialData, "financialCurrency");
             var canUseFinancialDataSnapshotValues =
-                string.IsNullOrWhiteSpace(financialDataCurrency) ||
-                string.IsNullOrWhiteSpace(snapshotCurrency) ||
-                financialDataCurrency.Equals(snapshotCurrency, StringComparison.OrdinalIgnoreCase);
-            var financialDataRevenue = GetRawDecimal(financialData, "totalRevenue");
-            var financialDataEbitda = GetRawDecimal(financialData, "ebitda");
-            var financialDataFreeCashFlow = GetRawDecimal(financialData, "freeCashflow");
-            if (!canUseFinancialDataSnapshotValues)
+                IsFinancialDataCurrencyCompatible(financialDataCurrency, snapshotCurrency);
+            var rawFinancialDataRevenue = GetRawDecimal(financialData, "totalRevenue");
+            var rawFinancialDataEbitda = GetRawDecimal(financialData, "ebitda");
+            var rawFinancialDataFreeCashFlow = GetRawDecimal(financialData, "freeCashflow");
+            if (!canUseFinancialDataSnapshotValues &&
+                (rawFinancialDataRevenue.HasValue ||
+                 rawFinancialDataEbitda.HasValue ||
+                 rawFinancialDataFreeCashFlow.HasValue))
             {
-                if (financialDataRevenue.HasValue || financialDataEbitda.HasValue || financialDataFreeCashFlow.HasValue)
-                {
-                    _logger.LogWarning(
-                        "Yahoo fundamentals financialData indicators omitted for {Symbol}: snapshotCurrency={SnapshotCurrency} financialCurrency={FinancialCurrency}; no currency conversion is applied.",
-                        SanitizeForLog(symbol),
-                        snapshotCurrency ?? "none",
-                        financialDataCurrency ?? "none");
-                }
-
-                financialDataRevenue = null;
-                financialDataEbitda = null;
-                financialDataFreeCashFlow = null;
+                _logger.LogWarning(
+                    "Yahoo fundamentals financialData indicators omitted for {Symbol}: snapshotCurrency={SnapshotCurrency} financialCurrency={FinancialCurrency}; no currency conversion is applied.",
+                    SanitizeForLog(symbol),
+                    snapshotCurrency ?? "none",
+                    financialDataCurrency ?? "none");
             }
+
+            var (financialDataRevenue, financialDataEbitda, financialDataFreeCashFlow) =
+                ApplyFinancialDataCurrencyCompatibility(
+                    financialDataCurrency,
+                    snapshotCurrency,
+                    rawFinancialDataRevenue,
+                    rawFinancialDataEbitda,
+                    rawFinancialDataFreeCashFlow);
 
             if (revenueTtm.HasValue && financialDataRevenue.HasValue && revenueTtm.Value != financialDataRevenue.Value)
             {
@@ -574,6 +576,24 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 YahooFundamentalsFailureCategory.InvalidProviderResponse);
         }
     }
+
+    internal static bool IsFinancialDataCurrencyCompatible(
+        string? financialDataCurrency,
+        string? snapshotCurrency) =>
+        string.IsNullOrWhiteSpace(financialDataCurrency) ||
+        (!string.IsNullOrWhiteSpace(snapshotCurrency) &&
+         financialDataCurrency.Equals(snapshotCurrency, StringComparison.OrdinalIgnoreCase));
+
+    internal static (decimal? RevenueTtm, decimal? EbitdaTtm, decimal? FreeCashFlowTtm)
+        ApplyFinancialDataCurrencyCompatibility(
+            string? financialDataCurrency,
+            string? snapshotCurrency,
+            decimal? totalRevenue,
+            decimal? ebitda,
+            decimal? freeCashFlow) =>
+        IsFinancialDataCurrencyCompatible(financialDataCurrency, snapshotCurrency)
+            ? (totalRevenue, ebitda, freeCashFlow)
+            : (null, null, null);
 
     internal static FinancialPeriod? SelectLatestBalancePeriod(IEnumerable<FinancialPeriod> periods) =>
         periods
