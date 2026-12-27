@@ -329,7 +329,7 @@ public sealed class FundamentalsService : IFundamentalsService
 
                 foreach (var existingPeriod in existingPeriods)
                 {
-                    MergePeriod(existingPeriod, providerPeriod);
+                    MergePeriod(existing, existingPeriod, providerPeriod, key.PeriodType, key.PeriodEndDate);
                 }
 
                 continue;
@@ -340,8 +340,28 @@ public sealed class FundamentalsService : IFundamentalsService
         }
     }
 
-    private static void MergePeriod(FinancialPeriod existing, FinancialPeriod provider)
+    private void MergePeriod(
+        CompanyFundamentalsSnapshot snapshot,
+        FinancialPeriod existing,
+        FinancialPeriod provider,
+        PeriodType periodType,
+        DateTime periodEndDate)
     {
+        if (!string.IsNullOrWhiteSpace(existing.ReportedCurrency) &&
+            !string.IsNullOrWhiteSpace(provider.ReportedCurrency) &&
+            !existing.ReportedCurrency.Equals(provider.ReportedCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning(
+                "Skipping currency-conflicting financial period merge for snapshot {SnapshotId} {SourceSymbol} key {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing values preserved.",
+                snapshot.Id,
+                snapshot.SourceSymbol,
+                periodType,
+                periodEndDate,
+                existing.ReportedCurrency,
+                provider.ReportedCurrency);
+            return;
+        }
+
         existing.PeriodEndDate = provider.PeriodEndDate ?? existing.PeriodEndDate;
         existing.FiscalYear = provider.FiscalYear ?? existing.FiscalYear;
         existing.FiscalQuarter = provider.FiscalQuarter ?? existing.FiscalQuarter;
@@ -356,6 +376,22 @@ public sealed class FundamentalsService : IFundamentalsService
         existing.EpsReported = provider.EpsReported ?? existing.EpsReported;
         existing.EpsEstimate = provider.EpsEstimate ?? existing.EpsEstimate;
         existing.Ebitda = provider.Ebitda ?? existing.Ebitda;
+
+        if (provider.TotalDebt.HasValue && existing.TotalDebt.HasValue && existing.TotalDebt != provider.TotalDebt)
+        {
+            LogBalanceValueConflict(snapshot, periodType, periodEndDate, "TotalDebt");
+        }
+
+        if (provider.TotalAssets.HasValue && existing.TotalAssets.HasValue && existing.TotalAssets != provider.TotalAssets)
+        {
+            LogBalanceValueConflict(snapshot, periodType, periodEndDate, "TotalAssets");
+        }
+
+        if (provider.TotalLiabilities.HasValue && existing.TotalLiabilities.HasValue && existing.TotalLiabilities != provider.TotalLiabilities)
+        {
+            LogBalanceValueConflict(snapshot, periodType, periodEndDate, "TotalLiabilities");
+        }
+
         existing.TotalDebt = provider.TotalDebt ?? existing.TotalDebt;
         existing.TotalAssets = provider.TotalAssets ?? existing.TotalAssets;
         existing.TotalLiabilities = provider.TotalLiabilities ?? existing.TotalLiabilities;
@@ -370,6 +406,21 @@ public sealed class FundamentalsService : IFundamentalsService
         {
             existing.FetchedAtUtc = provider.FetchedAtUtc;
         }
+    }
+
+    private void LogBalanceValueConflict(
+        CompanyFundamentalsSnapshot snapshot,
+        PeriodType periodType,
+        DateTime periodEndDate,
+        string fieldName)
+    {
+        _logger.LogWarning(
+            "Balance sheet value conflict for snapshot {SnapshotId} {SourceSymbol} key {PeriodType}:{PeriodEndDate:yyyy-MM-dd} field {Field}; the provider value replaces the stored value.",
+            snapshot.Id,
+            snapshot.SourceSymbol,
+            periodType,
+            periodEndDate,
+            fieldName);
     }
 
     private void MergeEarningsEvents(

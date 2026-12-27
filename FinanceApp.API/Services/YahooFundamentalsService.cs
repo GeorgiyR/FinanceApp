@@ -102,7 +102,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 return MapSessionFailure(initialSession);
             }
 
-            var response = await SendQuoteSummaryAsync(symbol, requestLabel, initialSession.Session, cancellationToken);
+            var activeSession = initialSession.Session;
+            var response = await SendQuoteSummaryAsync(symbol, requestLabel, activeSession, cancellationToken);
             if (response.StatusCode == HttpStatusCode.Unauthorized && IsUnauthorizedOrInvalidCrumb(response.Content))
             {
                 await _yahooSessionService.InvalidateSessionAsync(cancellationToken);
@@ -112,7 +113,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     return MapSessionFailure(refreshedSession);
                 }
 
-                response = await SendQuoteSummaryAsync(symbol, requestLabel, refreshedSession.Session, cancellationToken);
+                activeSession = refreshedSession.Session;
+                response = await SendQuoteSummaryAsync(symbol, requestLabel, activeSession, cancellationToken);
                 if (response.StatusCode == HttpStatusCode.Unauthorized && IsUnauthorizedOrInvalidCrumb(response.Content))
                 {
                     _logger.LogWarning(
@@ -158,7 +160,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     YahooFundamentalsFailureCategory.InvalidProviderResponse);
             }
 
-            return ParseFundamentals(symbol, response.Content, _timeProvider);
+            var timeseriesResult = await FetchBalanceSheetTimeseriesAsync(symbol, safeSymbol, activeSession, cancellationToken);
+            return ParseFundamentals(symbol, response.Content, _timeProvider, timeseriesResult);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -214,6 +217,100 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
     private static string BuildQuoteSummaryUrl(string symbol, string crumb) =>
         $"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{Uri.EscapeDataString(symbol)}?modules={Uri.EscapeDataString(Modules)}&crumb={Uri.EscapeDataString(crumb)}";
+
+    private async Task<YahooBalanceSheetTimeseriesResult> FetchBalanceSheetTimeseriesAsync(
+        string symbol,
+        string safeSymbol,
+        YahooSession session,
+        CancellationToken cancellationToken)
+    {
+        var requestLabel = $"fundamentals-timeseries:{safeSymbol}";
+        try
+        {
+            var url = BuildTimeseriesUrl(symbol, session.Crumb, _timeProvider.GetUtcNow());
+            var response = await _yahooRequestCoordinator.GetAsync(
+                url,
+                requestLabel,
+                new YahooRequestExecutionOptions(
+                    MaxAttempts,
+                    RetryBaseDelay,
+                    RetryMaxDelay,
+                    null,
+                    ContainsSensitiveQueryParameters: true),
+                cancellationToken,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Cookie"] = session.CookieHeader
+                });
+
+            if (response.IsRateLimited)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries rate limit exceeded for {Symbol}; cooldownUntilUtc={CooldownUntilUtc}; legacy fundamentals data preserved.",
+                    safeSymbol,
+                    response.CooldownUntilUtc);
+                return YahooBalanceSheetTimeseriesResult.Failure("Timeseries provider rate limit exceeded.");
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries request failed for {Symbol}; status={StatusCode}; legacy fundamentals data preserved.",
+                    safeSymbol,
+                    (int)response.StatusCode);
+                return YahooBalanceSheetTimeseriesResult.Failure(
+                    $"Timeseries provider returned HTTP {(int)response.StatusCode}.");
+            }
+
+            if (string.IsNullOrWhiteSpace(response.Content))
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries returned an empty response for {Symbol}; legacy fundamentals data preserved.",
+                    safeSymbol);
+                return YahooBalanceSheetTimeseriesResult.Failure("Empty timeseries response.");
+            }
+
+            var parsed = YahooFundamentalsTimeseriesParser.Parse(response.Content, safeSymbol, _logger);
+            if (parsed.Status == YahooFundamentalsModuleStatus.Failed)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries returned unusable Balance Sheet data for {Symbol}; legacy fundamentals data preserved.",
+                    safeSymbol);
+            }
+
+            return parsed;
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals-timeseries request timed out for {Symbol}; exceptionType={ExceptionType}; legacy fundamentals data preserved.",
+                safeSymbol,
+                ex.GetType().Name);
+            return YahooBalanceSheetTimeseriesResult.Failure("Timeseries provider request timed out.");
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals-timeseries request failed for {Symbol}; httpRequestError={RequestError}; legacy fundamentals data preserved.",
+                safeSymbol,
+                ex.HttpRequestError);
+            return YahooBalanceSheetTimeseriesResult.Failure("Timeseries provider request failed.");
+        }
+    }
+
+    private static string BuildTimeseriesUrl(string symbol, string crumb, DateTimeOffset nowUtc)
+    {
+        var period1 = nowUtc.AddYears(-10).ToUnixTimeSeconds();
+        var period2 = nowUtc.AddDays(2).ToUnixTimeSeconds();
+        var escapedSymbol = Uri.EscapeDataString(symbol);
+        return $"{YahooFundamentalsTimeseries.UrlBase}{escapedSymbol}" +
+               $"?symbol={escapedSymbol}" +
+               $"&type={YahooFundamentalsTimeseries.RequestedTypesCsv}" +
+               $"&period1={period1}" +
+               $"&period2={period2}" +
+               $"&merge=false" +
+               $"&crumb={Uri.EscapeDataString(crumb)}";
+    }
 
     private static bool IsUnauthorizedOrInvalidCrumb(string? payload)
     {
@@ -319,7 +416,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 YahooFundamentalsFailureCategory.ProviderRequestFailed)
         };
 
-    private static YahooFundamentalsResult ParseFundamentals(string symbol, string payload, TimeProvider timeProvider)
+    private YahooFundamentalsResult ParseFundamentals(
+        string symbol,
+        string payload,
+        TimeProvider timeProvider,
+        YahooBalanceSheetTimeseriesResult timeseriesResult)
     {
         try
         {
@@ -333,13 +434,28 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             }
 
             var fetchedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
-            var periods = BuildPeriods(result, fetchedAtUtc);
+            var legacyPeriods = BuildPeriods(result, fetchedAtUtc);
             var earningsEvents = BuildEarningsEvents(result, fetchedAtUtc);
-            var moduleReport = AssessFundamentalsModules(result);
+            var moduleReport = AssessFundamentalsModules(result, timeseriesResult);
 
             var summaryDetail = GetModule(result, "summaryDetail");
             var financialData = GetModule(result, "financialData");
             var defaultKeyStatistics = GetModule(result, "defaultKeyStatistics");
+
+            // TTM/FCF are calculated from the legacy period set only. Periods that
+            // exist solely because fundamentals-timeseries supplied Balance Sheet
+            // fields must never change or null out TTM/FCF calculations.
+            var revenueTtm = TtmCalculator.Calculate(legacyPeriods, x => x.Revenue, fetchedAtUtc);
+            var netIncomeTtm = TtmCalculator.Calculate(legacyPeriods, x => x.NetIncome, fetchedAtUtc);
+            var ebitdaTtm = TtmCalculator.Calculate(legacyPeriods, x => x.Ebitda, fetchedAtUtc);
+            var operatingIncomeTtm = TtmCalculator.Calculate(legacyPeriods, x => x.OperatingIncome, fetchedAtUtc);
+            var freeCashFlowTtm = TtmCalculator.Calculate(legacyPeriods, x => x.FreeCashFlow, fetchedAtUtc);
+
+            var periods = MergeBalanceSheetPeriods(
+                legacyPeriods,
+                timeseriesResult.Periods,
+                fetchedAtUtc,
+                SanitizeForLog(symbol));
 
             var quarterlyPeriods = periods
                 .Where(x => x.PeriodType == PeriodType.Quarterly)
@@ -360,11 +476,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 EnterpriseValue = GetRawDecimal(defaultKeyStatistics, "enterpriseValue") ?? GetRawDecimal(summaryDetail, "enterpriseValue"),
                 TotalDebt = GetRawDecimal(financialData, "totalDebt"),
                 CashAndEquivalents = GetRawDecimal(financialData, "totalCash"),
-                RevenueTtm = TtmCalculator.Calculate(periods, x => x.Revenue, fetchedAtUtc),
-                NetIncomeTtm = TtmCalculator.Calculate(periods, x => x.NetIncome, fetchedAtUtc),
-                EbitdaTtm = TtmCalculator.Calculate(periods, x => x.Ebitda, fetchedAtUtc),
-                OperatingIncomeTtm = TtmCalculator.Calculate(periods, x => x.OperatingIncome, fetchedAtUtc),
-                FreeCashFlowTtm = TtmCalculator.Calculate(periods, x => x.FreeCashFlow, fetchedAtUtc),
+                RevenueTtm = revenueTtm,
+                NetIncomeTtm = netIncomeTtm,
+                EbitdaTtm = ebitdaTtm,
+                OperatingIncomeTtm = operatingIncomeTtm,
+                FreeCashFlowTtm = freeCashFlowTtm,
                 TotalAssets = latestBalancePeriod?.TotalAssets,
                 TotalLiabilities = latestBalancePeriod?.TotalLiabilities,
                 PeRatio = GetRawDecimal(summaryDetail, "trailingPE"),
@@ -398,6 +514,122 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 "Fundamentals provider returned an invalid response.",
                 YahooFundamentalsFailureCategory.InvalidProviderResponse);
         }
+    }
+
+    private List<FinancialPeriod> MergeBalanceSheetPeriods(
+        IReadOnlyList<FinancialPeriod> legacyPeriods,
+        IReadOnlyList<YahooBalanceSheetPeriod> timeseriesPeriods,
+        DateTime fetchedAtUtc,
+        string safeSymbol)
+    {
+        if (timeseriesPeriods.Count == 0)
+        {
+            return legacyPeriods.ToList();
+        }
+
+        var periodMap = legacyPeriods
+            .Where(x => x.PeriodEndDate.HasValue)
+            .ToDictionary(
+                x => CreatePeriodKey(x.PeriodType, x.PeriodEndDate!.Value.Date),
+                StringComparer.Ordinal);
+
+        foreach (var providerPeriod in timeseriesPeriods)
+        {
+            var key = CreatePeriodKey(providerPeriod.PeriodType, providerPeriod.PeriodEndDate.Date);
+            if (!periodMap.TryGetValue(key, out var existing))
+            {
+                periodMap[key] = new FinancialPeriod
+                {
+                    PeriodType = providerPeriod.PeriodType,
+                    PeriodEndDate = providerPeriod.PeriodEndDate.Date,
+                    ReportedCurrency = providerPeriod.Currency,
+                    TotalAssets = providerPeriod.TotalAssets,
+                    TotalLiabilities = providerPeriod.TotalLiabilities,
+                    TotalDebt = providerPeriod.TotalDebt,
+                    Source = ProviderName,
+                    AsOfDate = providerPeriod.PeriodEndDate.Date,
+                    FetchedAtUtc = fetchedAtUtc
+                };
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(existing.ReportedCurrency) &&
+                !existing.ReportedCurrency.Equals(providerPeriod.Currency, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries currency conflict for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing balance sheet values preserved.",
+                    safeSymbol,
+                    providerPeriod.PeriodType,
+                    providerPeriod.PeriodEndDate,
+                    existing.ReportedCurrency,
+                    providerPeriod.Currency);
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.ReportedCurrency))
+            {
+                existing.ReportedCurrency = providerPeriod.Currency;
+            }
+
+            ApplyBalanceSheetValue(
+                existing,
+                providerPeriod,
+                safeSymbol,
+                "TotalAssets",
+                existingValue => existingValue.TotalAssets,
+                value => existing.TotalAssets = value,
+                providerPeriod.TotalAssets);
+            ApplyBalanceSheetValue(
+                existing,
+                providerPeriod,
+                safeSymbol,
+                "TotalLiabilities",
+                existingValue => existingValue.TotalLiabilities,
+                value => existing.TotalLiabilities = value,
+                providerPeriod.TotalLiabilities);
+            ApplyBalanceSheetValue(
+                existing,
+                providerPeriod,
+                safeSymbol,
+                "TotalDebt",
+                existingValue => existingValue.TotalDebt,
+                value => existing.TotalDebt = value,
+                providerPeriod.TotalDebt);
+        }
+
+        return periodMap.Values
+            .Where(x => x.PeriodEndDate.HasValue)
+            .OrderByDescending(x => x.PeriodEndDate)
+            .ThenByDescending(x => x.PeriodType)
+            .ToList();
+    }
+
+    private void ApplyBalanceSheetValue(
+        FinancialPeriod existing,
+        YahooBalanceSheetPeriod providerPeriod,
+        string safeSymbol,
+        string fieldName,
+        Func<FinancialPeriod, decimal?> getExisting,
+        Action<decimal?> setExisting,
+        decimal? providerValue)
+    {
+        if (!providerValue.HasValue)
+        {
+            return;
+        }
+
+        var existingValue = getExisting(existing);
+        if (existingValue.HasValue && existingValue.Value != providerValue.Value)
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals-timeseries value conflict for {Symbol} {PeriodType}:{PeriodEndDate:yyyy-MM-dd} field {Field}; the provider value replaces the legacy value.",
+                safeSymbol,
+                providerPeriod.PeriodType,
+                providerPeriod.PeriodEndDate,
+                fieldName);
+        }
+
+        setExisting(providerValue.Value);
     }
 
     private static bool HasMeaningfulFundamentalsData(CompanyFundamentalsSnapshot snapshot) =>
@@ -812,13 +1044,17 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             .ToList();
     }
 
-    private static YahooFundamentalsModuleReport AssessFundamentalsModules(JsonElement result)
+    private static YahooFundamentalsModuleReport AssessFundamentalsModules(
+        JsonElement result,
+        YahooBalanceSheetTimeseriesResult timeseriesResult)
     {
         var statuses = new Dictionary<string, YahooFundamentalsModuleStatus>(StringComparer.Ordinal);
         foreach (var moduleName in RequestedModules)
         {
             statuses[moduleName] = YahooFundamentalsModuleStatus.Missing;
         }
+
+        statuses["balanceSheetTimeseries"] = timeseriesResult.Status;
 
         statuses["summaryDetail"] = AssessFlatModule(
             result,
@@ -911,9 +1147,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         var hasIncomeStatementData =
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["incomeStatementHistory"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["incomeStatementHistoryQuarterly"]);
-        var hasBalanceSheetData =
+        var legacyHasBalanceSheetData =
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["balanceSheetHistory"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["balanceSheetHistoryQuarterly"]);
+        var hasBalanceSheetData =
+            timeseriesResult.Status != YahooFundamentalsModuleStatus.Failed &&
+            (legacyHasBalanceSheetData ||
+             YahooFundamentalsModuleReport.IsUsableStatus(timeseriesResult.Status));
         var hasCashFlowData =
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatement"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementQuarterly"]) ||
