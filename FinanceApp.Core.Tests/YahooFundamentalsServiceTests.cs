@@ -1082,7 +1082,7 @@ public class YahooFundamentalsServiceTests
     public async Task GetFundamentalsAsync_FinancialDataRawNumberAndFmtNodes_AreHandledSafely()
     {
         const string financialData =
-            """{"totalDebt":100,"totalCash":{"raw":"50","fmt":"50"},"financialCurrency":"USD","totalRevenue":{"raw":123.45,"fmt":"123.45"},"ebitda":200.5,"freecashflow":{"fmt":"150.75"}}""";
+            """{"totalDebt":100,"totalCash":{"raw":"50","fmt":"50"},"financialCurrency":"USD","totalRevenue":{"raw":123.45,"fmt":"123.45"},"ebitda":200.5,"freeCashflow":{"fmt":"150.75"}}""";
 
         var result = await GetFundamentalsAsync(BuildCorePayload(
             financialData: financialData,
@@ -1103,7 +1103,7 @@ public class YahooFundamentalsServiceTests
     public async Task GetFundamentalsAsync_FinancialDataInvalidNodes_DoNotThrowAndRemainNull()
     {
         const string financialData =
-            """{"totalDebt":{"raw":null},"totalCash":{},"financialCurrency":"USD","totalRevenue":{"raw":"not-a-number"},"ebitda":[],"freecashflow":{"raw":false}}""";
+            """{"totalDebt":{"raw":null},"totalCash":{},"financialCurrency":"USD","totalRevenue":{"raw":"not-a-number"},"ebitda":[],"freeCashflow":{"raw":false}}""";
 
         var result = await GetFundamentalsAsync(BuildCorePayload(
             financialData: financialData,

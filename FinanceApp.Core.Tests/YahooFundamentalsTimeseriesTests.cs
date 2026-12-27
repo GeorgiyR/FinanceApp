@@ -400,7 +400,7 @@ public class YahooFundamentalsTimeseriesTests
     {
         var legacy = BuildLegacyPayload(
             summaryDetail: """{"marketCap":{"raw":1000},"trailingPE":{"raw":20},"currency":"USD"}""",
-            financialData: """{"totalDebt":{"raw":12345},"totalCash":{"raw":50},"totalRevenue":{"raw":999},"ebitda":{"raw":888},"freecashflow":{"raw":777},"financialCurrency":"EUR"}""",
+            financialData: """{"totalDebt":{"raw":12345},"totalCash":{"raw":50},"totalRevenue":{"raw":999},"ebitda":{"raw":888},"freeCashflow":{"raw":777},"financialCurrency":"EUR"}""",
             incomeQuarterly: """{"incomeStatementHistory":[{"endDate":{"raw":1790726400},"currencyCode":"EUR","totalRevenue":{"raw":100},"operatingIncome":{"raw":20},"netIncome":{"raw":10}}]}""");
         var coordinator = new StubYahooRequestCoordinator();
         coordinator.Enqueue(HttpStatusCode.OK, legacy);
