@@ -454,6 +454,9 @@ namespace FinanceApp.Data.Migrations
                     b.Property<DateTime?>("AsOfDate")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<decimal?>("CapitalExpenditures")
+                        .HasColumnType("decimal(28,2)");
+
                     b.Property<decimal?>("Ebitda")
                         .HasColumnType("decimal(28,2)");
 
@@ -476,6 +479,9 @@ namespace FinanceApp.Data.Migrations
                         .HasColumnType("decimal(28,2)");
 
                     b.Property<decimal?>("NetIncome")
+                        .HasColumnType("decimal(28,2)");
+
+                    b.Property<decimal?>("OperatingCashFlow")
                         .HasColumnType("decimal(28,2)");
 
                     b.Property<decimal?>("OperatingIncome")

@@ -924,6 +924,8 @@ public class AppDbContext : DbContext
                 nameof(FinancialPeriod.TotalDebt),
                 nameof(FinancialPeriod.TotalAssets),
                 nameof(FinancialPeriod.TotalLiabilities),
+                nameof(FinancialPeriod.OperatingCashFlow),
+                nameof(FinancialPeriod.CapitalExpenditures),
                 nameof(FinancialPeriod.FreeCashFlow),
             })
             {
