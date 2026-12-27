@@ -360,7 +360,7 @@ public sealed class FundamentalsService : IFundamentalsService
             {
                 // Partial responses may add useful rows, but their metadata must not
                 // imply that an overall successful refresh happened.
-                providerPeriod.FetchedAtUtc = ResolveIncompleteMetadataTimestamp(existing.FetchedAtUtc);
+                providerPeriod.FetchedAtUtc = IncompleteMetadataTimestamp;
             }
 
             existing.Periods.Add(providerPeriod);
@@ -437,9 +437,6 @@ public sealed class FundamentalsService : IFundamentalsService
         }
     }
 
-    private static DateTime ResolveIncompleteMetadataTimestamp(DateTime existingFetchedAtUtc) =>
-        existingFetchedAtUtc == default ? IncompleteMetadataTimestamp : existingFetchedAtUtc;
-
     private void LogBalanceValueConflict(
         CompanyFundamentalsSnapshot snapshot,
         PeriodType periodType,
@@ -480,7 +477,7 @@ public sealed class FundamentalsService : IFundamentalsService
             {
                 if (!advanceFetchedAt)
                 {
-                    providerEvent.FetchedAtUtc = ResolveIncompleteMetadataTimestamp(existing.FetchedAtUtc);
+                    providerEvent.FetchedAtUtc = IncompleteMetadataTimestamp;
                 }
 
                 existing.EarningsEvents.Add(providerEvent);

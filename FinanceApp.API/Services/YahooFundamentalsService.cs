@@ -471,25 +471,23 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 string.IsNullOrWhiteSpace(financialDataCurrency) ||
                 string.IsNullOrWhiteSpace(snapshotCurrency) ||
                 financialDataCurrency.Equals(snapshotCurrency, StringComparison.OrdinalIgnoreCase);
-            var financialDataRevenue = canUseFinancialDataSnapshotValues
-                ? GetRawDecimal(financialData, "totalRevenue")
-                : null;
-            var financialDataEbitda = canUseFinancialDataSnapshotValues
-                ? GetRawDecimal(financialData, "ebitda")
-                : null;
-            var financialDataFreeCashFlow = canUseFinancialDataSnapshotValues
-                ? GetRawDecimal(financialData, "freeCashflow")
-                : null;
-            if (!canUseFinancialDataSnapshotValues &&
-                (GetRawDecimal(financialData, "totalRevenue").HasValue ||
-                 GetRawDecimal(financialData, "ebitda").HasValue ||
-                 GetRawDecimal(financialData, "freecashflow").HasValue))
+            var financialDataRevenue = GetRawDecimal(financialData, "totalRevenue");
+            var financialDataEbitda = GetRawDecimal(financialData, "ebitda");
+            var financialDataFreeCashFlow = GetRawDecimal(financialData, "freeCashflow");
+            if (!canUseFinancialDataSnapshotValues)
             {
-                _logger.LogWarning(
-                    "Yahoo fundamentals financialData indicators omitted for {Symbol}: snapshotCurrency={SnapshotCurrency} financialCurrency={FinancialCurrency}; no currency conversion is applied.",
-                    SanitizeForLog(symbol),
-                    snapshotCurrency ?? "none",
-                    financialDataCurrency ?? "none");
+                if (financialDataRevenue.HasValue || financialDataEbitda.HasValue || financialDataFreeCashFlow.HasValue)
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals financialData indicators omitted for {Symbol}: snapshotCurrency={SnapshotCurrency} financialCurrency={FinancialCurrency}; no currency conversion is applied.",
+                        SanitizeForLog(symbol),
+                        snapshotCurrency ?? "none",
+                        financialDataCurrency ?? "none");
+                }
+
+                financialDataRevenue = null;
+                financialDataEbitda = null;
+                financialDataFreeCashFlow = null;
             }
 
             if (revenueTtm.HasValue && financialDataRevenue.HasValue && revenueTtm.Value != financialDataRevenue.Value)
