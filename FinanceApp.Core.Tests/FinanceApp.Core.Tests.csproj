@@ -20,6 +20,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Fixtures\FinanzenNet\*.html" />
+    <Content Include="Fixtures\YahooFundamentalsTimeseries\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>

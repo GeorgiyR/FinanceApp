@@ -2,6 +2,7 @@ using FinanceApp.API.Services;
 using FinanceApp.Core.Models;
 using FinanceApp.Data.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -516,6 +517,85 @@ public class FundamentalsServiceTests
         Assert.Equal("USD", quarterly.ReportedCurrency);
         Assert.Equal("Yahoo Finance", quarterly.Source);
         Assert.Equal(300m, persisted.Periods.Single(x => x.PeriodType == PeriodType.Annual).Revenue);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_ProviderPeriodCurrencyConflict_PreservesStoredPeriodCurrencyAndValues()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        context.FundamentalsSnapshots.Add(CreateRichSnapshotEntity("AAPL", FixedNow.AddDays(-2).UtcDateTime, stockId: 1));
+        await context.SaveChangesAsync();
+
+        var originalQuarterlyId = await context.FinancialPeriods
+            .Where(x => x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 6, 30))
+            .Select(x => x.Id)
+            .SingleAsync();
+
+        var provider = new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(new CompanyFundamentalsSnapshot
+        {
+            SourceSymbol = "AAPL",
+            MarketCap = 250m,
+            FetchedAtUtc = FixedNow.UtcDateTime,
+            Periods =
+            [
+                new FinancialPeriod
+                {
+                    PeriodType = PeriodType.Quarterly,
+                    PeriodEndDate = new DateTime(2026, 6, 30),
+                    FiscalYear = 2026,
+                    FiscalQuarter = 2,
+                    ReportedCurrency = "EUR",
+                    Revenue = 999m,
+                    TotalAssets = 9999m,
+                    TotalLiabilities = 8888m,
+                    TotalDebt = 7777m,
+                    Source = "Yahoo Finance",
+                    AsOfDate = new DateTime(2026, 6, 30),
+                    FetchedAtUtc = FixedNow.UtcDateTime
+                },
+                new FinancialPeriod
+                {
+                    PeriodType = PeriodType.Quarterly,
+                    PeriodEndDate = new DateTime(2026, 9, 30),
+                    FiscalYear = 2026,
+                    FiscalQuarter = 3,
+                    ReportedCurrency = "USD",
+                    Revenue = 85m,
+                    TotalAssets = 250m,
+                    TotalLiabilities = 150m,
+                    Source = "Yahoo Finance",
+                    AsOfDate = new DateTime(2026, 9, 30),
+                    FetchedAtUtc = FixedNow.UtcDateTime
+                }
+            ]
+        }));
+        var logger = new CollectingLogger();
+        var service = CreateService(context, provider, logger);
+
+        await service.RefreshFundamentalsAsync(1);
+
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.Periods)
+            .SingleAsync(x => x.StockId == 1);
+
+        var storedQuarter = Assert.Single(persisted.Periods, x =>
+            x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 6, 30));
+        Assert.Equal(originalQuarterlyId, storedQuarter.Id);
+        Assert.Equal("USD", storedQuarter.ReportedCurrency);
+        Assert.Equal(80m, storedQuarter.Revenue);
+        Assert.Equal(200m, storedQuarter.TotalAssets);
+        Assert.Equal(120m, storedQuarter.TotalLiabilities);
+        Assert.Equal(50m, storedQuarter.TotalDebt);
+        Assert.Equal(15m, storedQuarter.FreeCashFlow);
+
+        var addedQuarter = Assert.Single(persisted.Periods, x =>
+            x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 9, 30));
+        Assert.Equal("USD", addedQuarter.ReportedCurrency);
+        Assert.Equal(85m, addedQuarter.Revenue);
+        Assert.Equal(250m, addedQuarter.TotalAssets);
+        Assert.Equal(3, persisted.Periods.Count);
+        Assert.Contains(logger.Messages, message => message.Contains("currency-conflicting", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1256,7 +1336,10 @@ public class FundamentalsServiceTests
         return new AppDbContext(options);
     }
 
-    private static FundamentalsService CreateService(AppDbContext context, IYahooFundamentalsService provider) =>
+    private static FundamentalsService CreateService(
+        AppDbContext context,
+        IYahooFundamentalsService provider,
+        ILogger<FundamentalsService>? logger = null) =>
         new(
             context,
             provider,
@@ -1266,7 +1349,7 @@ public class FundamentalsServiceTests
                 EarningsCacheDuration = TimeSpan.FromHours(6)
             }),
             new FixedTimeProvider(FixedNow),
-            NullLogger<FundamentalsService>.Instance);
+            logger ?? NullLogger<FundamentalsService>.Instance);
 
     private static YahooFundamentalsModuleReport CreateModuleReport(
         bool hasValuationMetrics = true,
@@ -1483,5 +1566,24 @@ public class FundamentalsServiceTests
         }
 
         public override DateTimeOffset GetUtcNow() => _utcNow;
+    }
+
+    private sealed class CollectingLogger : ILogger<FundamentalsService>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Messages.Add(formatter(state, exception));
+        }
     }
 }

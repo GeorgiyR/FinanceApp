@@ -685,10 +685,13 @@ public class YahooFundamentalsServiceTests
         Assert.True(result.IsSuccess);
         Assert.False(result.IsComplete);
         Assert.Equal(123456m, result.Snapshot!.MarketCap);
-        var request = Assert.Single(coordinator.Requests);
+        var request = Assert.Single(coordinator.Requests, x => x.Url.Contains("/quoteSummary/STX?", StringComparison.Ordinal));
         Assert.Contains("crumb=ab%2Bc%2F%3D%3D", request.Url);
         Assert.Contains("/quoteSummary/STX?", request.Url, StringComparison.Ordinal);
         Assert.Equal("A1=cookie123; B=2", request.Headers["Cookie"]);
+        var timeseriesRequest = Assert.Single(coordinator.Requests, x => x.Url.Contains("/fundamentals-timeseries/", StringComparison.Ordinal));
+        Assert.Contains("/fundamentals-timeseries/v1/finance/timeseries/STX?", timeseriesRequest.Url, StringComparison.Ordinal);
+        Assert.Equal("A1=cookie123; B=2", timeseriesRequest.Headers["Cookie"]);
     }
 
     [Fact]
@@ -705,10 +708,15 @@ public class YahooFundamentalsServiceTests
         var result = await service.GetFundamentalsAsync("STX");
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(2, coordinator.Requests.Count);
+        var quoteSummaryRequests = coordinator.Requests
+            .Where(x => x.Url.Contains("/quoteSummary/", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(2, quoteSummaryRequests.Count);
         Assert.Equal(1, sessions.InvalidateCalls);
-        Assert.Contains("crumb=oldCrumb", coordinator.Requests[0].Url);
-        Assert.Contains("crumb=newCrumb", coordinator.Requests[1].Url);
+        Assert.Contains("crumb=oldCrumb", quoteSummaryRequests[0].Url);
+        Assert.Contains("crumb=newCrumb", quoteSummaryRequests[1].Url);
+        var timeseriesRequest = Assert.Single(coordinator.Requests, x => x.Url.Contains("/fundamentals-timeseries/", StringComparison.Ordinal));
+        Assert.Contains("crumb=newCrumb", timeseriesRequest.Url);
     }
 
     [Fact]
@@ -1026,7 +1034,9 @@ public class YahooFundamentalsServiceTests
 
             if (_responses.Count == 0)
             {
-                throw new InvalidOperationException("No response configured.");
+                return Task.FromResult(new YahooHttpResponse(
+                    HttpStatusCode.OK,
+                    """{"timeseries":{"result":[],"error":null}}"""));
             }
 
             return Task.FromResult(_responses.Dequeue());
