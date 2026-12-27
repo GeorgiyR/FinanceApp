@@ -24,6 +24,19 @@ public class FinancialPeriod
     public decimal? TotalDebt { get; set; }
     public decimal? TotalAssets { get; set; }
     public decimal? TotalLiabilities { get; set; }
+    /// <summary>
+    /// Cash flow from operating activities for the period, in <see cref="ReportedCurrency"/>.
+    /// </summary>
+    public decimal? OperatingCashFlow { get; set; }
+    /// <summary>
+    /// Capital expenditures as reported by the source, in <see cref="ReportedCurrency"/>.
+    /// The original Yahoo value is preserved: negative values represent cash outflow.
+    /// Do not apply Math.Abs() or change the sign when storing this value.
+    /// </summary>
+    public decimal? CapitalExpenditures { get; set; }
+    /// <summary>
+    /// Free cash flow for the period, in <see cref="ReportedCurrency"/>.
+    /// </summary>
     public decimal? FreeCashFlow { get; set; }
     public string Source { get; set; } = "Yahoo Finance";
     public DateTime? AsOfDate { get; set; }
