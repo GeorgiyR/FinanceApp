@@ -457,17 +457,28 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 fetchedAtUtc,
                 SanitizeForLog(symbol));
 
-            var quarterlyPeriods = periods
-                .Where(x => x.PeriodType == PeriodType.Quarterly)
-                .OrderByDescending(x => x.PeriodEndDate)
-                .ToList();
-            var annualPeriods = periods
-                .Where(x => x.PeriodType == PeriodType.Annual)
-                .OrderByDescending(x => x.PeriodEndDate)
-                .ToList();
-            var latestBalancePeriod = quarterlyPeriods
-                .Concat(annualPeriods)
-                .FirstOrDefault(x => x.TotalAssets.HasValue || x.TotalLiabilities.HasValue);
+            var latestBalancePeriod = SelectLatestBalancePeriod(periods);
+            var snapshotCurrency =
+                GetOptionalString(summaryDetail, "currency")
+                ?? GetOptionalString(financialData, "financialCurrency")
+                ?? GetOptionalString(defaultKeyStatistics, "financialCurrency");
+            var useBalanceSheetForSnapshot =
+                !string.IsNullOrWhiteSpace(snapshotCurrency) &&
+                latestBalancePeriod is not null &&
+                !string.IsNullOrWhiteSpace(latestBalancePeriod.ReportedCurrency) &&
+                snapshotCurrency.Equals(latestBalancePeriod.ReportedCurrency, StringComparison.OrdinalIgnoreCase);
+            if (latestBalancePeriod is not null && !useBalanceSheetForSnapshot)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals snapshot balance sheet aggregates omitted for {Symbol} {PeriodType}:{PeriodEndDate:yyyy-MM-dd}: snapshotCurrency={SnapshotCurrency} balanceCurrency={BalanceCurrency}.",
+                    SanitizeForLog(symbol),
+                    latestBalancePeriod.PeriodType,
+                    latestBalancePeriod.PeriodEndDate,
+                    snapshotCurrency ?? "none",
+                    string.IsNullOrWhiteSpace(latestBalancePeriod.ReportedCurrency)
+                        ? "none"
+                        : latestBalancePeriod.ReportedCurrency);
+            }
 
             var snapshot = new CompanyFundamentalsSnapshot
             {
@@ -481,15 +492,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 EbitdaTtm = ebitdaTtm,
                 OperatingIncomeTtm = operatingIncomeTtm,
                 FreeCashFlowTtm = freeCashFlowTtm,
-                TotalAssets = latestBalancePeriod?.TotalAssets,
-                TotalLiabilities = latestBalancePeriod?.TotalLiabilities,
+                TotalAssets = useBalanceSheetForSnapshot ? latestBalancePeriod!.TotalAssets : null,
+                TotalLiabilities = useBalanceSheetForSnapshot ? latestBalancePeriod!.TotalLiabilities : null,
                 PeRatio = GetRawDecimal(summaryDetail, "trailingPE"),
                 ForwardPeRatio = GetRawDecimal(summaryDetail, "forwardPE"),
                 PbRatio = GetRawDecimal(summaryDetail, "priceToBook") ?? GetRawDecimal(defaultKeyStatistics, "priceToBook"),
                 DividendYield = GetRawDecimal(summaryDetail, "dividendYield"),
-                Currency = GetOptionalString(summaryDetail, "currency")
-                    ?? GetOptionalString(financialData, "financialCurrency")
-                    ?? GetOptionalString(defaultKeyStatistics, "financialCurrency"),
+                Currency = snapshotCurrency,
                 Source = ProviderName,
                 AsOfDate = ResolveAsOfDate(periods, earningsEvents),
                 FetchedAtUtc = fetchedAtUtc,
@@ -515,6 +524,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 YahooFundamentalsFailureCategory.InvalidProviderResponse);
         }
     }
+
+    internal static FinancialPeriod? SelectLatestBalancePeriod(IEnumerable<FinancialPeriod> periods) =>
+        periods
+            .Where(x => x.TotalAssets.HasValue || x.TotalLiabilities.HasValue)
+            .OrderByDescending(x => x.PeriodEndDate)
+            .ThenByDescending(x => x.PeriodType == PeriodType.Quarterly)
+            .FirstOrDefault();
 
     private List<FinancialPeriod> MergeBalanceSheetPeriods(
         IReadOnlyList<FinancialPeriod> legacyPeriods,
@@ -1151,9 +1167,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["balanceSheetHistory"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["balanceSheetHistoryQuarterly"]);
         var hasBalanceSheetData =
-            timeseriesResult.Status != YahooFundamentalsModuleStatus.Failed &&
-            (legacyHasBalanceSheetData ||
-             YahooFundamentalsModuleReport.IsUsableStatus(timeseriesResult.Status));
+            legacyHasBalanceSheetData ||
+            YahooFundamentalsModuleReport.IsUsableStatus(timeseriesResult.Status);
         var hasCashFlowData =
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatement"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementQuarterly"]) ||
