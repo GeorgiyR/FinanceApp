@@ -40,6 +40,10 @@ public sealed class FundamentalsService : IFundamentalsService
     private const string IncompleteFundamentalsWarning =
         "Получены неполные фундаментальные данные. Показаны доступные и сохранённые значения; снимок не считается актуальным.";
 
+    // DateTime.MinValue cannot be stored in MySQL DATETIME columns (minimum is 1000-01-01).
+    // A Unix epoch timestamp is valid in every supported provider and is always stale.
+    private static readonly DateTime IncompleteMetadataTimestamp = DateTime.UnixEpoch;
+
     private static readonly ConcurrentDictionary<int, RefreshLockEntry> StockRefreshLocks = new();
 
     private readonly AppDbContext _dbContext;
@@ -250,6 +254,22 @@ public sealed class FundamentalsService : IFundamentalsService
 
         if (existing is null)
         {
+            if (!advanceFetchedAt)
+            {
+                // An incomplete response must not make a newly stored snapshot look
+                // like a successful full refresh.
+                providerSnapshot.FetchedAtUtc = IncompleteMetadataTimestamp;
+                foreach (var period in providerSnapshot.Periods)
+                {
+                    period.FetchedAtUtc = IncompleteMetadataTimestamp;
+                }
+
+                foreach (var earningsEvent in providerSnapshot.EarningsEvents)
+                {
+                    earningsEvent.FetchedAtUtc = IncompleteMetadataTimestamp;
+                }
+            }
+
             _dbContext.FundamentalsSnapshots.Add(providerSnapshot);
             await _dbContext.SaveChangesAsync(ct);
             return providerSnapshot;
@@ -291,8 +311,8 @@ public sealed class FundamentalsService : IFundamentalsService
             existing.FetchedAtUtc = providerSnapshot.FetchedAtUtc;
         }
 
-        MergePeriods(existing, providerSnapshot.Periods);
-        MergeEarningsEvents(existing, providerSnapshot.EarningsEvents);
+        MergePeriods(existing, providerSnapshot.Periods, advanceFetchedAt);
+        MergeEarningsEvents(existing, providerSnapshot.EarningsEvents, advanceFetchedAt);
 
         await _dbContext.SaveChangesAsync(ct);
         return existing;
@@ -300,7 +320,8 @@ public sealed class FundamentalsService : IFundamentalsService
 
     private void MergePeriods(
         CompanyFundamentalsSnapshot existing,
-        IEnumerable<FinancialPeriod> providerPeriods)
+        IEnumerable<FinancialPeriod> providerPeriods,
+        bool advanceFetchedAt)
     {
         var periodsByKey = existing.Periods
             .Where(x => x.PeriodEndDate.HasValue)
@@ -329,10 +350,17 @@ public sealed class FundamentalsService : IFundamentalsService
 
                 foreach (var existingPeriod in existingPeriods)
                 {
-                    MergePeriod(existing, existingPeriod, providerPeriod, key.PeriodType, key.PeriodEndDate);
+                    MergePeriod(existing, existingPeriod, providerPeriod, key.PeriodType, key.PeriodEndDate, advanceFetchedAt);
                 }
 
                 continue;
+            }
+
+            if (!advanceFetchedAt)
+            {
+                // Partial responses may add useful rows, but their metadata must not
+                // imply that an overall successful refresh happened.
+                providerPeriod.FetchedAtUtc = ResolveIncompleteMetadataTimestamp(existing.FetchedAtUtc);
             }
 
             existing.Periods.Add(providerPeriod);
@@ -345,7 +373,8 @@ public sealed class FundamentalsService : IFundamentalsService
         FinancialPeriod existing,
         FinancialPeriod provider,
         PeriodType periodType,
-        DateTime periodEndDate)
+        DateTime periodEndDate,
+        bool advanceFetchedAt)
     {
         if (!string.IsNullOrWhiteSpace(existing.ReportedCurrency) &&
             !string.IsNullOrWhiteSpace(provider.ReportedCurrency) &&
@@ -402,11 +431,14 @@ public sealed class FundamentalsService : IFundamentalsService
         }
 
         existing.AsOfDate = provider.AsOfDate ?? existing.AsOfDate;
-        if (provider.FetchedAtUtc != default)
+        if (advanceFetchedAt && provider.FetchedAtUtc != default)
         {
             existing.FetchedAtUtc = provider.FetchedAtUtc;
         }
     }
+
+    private static DateTime ResolveIncompleteMetadataTimestamp(DateTime existingFetchedAtUtc) =>
+        existingFetchedAtUtc == default ? IncompleteMetadataTimestamp : existingFetchedAtUtc;
 
     private void LogBalanceValueConflict(
         CompanyFundamentalsSnapshot snapshot,
@@ -425,7 +457,8 @@ public sealed class FundamentalsService : IFundamentalsService
 
     private void MergeEarningsEvents(
         CompanyFundamentalsSnapshot existing,
-        IEnumerable<EarningsEvent> providerEvents)
+        IEnumerable<EarningsEvent> providerEvents,
+        bool advanceFetchedAt)
     {
         var existingEvents = existing.EarningsEvents.ToList();
 
@@ -445,12 +478,17 @@ public sealed class FundamentalsService : IFundamentalsService
 
             if (target is null)
             {
+                if (!advanceFetchedAt)
+                {
+                    providerEvent.FetchedAtUtc = ResolveIncompleteMetadataTimestamp(existing.FetchedAtUtc);
+                }
+
                 existing.EarningsEvents.Add(providerEvent);
                 existingEvents.Add(providerEvent);
                 continue;
             }
 
-            MergeEarningsEvent(target, providerEvent);
+            MergeEarningsEvent(target, providerEvent, advanceFetchedAt);
         }
     }
 
@@ -569,7 +607,7 @@ public sealed class FundamentalsService : IFundamentalsService
         return samePeriodEnd || sameFiscalPeriod;
     }
 
-    private static void MergeEarningsEvent(EarningsEvent existing, EarningsEvent provider)
+    private static void MergeEarningsEvent(EarningsEvent existing, EarningsEvent provider, bool advanceFetchedAt)
     {
         existing.ReportDate = provider.ReportDate ?? existing.ReportDate;
         existing.FiscalPeriodEnd = provider.FiscalPeriodEnd ?? existing.FiscalPeriodEnd;
@@ -589,7 +627,7 @@ public sealed class FundamentalsService : IFundamentalsService
             existing.Source = provider.Source;
         }
 
-        if (provider.FetchedAtUtc != default)
+        if (advanceFetchedAt && provider.FetchedAtUtc != default)
         {
             existing.FetchedAtUtc = provider.FetchedAtUtc;
         }

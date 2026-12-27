@@ -63,7 +63,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
     private static readonly TimeSpan RetryMaxDelay = TimeSpan.FromSeconds(20);
     private const string ProviderName = "Yahoo Finance";
     private const string Modules =
-        "summaryDetail,financialData,defaultKeyStatistics,incomeStatementHistory,incomeStatementHistoryQuarterly,earningsHistory,earningsTrend,cashflowStatement,cashflowStatementQuarterly,cashflowStatementHistory,cashflowStatementHistoryQuarterly,balanceSheetHistory,balanceSheetHistoryQuarterly,calendarEvents";
+        "summaryDetail,financialData,defaultKeyStatistics,incomeStatementHistory,incomeStatementHistoryQuarterly,earningsHistory,earningsTrend,cashflowStatementHistory,cashflowStatementHistoryQuarterly,balanceSheetHistory,balanceSheetHistoryQuarterly,calendarEvents";
     private static readonly string[] RequestedModules = Modules.Split(',');
 
     private readonly IYahooRequestCoordinator _yahooRequestCoordinator;
@@ -462,6 +462,58 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 GetOptionalString(summaryDetail, "currency")
                 ?? GetOptionalString(financialData, "financialCurrency")
                 ?? GetOptionalString(defaultKeyStatistics, "financialCurrency");
+
+            // financialData carries trailing figures in financialCurrency. Only use
+            // them as a fallback when that currency is compatible with Snapshot.Currency;
+            // never convert or silently relabel a different reporting currency.
+            var financialDataCurrency = GetOptionalString(financialData, "financialCurrency");
+            var canUseFinancialDataSnapshotValues =
+                string.IsNullOrWhiteSpace(financialDataCurrency) ||
+                string.IsNullOrWhiteSpace(snapshotCurrency) ||
+                financialDataCurrency.Equals(snapshotCurrency, StringComparison.OrdinalIgnoreCase);
+            var financialDataRevenue = canUseFinancialDataSnapshotValues
+                ? GetRawDecimal(financialData, "totalRevenue")
+                : null;
+            var financialDataEbitda = canUseFinancialDataSnapshotValues
+                ? GetRawDecimal(financialData, "ebitda")
+                : null;
+            var financialDataFreeCashFlow = canUseFinancialDataSnapshotValues
+                ? GetRawDecimal(financialData, "freeCashflow")
+                : null;
+            if (!canUseFinancialDataSnapshotValues &&
+                (GetRawDecimal(financialData, "totalRevenue").HasValue ||
+                 GetRawDecimal(financialData, "ebitda").HasValue ||
+                 GetRawDecimal(financialData, "freecashflow").HasValue))
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals financialData indicators omitted for {Symbol}: snapshotCurrency={SnapshotCurrency} financialCurrency={FinancialCurrency}; no currency conversion is applied.",
+                    SanitizeForLog(symbol),
+                    snapshotCurrency ?? "none",
+                    financialDataCurrency ?? "none");
+            }
+
+            if (revenueTtm.HasValue && financialDataRevenue.HasValue && revenueTtm.Value != financialDataRevenue.Value)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals financialData totalRevenue differs from calculated TTM for {Symbol}; calculated TTM is preserved.",
+                    SanitizeForLog(symbol));
+            }
+            if (ebitdaTtm.HasValue && financialDataEbitda.HasValue && ebitdaTtm.Value != financialDataEbitda.Value)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals financialData ebitda differs from calculated TTM for {Symbol}; calculated TTM is preserved.",
+                    SanitizeForLog(symbol));
+            }
+            if (freeCashFlowTtm.HasValue && financialDataFreeCashFlow.HasValue && freeCashFlowTtm.Value != financialDataFreeCashFlow.Value)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals financialData freeCashflow differs from calculated TTM for {Symbol}; calculated TTM is preserved.",
+                    SanitizeForLog(symbol));
+            }
+
+            revenueTtm ??= financialDataRevenue;
+            ebitdaTtm ??= financialDataEbitda;
+            freeCashFlowTtm ??= financialDataFreeCashFlow;
             var useBalanceSheetForSnapshot =
                 !string.IsNullOrWhiteSpace(snapshotCurrency) &&
                 latestBalancePeriod is not null &&
@@ -712,8 +764,6 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistoryQuarterly", "incomeStatementHistory"), PeriodType.Quarterly, fetchedAtUtc);
         MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistory", "balanceSheetStatements"), PeriodType.Annual, fetchedAtUtc);
         MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistoryQuarterly", "balanceSheetStatements"), PeriodType.Quarterly, fetchedAtUtc);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatement", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc);
         MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistory", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc);
         MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistoryQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc);
 
@@ -1085,7 +1135,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         statuses["financialData"] = AssessFlatModule(
             result,
             "financialData",
-            module => HasAnyRawDecimal(module, "totalDebt", "totalCash", "freeCashflow", "ebitda"),
+            module => HasAnyRawDecimal(module, "totalDebt", "totalCash", "totalRevenue", "freeCashflow", "ebitda"),
             module => HasAllRawDecimals(module, "totalDebt", "totalCash"));
 
         statuses["incomeStatementHistory"] = AssessStatementModule(
@@ -1112,18 +1162,6 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             "balanceSheetStatements",
             IsUsefulBalanceSheetEntry,
             IsCompleteBalanceSheetEntry);
-        statuses["cashflowStatement"] = AssessStatementModule(
-            result,
-            "cashflowStatement",
-            "cashflowStatements",
-            IsUsefulCashFlowEntry,
-            IsCompleteCashFlowEntry);
-        statuses["cashflowStatementQuarterly"] = AssessStatementModule(
-            result,
-            "cashflowStatementQuarterly",
-            "cashflowStatements",
-            IsUsefulCashFlowEntry,
-            IsCompleteCashFlowEntry);
         statuses["cashflowStatementHistory"] = AssessStatementModule(
             result,
             "cashflowStatementHistory",
@@ -1170,8 +1208,6 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             legacyHasBalanceSheetData ||
             YahooFundamentalsModuleReport.IsUsableStatus(timeseriesResult.Status);
         var hasCashFlowData =
-            YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatement"]) ||
-            YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementQuarterly"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementHistory"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementHistoryQuarterly"]);
         var hasEarningsData =
