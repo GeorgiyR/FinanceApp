@@ -1143,6 +1143,138 @@ public class YahooFundamentalsServiceTests
         Assert.Null(result.Snapshot.FreeCashFlowTtm);
     }
 
+    [Theory]
+    [InlineData("EUR", "EUR", true)]
+    [InlineData("USD", "USD", true)]
+    [InlineData("EUR", "USD", false)]
+    [InlineData("USD", "EUR", false)]
+    [InlineData("EUR", null, false)]
+    [InlineData("EUR", "", false)]
+    [InlineData(null, "USD", true)]
+    [InlineData("", "USD", true)]
+    [InlineData(null, null, true)]
+    public void FinancialDataIndicators_AreAppliedOnlyForCompatibleCurrencies(
+        string? financialDataCurrency,
+        string? snapshotCurrency,
+        bool expected)
+    {
+        var (revenueTtm, ebitdaTtm, freeCashFlowTtm) =
+            YahooFundamentalsService.ApplyFinancialDataCurrencyCompatibility(
+                financialDataCurrency,
+                snapshotCurrency,
+                1000m,
+                300m,
+                120m);
+
+        if (expected)
+        {
+            Assert.Equal(1000m, revenueTtm);
+            Assert.Equal(300m, ebitdaTtm);
+            Assert.Equal(120m, freeCashFlowTtm);
+        }
+        else
+        {
+            Assert.Null(revenueTtm);
+            Assert.Null(ebitdaTtm);
+            Assert.Null(freeCashFlowTtm);
+        }
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FinancialDataKnownCurrencyAndEmptySnapshotCurrency_DoesNotMixValues()
+    {
+        const string financialData =
+            """{"totalDebt":{"raw":100},"totalCash":{"raw":50},"totalRevenue":{"raw":1000},"ebitda":{"raw":300},"freeCashflow":{"raw":120},"financialCurrency":"EUR"}""";
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            summaryDetail: """{"marketCap":{"raw":1000},"currency":""}""",
+            financialData: financialData,
+            incomeQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.True(string.IsNullOrEmpty(result.Snapshot!.Currency));
+        Assert.Null(result.Snapshot.RevenueTtm);
+        Assert.Null(result.Snapshot.EbitdaTtm);
+        Assert.Null(result.Snapshot.FreeCashFlowTtm);
+        Assert.Equal(100m, result.Snapshot.TotalDebt);
+        Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FinancialDataMatchingEurCurrency_MapsFallbackIndicators()
+    {
+        const string financialData =
+            """{"totalDebt":{"raw":100},"totalCash":{"raw":50},"totalRevenue":{"raw":1000},"ebitda":{"raw":300},"freeCashflow":{"raw":120},"financialCurrency":"EUR"}""";
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            summaryDetail: """{"marketCap":{"raw":1000},"trailingPE":{"raw":20},"currency":"EUR"}""",
+            financialData: financialData,
+            incomeQuarterly: null,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal("EUR", result.Snapshot!.Currency);
+        Assert.Equal(1000m, result.Snapshot.RevenueTtm);
+        Assert.Equal(300m, result.Snapshot.EbitdaTtm);
+        Assert.Equal(120m, result.Snapshot.FreeCashFlowTtm);
+        Assert.Equal(100m, result.Snapshot.TotalDebt);
+        Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FinancialDataWithoutCurrency_UsesExistingSnapshotCurrencyBehavior()
+    {
+        const string financialData =
+            """{"totalDebt":{"raw":100},"totalCash":{"raw":50},"totalRevenue":{"raw":1234.5},"ebitda":{"raw":321.5},"freeCashflow":{"raw":111.25}}""";
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            financialData: financialData,
+            incomeQuarterly: null,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal("USD", result.Snapshot!.Currency);
+        Assert.Equal(1234.5m, result.Snapshot.RevenueTtm);
+        Assert.Equal(321.5m, result.Snapshot.EbitdaTtm);
+        Assert.Equal(111.25m, result.Snapshot.FreeCashFlowTtm);
+        Assert.Equal(100m, result.Snapshot.TotalDebt);
+        Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FinancialDataEurCurrencyWithMissingSummaryCurrency_KeepsSnapshotCurrencyFallback()
+    {
+        const string financialData =
+            """{"totalDebt":{"raw":100},"totalCash":{"raw":50},"totalRevenue":{"raw":1000},"ebitda":{"raw":300},"freeCashflow":{"raw":120},"financialCurrency":"EUR"}""";
+
+        var result = await GetFundamentalsAsync(BuildCorePayload(
+            summaryDetail: """{"marketCap":{"raw":1000}}""",
+            financialData: financialData,
+            incomeQuarterly: null,
+            balanceQuarterly: null,
+            cashflowQuarterly: null,
+            earningsHistory: null,
+            calendarEvents: null));
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal("EUR", result.Snapshot!.Currency);
+        Assert.Equal(1000m, result.Snapshot.RevenueTtm);
+        Assert.Equal(300m, result.Snapshot.EbitdaTtm);
+        Assert.Equal(120m, result.Snapshot.FreeCashFlowTtm);
+    }
+
     [Fact]
     public async Task GetFundamentalsAsync_CalculatedTtmTakesPrecedenceOverConflictingFinancialData()
     {
