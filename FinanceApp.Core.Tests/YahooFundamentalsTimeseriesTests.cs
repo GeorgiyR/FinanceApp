@@ -400,7 +400,7 @@ public class YahooFundamentalsTimeseriesTests
     {
         var legacy = BuildLegacyPayload(
             summaryDetail: """{"marketCap":{"raw":1000},"trailingPE":{"raw":20},"currency":"USD"}""",
-            financialData: """{"totalDebt":{"raw":12345},"totalCash":{"raw":50},"financialCurrency":"EUR"}""",
+            financialData: """{"totalDebt":{"raw":12345},"totalCash":{"raw":50},"totalRevenue":{"raw":999},"ebitda":{"raw":888},"freecashflow":{"raw":777},"financialCurrency":"EUR"}""",
             incomeQuarterly: """{"incomeStatementHistory":[{"endDate":{"raw":1790726400},"currencyCode":"EUR","totalRevenue":{"raw":100},"operatingIncome":{"raw":20},"netIncome":{"raw":10}}]}""");
         var coordinator = new StubYahooRequestCoordinator();
         coordinator.Enqueue(HttpStatusCode.OK, legacy);
@@ -417,6 +417,10 @@ public class YahooFundamentalsTimeseriesTests
         Assert.Null(snapshot.TotalAssets); // timeseries periods are in EUR, Snapshot.Currency is USD
         Assert.Null(snapshot.TotalLiabilities);
         Assert.Equal(12345m, snapshot.TotalDebt); // financialData snapshot value not replaced by timeseries
+        Assert.Null(snapshot.RevenueTtm); // EUR financialData indicators are not mixed into USD snapshot
+        Assert.Null(snapshot.EbitdaTtm);
+        Assert.Null(snapshot.FreeCashFlowTtm);
+        Assert.Contains(compiler.Messages, message => message.Contains("financialData indicators omitted", StringComparison.Ordinal));
         Assert.All(snapshot.Periods, period => Assert.Equal("EUR", period.ReportedCurrency));
         Assert.Equal(9, snapshot.Periods.Count);
 
@@ -1047,7 +1051,7 @@ public class YahooFundamentalsTimeseriesTests
         AddModule(modules, "defaultKeyStatistics", defaultKeyStatistics);
         AddModule(modules, "incomeStatementHistoryQuarterly", incomeQuarterly);
         AddModule(modules, "balanceSheetHistoryQuarterly", balanceQuarterly);
-        AddModule(modules, "cashflowStatementQuarterly", cashflowQuarterly);
+        AddModule(modules, "cashflowStatementHistoryQuarterly", cashflowQuarterly);
         AddModule(modules, "incomeStatementHistory", incomeAnnual);
         AddModule(modules, "earningsHistory", earningsHistory);
 
