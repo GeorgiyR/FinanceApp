@@ -206,6 +206,7 @@ public class FundamentalsServiceTests
         Assert.NotNull(first.WarningMessage);
         Assert.NotNull(first.Snapshot);
         Assert.Equal(111m, first.Snapshot!.MarketCap);
+        Assert.Equal(DateTime.UnixEpoch, first.Snapshot.FetchedAtUtc);
 
         var second = await service.GetFundamentalsAsync(1);
         Assert.Equal(2, callCount);
@@ -1454,10 +1455,10 @@ public class FundamentalsServiceTests
             x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 9, 30));
         Assert.Equal(90m, addedQuarter.Revenue);
         Assert.Equal(17m, addedQuarter.FreeCashFlow);
-        Assert.True(addedQuarter.FetchedAtUtc <= originalFetchedAtUtc);
+        Assert.Equal(originalFetchedAtUtc, addedQuarter.FetchedAtUtc);
         Assert.Contains(persisted.Periods, x =>
             x.PeriodType == PeriodType.Annual && x.PeriodEndDate == new DateTime(2025, 12, 31) && x.Revenue == 300m);
-        Assert.All(persisted.Periods, period => Assert.True(period.FetchedAtUtc <= originalFetchedAtUtc));
+        Assert.All(persisted.Periods, period => Assert.Equal(originalFetchedAtUtc, period.FetchedAtUtc));
 
         Assert.Equal(3, persisted.EarningsEvents.Count);
         var updatedEvent = persisted.EarningsEvents.Single(x => x.FiscalPeriod == "2026-06-30");
@@ -1467,10 +1468,10 @@ public class FundamentalsServiceTests
         var addedEvent = persisted.EarningsEvents.Single(x => x.FiscalPeriod == "2026-12-31");
         Assert.Equal(new DateTime(2027, 2, 1), addedEvent.ReportDate);
         Assert.Equal(1.5m, addedEvent.EpsEstimate);
-        Assert.True(addedEvent.FetchedAtUtc <= originalFetchedAtUtc);
+        Assert.Equal(originalFetchedAtUtc, addedEvent.FetchedAtUtc);
         Assert.All(persisted.EarningsEvents, earningsEvent =>
-            Assert.True(earningsEvent.FetchedAtUtc <= originalFetchedAtUtc));
-        Assert.True(persisted.EarningsEvents.Max(x => x.FetchedAtUtc) <= originalFetchedAtUtc);
+            Assert.Equal(originalFetchedAtUtc, earningsEvent.FetchedAtUtc));
+        Assert.Equal(originalFetchedAtUtc, persisted.EarningsEvents.Max(x => x.FetchedAtUtc));
     }
 
     [Fact]
@@ -1678,9 +1679,9 @@ public class FundamentalsServiceTests
         Assert.Equal(3, persisted.EarningsEvents.Count);
         Assert.Single(persisted.EarningsEvents, x => x.FiscalPeriod == "2026-12-31");
         Assert.Equal(originalFetchedAtUtc, persisted.FetchedAtUtc);
-        Assert.All(persisted.Periods, period => Assert.True(period.FetchedAtUtc <= originalFetchedAtUtc));
+        Assert.All(persisted.Periods, period => Assert.Equal(originalFetchedAtUtc, period.FetchedAtUtc));
         Assert.All(persisted.EarningsEvents, earningsEvent =>
-            Assert.True(earningsEvent.FetchedAtUtc <= originalFetchedAtUtc));
+            Assert.Equal(originalFetchedAtUtc, earningsEvent.FetchedAtUtc));
     }
 
     [Fact]
@@ -1739,8 +1740,9 @@ public class FundamentalsServiceTests
 
         Assert.Equal(FundamentalsState.Stale, first.State);
         Assert.Equal(fiveHoursAgoUtc, afterPartial.FetchedAtUtc);
-        Assert.Contains(afterPartial.EarningsEvents, x => x.FiscalPeriod == "2026-12-31");
-        Assert.True(afterPartial.EarningsEvents.Max(x => x.FetchedAtUtc) <= fiveHoursAgoUtc);
+        var addedEvent = Assert.Single(afterPartial.EarningsEvents, x => x.FiscalPeriod == "2026-12-31");
+        Assert.Equal(fiveHoursAgoUtc, addedEvent.FetchedAtUtc);
+        Assert.Equal(fiveHoursAgoUtc, afterPartial.EarningsEvents.Max(x => x.FetchedAtUtc));
 
         var second = await service.GetFundamentalsAsync(1);
 
