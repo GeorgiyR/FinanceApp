@@ -414,6 +414,8 @@ public class YahooFundamentalsTimeseriesTests
         Assert.True(result.IsComplete);
         var snapshot = result.Snapshot!;
         Assert.Equal("USD", snapshot.Currency); // existing summaryDetail currency semantics preserved
+        Assert.Null(snapshot.TotalAssets); // timeseries periods are in EUR, Snapshot.Currency is USD
+        Assert.Null(snapshot.TotalLiabilities);
         Assert.Equal(12345m, snapshot.TotalDebt); // financialData snapshot value not replaced by timeseries
         Assert.All(snapshot.Periods, period => Assert.Equal("EUR", period.ReportedCurrency));
         Assert.Equal(9, snapshot.Periods.Count);
@@ -422,6 +424,8 @@ public class YahooFundamentalsTimeseriesTests
             period.PeriodType == PeriodType.Quarterly &&
             period.PeriodEndDate == new DateTime(2026, 9, 30));
         Assert.Equal(10588000000m, latestQuarter.TotalDebt);
+        Assert.NotNull(latestQuarter.TotalAssets);
+        Assert.NotNull(latestQuarter.TotalLiabilities);
         Assert.Equal(100m, latestQuarter.Revenue);
     }
 
@@ -453,7 +457,7 @@ public class YahooFundamentalsTimeseriesTests
     [InlineData(403)]
     [InlineData(429)]
     [InlineData(500)]
-    public async Task GetFundamentalsAsync_TimeseriesHttpFailure_PreservesLegacyResultButIsIncomplete(int statusCode)
+    public async Task GetFundamentalsAsync_TimeseriesHttpFailure_PreservesLegacyResultAndLegacyBalanceAvailability(int statusCode)
     {
         var legacy = BuildLegacyPayload(
             balanceQuarterly: """{"balanceSheetStatements":[{"endDate":{"raw":1780185600},"currencyCode":"USD","totalAssets":{"raw":500},"totalLiab":{"raw":200},"totalDebt":{"raw":30}}]}""");
@@ -466,9 +470,9 @@ public class YahooFundamentalsTimeseriesTests
         var result = await service.GetFundamentalsAsync("STX");
 
         Assert.True(result.IsSuccess);
-        Assert.False(result.IsComplete);
+        Assert.True(result.IsComplete);
         Assert.Equal(YahooFundamentalsModuleStatus.Failed, result.ModuleReport!.GetStatus("balanceSheetTimeseries"));
-        Assert.False(result.ModuleReport.HasBalanceSheetData);
+        Assert.True(result.ModuleReport.HasBalanceSheetData);
         Assert.Equal(500m, result.Snapshot!.TotalAssets);
         Assert.Equal(200m, result.Snapshot.TotalLiabilities);
         Assert.Equal(111m, result.Snapshot.TotalDebt);
@@ -495,8 +499,11 @@ public class YahooFundamentalsTimeseriesTests
 
             Assert.True(result.IsSuccess);
             Assert.False(result.IsComplete);
+            Assert.False(result.ModuleReport!.HasBalanceSheetData);
             Assert.Equal(111m, result.Snapshot!.TotalDebt);
-            Assert.Equal(YahooFundamentalsModuleStatus.Failed, result.ModuleReport!.GetStatus("balanceSheetTimeseries"));
+            Assert.Null(result.Snapshot.TotalAssets);
+            Assert.Null(result.Snapshot.TotalLiabilities);
+            Assert.Equal(YahooFundamentalsModuleStatus.Failed, result.ModuleReport.GetStatus("balanceSheetTimeseries"));
             Assert.Contains(logger.Messages, message => message.Contains("legacy fundamentals data preserved", StringComparison.Ordinal));
         }
     }
@@ -506,7 +513,7 @@ public class YahooFundamentalsTimeseriesTests
     [InlineData("""{"timeseries":{"error":{"code":"InternalError"},"result":[]}}""")]
     [InlineData("""{"timeseries":{}}""")]
     [InlineData("""{"timeseries":{"result":null}}""")]
-    public async Task GetFundamentalsAsync_InvalidTimeseriesPayload_PreservesLegacyButIsIncomplete(string timeseriesPayload)
+    public async Task GetFundamentalsAsync_InvalidTimeseriesPayload_PreservesLegacyAndLegacyBalanceAvailability(string timeseriesPayload)
     {
         var legacy = BuildLegacyPayload(
             balanceQuarterly: """{"balanceSheetStatements":[{"endDate":{"raw":1780185600},"currencyCode":"USD","totalAssets":{"raw":500},"totalLiab":{"raw":200}}]}""");
@@ -518,9 +525,245 @@ public class YahooFundamentalsTimeseriesTests
         var result = await service.GetFundamentalsAsync("STX");
 
         Assert.True(result.IsSuccess);
-        Assert.False(result.IsComplete);
+        Assert.True(result.IsComplete);
+        Assert.True(result.ModuleReport!.HasBalanceSheetData);
         Assert.Equal(500m, result.Snapshot!.TotalAssets);
-        Assert.Equal(YahooFundamentalsModuleStatus.Failed, result.ModuleReport!.GetStatus("balanceSheetTimeseries"));
+        Assert.Equal(YahooFundamentalsModuleStatus.Failed, result.ModuleReport.GetStatus("balanceSheetTimeseries"));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_MatchingSnapshotAndBalanceCurrency_PopulatesAggregates()
+    {
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, BuildLegacyPayload());
+        coordinator.Enqueue(HttpStatusCode.OK, BuildQuarterlyTimeseries(700m, 350m, "USD", "2026-09-30"));
+        var service = CreateService(coordinator, new ListLogger<YahooFundamentalsService>(), new FixedTimeProvider(FixedNow));
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("USD", result.Snapshot!.Currency);
+        Assert.Equal(700m, result.Snapshot.TotalAssets);
+        Assert.Equal(350m, result.Snapshot.TotalLiabilities);
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport!.GetStatus("balanceSheetTimeseries"));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_MissingSnapshotCurrency_LeavesSnapshotBalanceAggregatesNull()
+    {
+        var legacy = BuildLegacyPayload(
+            summaryDetail: """{"marketCap":{"raw":1000},"trailingPE":{"raw":20}}""",
+            financialData: """{"totalDebt":{"raw":111},"totalCash":{"raw":50}}""",
+            defaultKeyStatistics: """{"enterpriseValue":{"raw":900},"priceToBook":{"raw":3}}""");
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, legacy);
+        coordinator.Enqueue(HttpStatusCode.OK, BuildQuarterlyTimeseries(700m, 350m, "USD", "2026-09-30"));
+        var service = CreateService(coordinator, new ListLogger<YahooFundamentalsService>(), new FixedTimeProvider(FixedNow));
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Snapshot!.Currency);
+        Assert.Null(result.Snapshot.TotalAssets);
+        Assert.Null(result.Snapshot.TotalLiabilities);
+        var period = Assert.Single(result.Snapshot.Periods, x =>
+            x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 9, 30));
+        Assert.Equal("USD", period.ReportedCurrency);
+        Assert.Equal(700m, period.TotalAssets);
+        Assert.Equal(350m, period.TotalLiabilities);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_MissingOneSnapshotBalanceValue_DoesNotSubstituteZero()
+    {
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, BuildLegacyPayload());
+        coordinator.Enqueue(HttpStatusCode.OK, BuildQuarterlyTimeseries(assets: 700m, liabilities: null, "USD", "2026-09-30"));
+        var service = CreateService(coordinator, new ListLogger<YahooFundamentalsService>(), new FixedTimeProvider(FixedNow));
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("USD", result.Snapshot!.Currency);
+        Assert.Equal(700m, result.Snapshot.TotalAssets);
+        Assert.Null(result.Snapshot.TotalLiabilities);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_TimeseriesAvailableWithLegacyBalance_PreservesLegacyAvailabilityAndUsesLatestBalance()
+    {
+        var legacy = BuildLegacyPayload(
+            balanceQuarterly: """{"balanceSheetStatements":[{"endDate":{"raw":1780185600},"currencyCode":"USD","totalAssets":{"raw":500},"totalLiab":{"raw":200}}]}""");
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, legacy);
+        coordinator.Enqueue(HttpStatusCode.OK, BuildQuarterlyTimeseries(700m, 350m, "USD", "2026-09-30"));
+        var service = CreateService(coordinator, new ListLogger<YahooFundamentalsService>(), new FixedTimeProvider(FixedNow));
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.True(result.ModuleReport!.HasBalanceSheetData);
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport.GetStatus("balanceSheetTimeseries"));
+        Assert.Equal(700m, result.Snapshot!.TotalAssets);
+        Assert.Equal(350m, result.Snapshot.TotalLiabilities);
+        Assert.Contains(result.Snapshot.Periods, period => period.TotalAssets == 500m && period.TotalLiabilities == 200m);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_TimeseriesEmptyWithLegacyBalance_UsesLegacyFallback()
+    {
+        var legacy = BuildLegacyPayload(
+            balanceQuarterly: """{"balanceSheetStatements":[{"endDate":{"raw":1780185600},"currencyCode":"USD","totalAssets":{"raw":500},"totalLiab":{"raw":200}}]}""");
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, legacy);
+        coordinator.Enqueue(HttpStatusCode.OK, """{"timeseries":{"result":[],"error":null}}""");
+        var service = CreateService(coordinator, new ListLogger<YahooFundamentalsService>(), new FixedTimeProvider(FixedNow));
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.True(result.ModuleReport!.HasBalanceSheetData);
+        Assert.Equal(YahooFundamentalsModuleStatus.Empty, result.ModuleReport.GetStatus("balanceSheetTimeseries"));
+        Assert.Equal(500m, result.Snapshot!.TotalAssets);
+        Assert.Equal(200m, result.Snapshot.TotalLiabilities);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_TimeseriesFailedWithoutLegacyBalance_HasNoBalanceSheetData()
+    {
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, BuildLegacyPayload());
+        coordinator.Enqueue(HttpStatusCode.InternalServerError, "{}");
+        var service = CreateService(coordinator, new ListLogger<YahooFundamentalsService>(), new FixedTimeProvider(FixedNow));
+
+        var result = await service.GetFundamentalsAsync("STX");
+
+        Assert.True(result.IsSuccess);
+        Assert.False(result.IsComplete);
+        Assert.False(result.ModuleReport!.HasBalanceSheetData);
+        Assert.Equal(YahooFundamentalsModuleStatus.Failed, result.ModuleReport.GetStatus("balanceSheetTimeseries"));
+        Assert.Null(result.Snapshot!.TotalAssets);
+        Assert.Null(result.Snapshot.TotalLiabilities);
+    }
+
+    [Theory]
+    [InlineData("AAPL", "USD", 4, 5)]
+    [InlineData("MSFT", "USD", 4, 5)]
+    [InlineData("STX", "USD", 4, 5)]
+    [InlineData("SAP", "EUR", 4, 5)]
+    [InlineData("KO", "USD", 4, 5)]
+    [InlineData("JPM", "USD", 4, 5)]
+    public async Task GetFundamentalsAsync_RealFixtures_PreserveBalancePeriodsAndSnapshotCurrencyConsistency(
+        string symbol,
+        string currency,
+        int expectedAnnualCount,
+        int expectedQuarterlyCount)
+    {
+        var legacy = BuildLegacyPayload(
+            summaryDetail: """{"marketCap":{"raw":1000},"trailingPE":{"raw":20},"currency":"USD"}""",
+            financialData: "{\"totalDebt\":{\"raw\":111},\"totalCash\":{\"raw\":50},\"financialCurrency\":\"" + currency + "\"}",
+            incomeQuarterly: "{\"incomeStatementHistory\":[{\"endDate\":{\"raw\":1790726400},\"currencyCode\":\"" + currency +
+                             "\",\"totalRevenue\":{\"raw\":100},\"operatingIncome\":{\"raw\":20},\"netIncome\":{\"raw\":10}}]}");
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, legacy);
+        coordinator.Enqueue(HttpStatusCode.OK, LoadFixture(symbol));
+        var service = CreateService(coordinator, new ListLogger<YahooFundamentalsService>(), new FixedTimeProvider(FixedNow));
+
+        var result = await service.GetFundamentalsAsync(symbol);
+
+        Assert.True(result.IsSuccess);
+        Assert.True(result.IsComplete);
+        Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport!.GetStatus("balanceSheetTimeseries"));
+        var snapshot = result.Snapshot!;
+        Assert.Equal("USD", snapshot.Currency);
+        Assert.Equal(expectedAnnualCount, snapshot.Periods.Count(x => x.PeriodType == PeriodType.Annual));
+        Assert.Equal(expectedQuarterlyCount, snapshot.Periods.Count(x => x.PeriodType == PeriodType.Quarterly));
+        Assert.All(snapshot.Periods, period => Assert.Equal(currency, period.ReportedCurrency));
+
+        var latestBalancePeriod = YahooFundamentalsService.SelectLatestBalancePeriod(snapshot.Periods)!;
+        Assert.Equal(currency, latestBalancePeriod.ReportedCurrency);
+        if (currency == "USD")
+        {
+            Assert.Equal(latestBalancePeriod.TotalAssets, snapshot.TotalAssets);
+            Assert.Equal(latestBalancePeriod.TotalLiabilities, snapshot.TotalLiabilities);
+        }
+        else
+        {
+            Assert.Null(snapshot.TotalAssets);
+            Assert.Null(snapshot.TotalLiabilities);
+            Assert.NotNull(latestBalancePeriod.TotalAssets);
+            Assert.NotNull(latestBalancePeriod.TotalLiabilities);
+        }
+
+        Assert.Equal(111m, snapshot.TotalDebt);
+    }
+
+    [Fact]
+    public async Task EndToEnd_FailedTimeseriesWithLegacyBalanceButIncompleteOtherModules_ReturnsStaleAndKeepsFetchedAt()
+    {
+        var firstNow = new DateTimeOffset(2026, 12, 27, 8, 0, 0, TimeSpan.Zero);
+        var originalFetchedAt = firstNow.AddDays(-2).UtcDateTime;
+        var timeProvider = new MutableTimeProvider(firstNow);
+        await using var context = CreateContext();
+        context.Stocks.Add(new Stock
+        {
+            Id = 79,
+            Ticker = "STX",
+            Exchange = StockExchanges.Nyse,
+            Name = "Seagate",
+            CommonName = "Seagate"
+        });
+        context.FundamentalsSnapshots.Add(new CompanyFundamentalsSnapshot
+        {
+            StockId = 79,
+            SourceSymbol = "STX",
+            MarketCap = 100m,
+            TotalDebt = 10m,
+            RevenueTtm = 10m,
+            NetIncomeTtm = 1m,
+            EbitdaTtm = 2m,
+            OperatingIncomeTtm = 1m,
+            FreeCashFlowTtm = 3m,
+            TotalAssets = 400m,
+            TotalLiabilities = 150m,
+            Currency = "USD",
+            Source = "Yahoo Finance",
+            AsOfDate = originalFetchedAt.Date,
+            FetchedAtUtc = originalFetchedAt
+        });
+        await context.SaveChangesAsync();
+
+        var legacy = BuildLegacyPayload(
+            incomeQuarterly: null,
+            balanceQuarterly: """{"balanceSheetStatements":[{"endDate":{"raw":1780185600},"currencyCode":"USD","totalAssets":{"raw":500},"totalLiab":{"raw":200},"totalDebt":{"raw":30}}]}""");
+        var coordinator = new StubYahooRequestCoordinator();
+        coordinator.Enqueue(HttpStatusCode.OK, legacy);
+        coordinator.Enqueue(HttpStatusCode.InternalServerError, "{}");
+        var sessions = new StubYahooSessionService(
+            YahooSessionAcquisitionResult.Success(new YahooSession("A1=session", "crumb", firstNow.AddMinutes(30))));
+        var yahooService = CreateService(coordinator, sessions, new ListLogger<YahooFundamentalsService>(), timeProvider);
+        var fundamentalsService = new FundamentalsService(
+            context,
+            yahooService,
+            Options.Create(new YahooFinanceOptions
+            {
+                FundamentalsCacheDuration = TimeSpan.FromHours(24),
+                EarningsCacheDuration = TimeSpan.FromHours(6)
+            }),
+            timeProvider,
+            new ListLogger<FundamentalsService>());
+
+        var result = await fundamentalsService.RefreshFundamentalsAsync(79);
+
+        Assert.Equal(FundamentalsState.Stale, result.State);
+        Assert.NotNull(result.WarningMessage);
+        var persisted = await context.FundamentalsSnapshots
+            .Include(x => x.Periods)
+            .SingleAsync(x => x.StockId == 79);
+        Assert.Equal(originalFetchedAt, persisted.FetchedAtUtc);
+        Assert.Contains(persisted.Periods, period => period.TotalAssets == 500m && period.TotalLiabilities == 200m);
     }
 
     [Fact]
@@ -680,6 +923,105 @@ public class YahooFundamentalsTimeseriesTests
             period.TotalAssets.HasValue);
         Assert.Equal(100m, second.Snapshot.RevenueTtm);
         Assert.Equal(22m, second.Snapshot.FreeCashFlowTtm);
+    }
+
+    [Fact]
+    public void SelectLatestBalancePeriod_AnnualNewerThanQuarterly_SelectsAnnual()
+    {
+        var annual = BalancePeriod(PeriodType.Annual, new DateTime(2026, 12, 31), assets: 900m);
+        var quarterly = BalancePeriod(PeriodType.Quarterly, new DateTime(2025, 12, 31), assets: 100m);
+
+        var selected = YahooFundamentalsService.SelectLatestBalancePeriod([quarterly, annual]);
+
+        Assert.Same(annual, selected);
+    }
+
+    [Fact]
+    public void SelectLatestBalancePeriod_QuarterlyNewerThanAnnual_SelectsQuarterly()
+    {
+        var quarterly = BalancePeriod(PeriodType.Quarterly, new DateTime(2026, 3, 31), assets: 300m);
+        var annual = BalancePeriod(PeriodType.Annual, new DateTime(2025, 12, 31), assets: 100m);
+
+        var selected = YahooFundamentalsService.SelectLatestBalancePeriod([annual, quarterly]);
+
+        Assert.Same(quarterly, selected);
+    }
+
+    [Fact]
+    public void SelectLatestBalancePeriod_SameDate_PrefersQuarterly()
+    {
+        var annual = BalancePeriod(PeriodType.Annual, new DateTime(2025, 12, 31), assets: 100m);
+        var quarterly = BalancePeriod(PeriodType.Quarterly, new DateTime(2025, 12, 31), assets: 200m);
+
+        var selected = YahooFundamentalsService.SelectLatestBalancePeriod([annual, quarterly]);
+
+        Assert.Same(quarterly, selected);
+    }
+
+    [Fact]
+    public void SelectLatestBalancePeriod_NewerPeriodWithoutBalanceValues_IsIgnored()
+    {
+        var annualWithValues = BalancePeriod(PeriodType.Annual, new DateTime(2025, 12, 31), assets: 100m);
+        var newerQuarterlyWithoutValues = BalancePeriod(
+            PeriodType.Quarterly,
+            new DateTime(2026, 12, 31),
+            totalDebt: 50m);
+
+        var selected = YahooFundamentalsService.SelectLatestBalancePeriod([newerQuarterlyWithoutValues, annualWithValues]);
+
+        Assert.Same(annualWithValues, selected);
+    }
+
+    [Fact]
+    public void SelectLatestBalancePeriod_AllPeriodsWithoutBalanceValues_ReturnsNull()
+    {
+        var quarterly = BalancePeriod(PeriodType.Quarterly, new DateTime(2026, 9, 30), totalDebt: 50m);
+        var annual = BalancePeriod(PeriodType.Annual, new DateTime(2025, 12, 31), totalDebt: 40m);
+
+        var selected = YahooFundamentalsService.SelectLatestBalancePeriod([quarterly, annual]);
+
+        Assert.Null(selected);
+    }
+
+    private static FinancialPeriod BalancePeriod(
+        PeriodType periodType,
+        DateTime periodEndDate,
+        decimal? assets = null,
+        decimal? liabilities = null,
+        decimal? totalDebt = null) =>
+        new()
+        {
+            PeriodType = periodType,
+            PeriodEndDate = periodEndDate,
+            TotalAssets = assets,
+            TotalLiabilities = liabilities,
+            TotalDebt = totalDebt
+        };
+
+    private static string BuildQuarterlyTimeseries(
+        decimal? assets,
+        decimal? liabilities,
+        string currency = "USD",
+        string asOfDate = "2026-09-30")
+    {
+        var entries = new List<string>();
+        if (assets.HasValue)
+        {
+            entries.Add(
+                "{\"meta\":{\"type\":[\"quarterlyTotalAssets\"]},\"quarterlyTotalAssets\":[{\"asOfDate\":\"" +
+                asOfDate + "\",\"periodType\":\"3M\",\"currencyCode\":\"" + currency +
+                "\",\"reportedValue\":{\"raw\":" + assets.Value.ToString(CultureInfo.InvariantCulture) + "}}]}");
+        }
+
+        if (liabilities.HasValue)
+        {
+            entries.Add(
+                "{\"meta\":{\"type\":[\"quarterlyTotalLiabilitiesNetMinorityInterest\"]},\"quarterlyTotalLiabilitiesNetMinorityInterest\":[{\"asOfDate\":\"" +
+                asOfDate + "\",\"periodType\":\"3M\",\"currencyCode\":\"" + currency +
+                "\",\"reportedValue\":{\"raw\":" + liabilities.Value.ToString(CultureInfo.InvariantCulture) + "}}]}");
+        }
+
+        return "{\"timeseries\":{\"error\":null,\"result\":[" + string.Join(",", entries) + "]}}";
     }
 
     private static string LoadFixture(string symbol) =>
