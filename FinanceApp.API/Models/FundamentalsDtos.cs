@@ -52,6 +52,8 @@ public sealed class FinancialPeriodDto
     public decimal? TotalDebt { get; init; }
     public decimal? TotalAssets { get; init; }
     public decimal? TotalLiabilities { get; init; }
+    public decimal? OperatingCashFlow { get; init; }
+    public decimal? CapitalExpenditures { get; init; }
     public decimal? FreeCashFlow { get; init; }
     public string Source { get; init; } = "Yahoo Finance";
     public DateTime? AsOfDate { get; init; }
