@@ -516,6 +516,160 @@ public class YahooFundamentalsCashFlowIntegrationTests
         Assert.Equal(14m, snapshot.FreeCashFlowTtm);
     }
 
+    // D. FCF TTM currency scope regressions (task 4.5.2.1).
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FourLatestUsdQuartersAndOlderEurQuarter_CalculatesTtm()
+    {
+        var timeseries = Timeseries(CashFlowEntries(
+            "quarterly",
+            CashFlowPeriod("2025-09-30", currency: "EUR", fcf: 999m),
+            CashFlowPeriod("2025-12-31", currency: "USD", fcf: 10m),
+            CashFlowPeriod("2026-03-31", currency: "USD", fcf: 20m),
+            CashFlowPeriod("2026-06-30", currency: "USD", fcf: 30m),
+            CashFlowPeriod("2026-09-30", currency: "USD", fcf: 40m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Equal(100m, snapshot.FreeCashFlowTtm);
+        Assert.Equal("EUR", PeriodAt(snapshot, "2025-09-30").ReportedCurrency);
+        Assert.Equal(999m, PeriodAt(snapshot, "2025-09-30").FreeCashFlow);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FourLatestUsdQuartersAndOlderEurAnnual_CalculatesTtm()
+    {
+        var timeseries = Timeseries(
+            CashFlowEntries(
+                "quarterly",
+                CashFlowPeriod("2025-12-31", fcf: 10m),
+                CashFlowPeriod("2026-03-31", fcf: 20m),
+                CashFlowPeriod("2026-06-30", fcf: 30m),
+                CashFlowPeriod("2026-09-30", fcf: 40m)),
+            CashFlowEntries(
+                "annual",
+                CashFlowPeriod("2024-12-31", currency: "EUR", fcf: 555m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(100m, result.Snapshot!.FreeCashFlowTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_OneUsedEurQuarterAmongUsdQuarters_DoesNotCalculateTtm()
+    {
+        var logger = new ListLogger<YahooFundamentalsService>();
+        var timeseries = Timeseries(CashFlowEntries(
+            "quarterly",
+            CashFlowPeriod("2025-12-31", fcf: 10m),
+            CashFlowPeriod("2026-03-31", currency: "EUR", fcf: 20m),
+            CashFlowPeriod("2026-06-30", fcf: 30m),
+            CashFlowPeriod("2026-09-30", fcf: 40m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries, logger);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Snapshot!.FreeCashFlowTtm);
+        Assert.Contains(logger.Messages, message =>
+            message.Contains("FCF TTM omitted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_AllEurQuartersWithUsdSnapshot_DoesNotCalculateTtm()
+    {
+        var timeseries = Timeseries(CashFlowEntries(
+            "quarterly",
+            CashFlowPeriod("2025-12-31", currency: "EUR", fcf: 10m),
+            CashFlowPeriod("2026-03-31", currency: "EUR", fcf: 20m),
+            CashFlowPeriod("2026-06-30", currency: "EUR", fcf: 30m),
+            CashFlowPeriod("2026-09-30", currency: "EUR", fcf: 40m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Equal("USD", snapshot.Currency);
+        Assert.Null(snapshot.FreeCashFlowTtm);
+        Assert.All(snapshot.Periods, period => Assert.Equal("EUR", period.ReportedCurrency));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_EurAnnualFallbackWithUsdSnapshot_DoesNotCalculateTtm()
+    {
+        var logger = new ListLogger<YahooFundamentalsService>();
+        var timeseries = Timeseries(CashFlowEntries(
+            "annual",
+            CashFlowPeriod("2026-03-31", currency: "EUR", fcf: 77m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries, logger);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Equal("USD", snapshot.Currency);
+        Assert.Null(snapshot.FreeCashFlowTtm);
+        Assert.Contains(logger.Messages, message =>
+            message.Contains("FCF TTM omitted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_UsdAnnualFallbackWithOlderEurPeriod_CalculatesTtm()
+    {
+        var logger = new ListLogger<YahooFundamentalsService>();
+        var timeseries = Timeseries(
+            CashFlowEntries(
+                "annual",
+                CashFlowPeriod("2025-03-31", currency: "EUR", fcf: 555m),
+                CashFlowPeriod("2026-03-31", currency: "USD", fcf: 77m)),
+            CashFlowEntries(
+                "quarterly",
+                CashFlowPeriod("2025-09-30", currency: "EUR", fcf: 999m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries, logger);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(77m, result.Snapshot!.FreeCashFlowTtm);
+        Assert.DoesNotContain(logger.Messages, message =>
+            message.Contains("FCF TTM omitted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FourConsecutiveUsdQuartersWithoutOlderPeriods_CalculatesTtm()
+    {
+        var timeseries = Timeseries(CashFlowEntries(
+            "quarterly",
+            CashFlowPeriod("2025-12-31", fcf: 15m),
+            CashFlowPeriod("2026-03-31", fcf: 25m),
+            CashFlowPeriod("2026-06-30", fcf: 35m),
+            CashFlowPeriod("2026-09-30", fcf: 45m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Equal(4, snapshot.Periods.Count);
+        Assert.Equal(120m, snapshot.FreeCashFlowTtm);
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_FewerThanFourQuartersWithoutAnnualFallback_DoesNotCalculateTtm()
+    {
+        var timeseries = Timeseries(CashFlowEntries(
+            "quarterly",
+            CashFlowPeriod("2026-03-31", fcf: 10m),
+            CashFlowPeriod("2026-06-30", fcf: 20m),
+            CashFlowPeriod("2026-09-30", fcf: 30m)));
+
+        var result = await GetFundamentalsAsync(BuildLegacyPayload(), timeseries);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Equal(3, snapshot.Periods.Count);
+        Assert.Null(snapshot.FreeCashFlowTtm);
+    }
+
     // Legacy quoteSummary cashflow module: FCF never substitutes a missing component with zero.
 
     [Theory]
