@@ -57,7 +57,12 @@
                 @if (rows.Count == 0) { <div class="fundamentals-empty">Нет финансовых периодов</div> }
                 else
                 {
-                    <div class="fundamentals-table-wrap"><table class="fundamentals-table"><thead><tr><th>@L.T("table.period")</th><th>@L.T("table.revenue")</th><th>@L.T("table.operatingIncome")</th><th>@L.T("table.netIncome")</th><th>@L.T("table.ebitda")</th><th>@L.T("table.operatingCashFlow")</th><th>@L.T("table.capex")</th><th>@L.T("table.fcf")</th></tr></thead><tbody>
+                    <div class="fundamentals-table-wrap"><table class="fundamentals-table">
+                    <thead>
+                        <tr><th rowspan="2">@L.T("table.period")</th><th colspan="4" class="fundamentals-group">@L.T("table.incomeStatement")</th><th colspan="3" class="fundamentals-group">@L.T("table.cashFlow")</th></tr>
+                        <tr><th>@L.T("table.revenue")</th><th>@L.T("table.operatingIncome")</th><th>@L.T("table.netIncome")</th><th>@L.T("table.ebitda")</th><th>@L.T("table.operatingCashFlow")</th><th>@L.T("table.capex")</th><th>@L.T("table.fcf")</th></tr>
+                    </thead>
+                    <tbody>
                     @foreach (var row in rows) { <tr><td>@(row.PeriodEndDate?.ToString("dd.MM.yyyy") ?? "—")</td><td>@Financial(row.Revenue, row.ReportedCurrency)</td><td>@Financial(row.OperatingIncome, row.ReportedCurrency)</td><td>@Financial(row.NetIncome, row.ReportedCurrency)</td><td>@Financial(row.Ebitda, row.ReportedCurrency)</td><td>@Financial(row.OperatingCashFlow, row.ReportedCurrency)</td><td>@Financial(row.CapitalExpenditures, row.ReportedCurrency)</td><td>@Financial(row.FreeCashFlow, row.ReportedCurrency)</td></tr> }
                     </tbody></table></div>
                 }
@@ -65,7 +70,12 @@
             else if (_data.EarningsEvents.Count == 0) { <div class="fundamentals-empty">Нет событий earnings</div> }
             else
             {
-                <div class="fundamentals-table-wrap"><table class="fundamentals-table"><thead><tr><th>@L.T("table.reportDate")</th><th>@L.T("table.periodEnd")</th><th>@L.T("table.status")</th><th>@L.T("table.period")</th><th>@L.T("table.epsEst")</th><th>@L.T("table.epsRep")</th><th>@L.T("table.revEst")</th><th>@L.T("table.revRep")</th></tr></thead><tbody>
+                <div class="fundamentals-table-wrap"><table class="fundamentals-table">
+                <thead>
+                    <tr><th rowspan="2">@L.T("table.reportDate")</th><th rowspan="2">@L.T("table.periodEnd")</th><th rowspan="2">@L.T("table.status")</th><th rowspan="2">@L.T("table.period")</th><th colspan="2" class="fundamentals-group">@L.T("table.eps")</th><th colspan="2" class="fundamentals-group">@L.T("table.revenue")</th></tr>
+                    <tr><th>@L.T("table.epsEst")</th><th>@L.T("table.epsRep")</th><th>@L.T("table.revEst")</th><th>@L.T("table.revRep")</th></tr>
+                </thead>
+                <tbody>
                 @foreach (var item in _data.EarningsEvents.OrderByDescending(e => e.ReportDate ?? e.FiscalPeriodEnd)) { <tr><td>@(item.ReportDate?.ToString("dd.MM.yyyy") ?? "—")</td><td>@(item.FiscalPeriodEnd?.ToString("dd.MM.yyyy") ?? "—")</td><td>@item.DateStatus</td><td>@(item.FiscalPeriod ?? "—")</td><td>@Number(item.EpsEstimate, 4)</td><td>@Number(item.EpsReported, 4)</td><td>@Financial(item.RevenueEstimate, null)</td><td>@Financial(item.RevenueReported, null)</td></tr> }
                 </tbody></table></div>
             }
