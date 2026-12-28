@@ -344,6 +344,8 @@ export interface FinancialPeriodDto {
   totalDebt: number | null;
   totalAssets: number | null;
   totalLiabilities: number | null;
+  operatingCashFlow: number | null;
+  capitalExpenditures: number | null;
   freeCashFlow: number | null;
   source: string;
   asOfDate: string | null;

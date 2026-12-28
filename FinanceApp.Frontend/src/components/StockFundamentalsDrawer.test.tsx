@@ -23,6 +23,12 @@ describe('StockFundamentalsDrawer helpers', () => {
     expect(formatCompactFinancialValue(15_000_000)).toBe('15.0M');
   });
 
+  it('distinguishes zero from missing values and preserves negative signs', () => {
+    expect(formatCompactFinancialValue(0)).toBe('0');
+    expect(formatCompactFinancialValue(0, 'USD')).toBe('0 USD');
+    expect(formatCompactFinancialValue(-9_041_000_000, 'USD')).toBe('-9.0B USD');
+  });
+
   it('returns correct earnings status badges', () => {
     expect(getEarningsStatusBadgeProps('Estimated')).toEqual({ color: 'gold', text: 'Ожидаемая' });
     expect(getEarningsStatusBadgeProps('Confirmed')).toEqual({ color: 'green', text: 'Подтверждённая' });

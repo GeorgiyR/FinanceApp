@@ -140,6 +140,20 @@ const FINANCIAL_COLUMNS = [
     render: (value: number | null, record: FinancialPeriodDto) => formatCompactFinancialValue(value, record.reportedCurrency),
   },
   {
+    title: 'Опер. денежный поток',
+    dataIndex: 'operatingCashFlow',
+    key: 'operatingCashFlow',
+    align: 'right' as const,
+    render: (value: number | null, record: FinancialPeriodDto) => formatCompactFinancialValue(value, record.reportedCurrency),
+  },
+  {
+    title: 'CapEx',
+    dataIndex: 'capitalExpenditures',
+    key: 'capitalExpenditures',
+    align: 'right' as const,
+    render: (value: number | null, record: FinancialPeriodDto) => formatCompactFinancialValue(value, record.reportedCurrency),
+  },
+  {
     title: 'FCF',
     dataIndex: 'freeCashFlow',
     key: 'freeCashFlow',
