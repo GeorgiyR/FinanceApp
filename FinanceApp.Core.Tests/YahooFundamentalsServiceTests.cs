@@ -1001,7 +1001,8 @@ public class YahooFundamentalsServiceTests
 
         if (expectedStatus == YahooFundamentalsModuleStatus.PartialData)
         {
-            Assert.Contains(result.Snapshot!.Periods, period => period.FreeCashFlow == 30m);
+            Assert.Contains(result.Snapshot!.Periods, period =>
+                period.OperatingCashFlow == 30m && period.FreeCashFlow is null);
         }
         else if (expectedStatus == YahooFundamentalsModuleStatus.Available)
         {
