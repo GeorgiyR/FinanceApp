@@ -22,6 +22,8 @@ public class EarningsEvent
     public decimal? EpsReported { get; set; }
     public decimal? RevenueEstimate { get; set; }
     public decimal? RevenueReported { get; set; }
+    /// <summary>Currency of monetary earnings fields (RevenueEstimate, RevenueReported).</summary>
+    public string? ReportedCurrency { get; set; }
     /// <summary>Fiscal year label, e.g. "4Q2024".</summary>
     public string? FiscalPeriod { get; set; }
     public string Source { get; set; } = "Yahoo Finance";

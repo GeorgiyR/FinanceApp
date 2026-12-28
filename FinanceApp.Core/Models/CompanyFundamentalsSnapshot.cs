@@ -29,7 +29,15 @@ public class CompanyFundamentalsSnapshot
     public decimal? ForwardPeRatio { get; set; }
     public decimal? PbRatio { get; set; }
     public decimal? DividendYield { get; set; }
+    /// <summary>
+    /// Deprecated legacy snapshot currency kept for backward compatibility.
+    /// New code should use <see cref="QuoteCurrency"/> and <see cref="FinancialCurrency"/>.
+    /// </summary>
     public string? Currency { get; set; }
+    /// <summary>Currency of market/quote metrics (e.g. MarketCap, EnterpriseValue).</summary>
+    public string? QuoteCurrency { get; set; }
+    /// <summary>Currency of reported financial fundamentals.</summary>
+    public string? FinancialCurrency { get; set; }
     /// <summary>Provider that supplied this data (e.g. "Yahoo Finance").</summary>
     public string Source { get; set; } = "Yahoo Finance";
     /// <summary>Provider's as-of date for the data.</summary>
