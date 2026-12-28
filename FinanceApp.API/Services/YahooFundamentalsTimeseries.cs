@@ -21,21 +21,45 @@ internal sealed class YahooBalanceSheetTimeseriesResult
     public YahooBalanceSheetTimeseriesResult(
         IReadOnlyList<YahooBalanceSheetPeriod> periods,
         YahooFundamentalsModuleStatus status,
+        YahooFundamentalsModuleStatus balanceSheetStatus,
+        YahooFundamentalsModuleStatus cashFlowStatus,
         string? errorMessage = null)
     {
         Periods = periods;
         Status = status;
+        BalanceSheetStatus = balanceSheetStatus;
+        CashFlowStatus = cashFlowStatus;
         ErrorMessage = errorMessage;
     }
 
     public IReadOnlyList<YahooBalanceSheetPeriod> Periods { get; }
 
+    /// <summary>
+    /// Combined response status retained for diagnostics. Balance Sheet completeness
+    /// is evaluated separately through <see cref="BalanceSheetStatus"/> and
+    /// <see cref="HasBalanceSheetData"/>.
+    /// </summary>
     public YahooFundamentalsModuleStatus Status { get; }
+
+    public YahooFundamentalsModuleStatus BalanceSheetStatus { get; }
+
+    public YahooFundamentalsModuleStatus CashFlowStatus { get; }
+
+    public bool HasBalanceSheetData =>
+        Periods.Any(x => x.TotalAssets.HasValue || x.TotalLiabilities.HasValue || x.TotalDebt.HasValue);
+
+    public bool HasCashFlowData =>
+        Periods.Any(x => x.OperatingCashFlow.HasValue || x.CapitalExpenditures.HasValue || x.FreeCashFlow.HasValue);
 
     public string? ErrorMessage { get; }
 
     public static YahooBalanceSheetTimeseriesResult Failure(string errorMessage) =>
-        new(Array.Empty<YahooBalanceSheetPeriod>(), YahooFundamentalsModuleStatus.Failed, errorMessage);
+        new(
+            Array.Empty<YahooBalanceSheetPeriod>(),
+            YahooFundamentalsModuleStatus.Failed,
+            YahooFundamentalsModuleStatus.Failed,
+            YahooFundamentalsModuleStatus.Failed,
+            errorMessage);
 }
 
 internal static class YahooFundamentalsTimeseries
@@ -136,13 +160,32 @@ internal static class YahooFundamentalsTimeseriesParser
             var accumulators = new Dictionary<PeriodKey, PeriodAccumulator>();
             var recognizedTypeSeen = false;
             var malformedEntrySeen = false;
+            var recognizedBalanceSheetTypeSeen = false;
+            var recognizedCashFlowTypeSeen = false;
+            var malformedBalanceSheetEntrySeen = false;
+            var malformedCashFlowEntrySeen = false;
+            var malformedUnclassifiedEntrySeen = false;
             var hadResultItems = resultArray.GetArrayLength() > 0;
+
+            void MarkMalformed(TimeseriesField field)
+            {
+                malformedEntrySeen = true;
+                if (IsCashFlowField(field))
+                {
+                    malformedCashFlowEntrySeen = true;
+                }
+                else
+                {
+                    malformedBalanceSheetEntrySeen = true;
+                }
+            }
 
             foreach (var item in resultArray.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object)
                 {
                     malformedEntrySeen = true;
+                    malformedUnclassifiedEntrySeen = true;
                     logger.LogWarning("Yahoo fundamentals-timeseries ignored a non-object result item for {Symbol}.", safeSymbol);
                     continue;
                 }
@@ -151,6 +194,7 @@ internal static class YahooFundamentalsTimeseriesParser
                 if (missingMetaType)
                 {
                     malformedEntrySeen = true;
+                    malformedUnclassifiedEntrySeen = true;
                     logger.LogWarning("Yahoo fundamentals-timeseries result item has no meta.type for {Symbol}.", safeSymbol);
                     continue;
                 }
@@ -172,6 +216,15 @@ internal static class YahooFundamentalsTimeseriesParser
                     }
 
                     recognizedTypeSeen = true;
+                    if (IsCashFlowField(mapping.Field))
+                    {
+                        recognizedCashFlowTypeSeen = true;
+                    }
+                    else
+                    {
+                        recognizedBalanceSheetTypeSeen = true;
+                    }
+
                     if (!item.TryGetProperty(typeName, out var values) ||
                         values.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
                     {
@@ -180,7 +233,7 @@ internal static class YahooFundamentalsTimeseriesParser
 
                     if (values.ValueKind != JsonValueKind.Array)
                     {
-                        malformedEntrySeen = true;
+                        MarkMalformed(mapping.Field);
                         logger.LogWarning(
                             "Yahoo fundamentals-timeseries type {TypeName} is not an array for {Symbol}.",
                             SanitizeToken(typeName),
@@ -194,7 +247,7 @@ internal static class YahooFundamentalsTimeseriesParser
                         var currentIndex = entryIndex++;
                         if (entry.ValueKind != JsonValueKind.Object)
                         {
-                            malformedEntrySeen = true;
+                            MarkMalformed(mapping.Field);
                             logger.LogWarning(
                                 "Yahoo fundamentals-timeseries ignored a non-object entry for {TypeName} and {Symbol}.",
                                 SanitizeToken(typeName),
@@ -204,7 +257,7 @@ internal static class YahooFundamentalsTimeseriesParser
 
                         if (!TryReadAsOfDate(entry, out var periodEndDate))
                         {
-                            malformedEntrySeen = true;
+                            MarkMalformed(mapping.Field);
                             logger.LogWarning(
                                 "Yahoo fundamentals-timeseries ignored an entry with an invalid asOfDate for {TypeName} and {Symbol}.",
                                 SanitizeToken(typeName),
@@ -214,7 +267,7 @@ internal static class YahooFundamentalsTimeseriesParser
 
                         if (HasTimestampMismatch(timestamps, currentIndex, periodEndDate))
                         {
-                            malformedEntrySeen = true;
+                            MarkMalformed(mapping.Field);
                             logger.LogWarning(
                                 "Yahoo fundamentals-timeseries ignored {TypeName} for {Symbol} on {PeriodEndDate:yyyy-MM-dd}: timestamp disagrees with asOfDate.",
                                 SanitizeToken(typeName),
@@ -226,7 +279,7 @@ internal static class YahooFundamentalsTimeseriesParser
                         if (!TryReadPeriodType(entry, out var reportedPeriodType) ||
                             !reportedPeriodType.Equals(mapping.ExpectedPeriodType, StringComparison.OrdinalIgnoreCase))
                         {
-                            malformedEntrySeen = true;
+                            MarkMalformed(mapping.Field);
                             logger.LogWarning(
                                 "Yahoo fundamentals-timeseries ignored an entry with an unexpected periodType for {TypeName} and {Symbol} on {PeriodEndDate:yyyy-MM-dd}.",
                                 SanitizeToken(typeName),
@@ -239,7 +292,7 @@ internal static class YahooFundamentalsTimeseriesParser
                         {
                             if (rawWasMalformed)
                             {
-                                malformedEntrySeen = true;
+                                MarkMalformed(mapping.Field);
                                 logger.LogWarning(
                                     "Yahoo fundamentals-timeseries ignored a non-numeric reportedValue.raw for {TypeName} and {Symbol} on {PeriodEndDate:yyyy-MM-dd}.",
                                     SanitizeToken(typeName),
@@ -252,7 +305,7 @@ internal static class YahooFundamentalsTimeseriesParser
 
                         if (!TryReadCurrency(entry, out var currency))
                         {
-                            malformedEntrySeen = true;
+                            MarkMalformed(mapping.Field);
                             logger.LogWarning(
                                 "Yahoo fundamentals-timeseries ignored {TypeName} for {Symbol} on {PeriodEndDate:yyyy-MM-dd}: currencyCode is missing.",
                                 SanitizeToken(typeName),
@@ -388,8 +441,71 @@ internal static class YahooFundamentalsTimeseriesParser
                     : YahooFundamentalsModuleStatus.Empty;
             }
 
-            return new YahooBalanceSheetTimeseriesResult(periods, status);
+            var hasBalanceSheetValues = periods.Any(x =>
+                x.TotalAssets.HasValue ||
+                x.TotalLiabilities.HasValue ||
+                x.TotalDebt.HasValue);
+            var hasCompleteBalanceSheetValue = periods.Any(x =>
+                x.TotalAssets.HasValue &&
+                x.TotalLiabilities.HasValue);
+            var balanceSheetStatus = ResolveCategoryStatus(
+                hasBalanceSheetValues,
+                hasCompleteBalanceSheetValue,
+                recognizedBalanceSheetTypeSeen,
+                malformedBalanceSheetEntrySeen || malformedUnclassifiedEntrySeen,
+                hadResultItems);
+
+            var hasCashFlowValues = periods.Any(x =>
+                x.OperatingCashFlow.HasValue ||
+                x.CapitalExpenditures.HasValue ||
+                x.FreeCashFlow.HasValue);
+            var hasCompleteCashFlowValue = periods.Any(x =>
+                x.FreeCashFlow.HasValue ||
+                (x.OperatingCashFlow.HasValue && x.CapitalExpenditures.HasValue));
+            var cashFlowStatus = ResolveCategoryStatus(
+                hasCashFlowValues,
+                hasCompleteCashFlowValue,
+                recognizedCashFlowTypeSeen,
+                malformedCashFlowEntrySeen || malformedUnclassifiedEntrySeen,
+                hadResultItems);
+
+            return new YahooBalanceSheetTimeseriesResult(
+                periods,
+                status,
+                balanceSheetStatus,
+                cashFlowStatus);
         }
+    }
+
+    private static YahooFundamentalsModuleStatus ResolveCategoryStatus(
+        bool hasAnyValue,
+        bool hasCompleteValue,
+        bool recognizedTypeSeen,
+        bool malformedEntrySeen,
+        bool hadResultItems)
+    {
+        if (hasAnyValue)
+        {
+            return hasCompleteValue
+                ? YahooFundamentalsModuleStatus.Available
+                : YahooFundamentalsModuleStatus.PartialData;
+        }
+
+        if (!hadResultItems)
+        {
+            return YahooFundamentalsModuleStatus.Empty;
+        }
+
+        if (!recognizedTypeSeen)
+        {
+            return malformedEntrySeen
+                ? YahooFundamentalsModuleStatus.Failed
+                : YahooFundamentalsModuleStatus.Missing;
+        }
+
+        return malformedEntrySeen
+            ? YahooFundamentalsModuleStatus.Failed
+            : YahooFundamentalsModuleStatus.Empty;
     }
 
     private static List<string> GetTypeNames(JsonElement item, out bool missingMetaType)

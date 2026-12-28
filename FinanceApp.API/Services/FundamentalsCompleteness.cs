@@ -96,7 +96,10 @@ public static class FundamentalsCompleteness
             period.TotalDebt.HasValue);
 
     public static bool HasCashFlowData(CompanyFundamentalsSnapshot snapshot) =>
-        snapshot.Periods.Any(period => period.FreeCashFlow.HasValue);
+        snapshot.Periods.Any(period =>
+            period.OperatingCashFlow.HasValue ||
+            period.CapitalExpenditures.HasValue ||
+            period.FreeCashFlow.HasValue);
 
     public static bool HasEarningsData(CompanyFundamentalsSnapshot snapshot) =>
         snapshot.EarningsEvents.Any(earningsEvent =>

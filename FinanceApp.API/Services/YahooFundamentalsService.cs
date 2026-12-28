@@ -271,10 +271,17 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             }
 
             var parsed = YahooFundamentalsTimeseriesParser.Parse(response.Content, safeSymbol, _logger);
-            if (parsed.Status == YahooFundamentalsModuleStatus.Failed)
+            if (parsed.BalanceSheetStatus == YahooFundamentalsModuleStatus.Failed)
             {
                 _logger.LogWarning(
                     "Yahoo fundamentals-timeseries returned unusable Balance Sheet data for {Symbol}; legacy fundamentals data preserved.",
+                    safeSymbol);
+            }
+
+            if (parsed.CashFlowStatus == YahooFundamentalsModuleStatus.Failed)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries returned unusable Cash Flow data for {Symbol}; Balance Sheet data is preserved.",
                     safeSymbol);
             }
 
@@ -608,7 +615,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         DateTime fetchedAtUtc,
         string safeSymbol)
     {
-        if (timeseriesPeriods.Count == 0)
+        var balanceSheetProviderPeriods = timeseriesPeriods
+            .Where(x =>
+                x.TotalAssets.HasValue ||
+                x.TotalLiabilities.HasValue ||
+                x.TotalDebt.HasValue)
+            .ToList();
+        if (balanceSheetProviderPeriods.Count == 0)
         {
             return legacyPeriods.ToList();
         }
@@ -619,7 +632,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 x => CreatePeriodKey(x.PeriodType, x.PeriodEndDate!.Value.Date),
                 StringComparer.Ordinal);
 
-        foreach (var providerPeriod in timeseriesPeriods)
+        foreach (var providerPeriod in balanceSheetProviderPeriods)
         {
             var key = CreatePeriodKey(providerPeriod.PeriodType, providerPeriod.PeriodEndDate.Date);
             if (!periodMap.TryGetValue(key, out var existing))
@@ -1138,7 +1151,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             statuses[moduleName] = YahooFundamentalsModuleStatus.Missing;
         }
 
-        statuses["balanceSheetTimeseries"] = timeseriesResult.Status;
+        statuses["balanceSheetTimeseries"] = timeseriesResult.BalanceSheetStatus;
+        statuses["cashFlowTimeseries"] = timeseriesResult.CashFlowStatus;
 
         statuses["summaryDetail"] = AssessFlatModule(
             result,
@@ -1224,10 +1238,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["balanceSheetHistoryQuarterly"]);
         var hasBalanceSheetData =
             legacyHasBalanceSheetData ||
-            YahooFundamentalsModuleReport.IsUsableStatus(timeseriesResult.Status);
-        var hasCashFlowData =
+            timeseriesResult.HasBalanceSheetData;
+        var legacyHasCashFlowData =
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementHistory"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["cashflowStatementHistoryQuarterly"]);
+        var hasCashFlowData =
+            legacyHasCashFlowData ||
+            timeseriesResult.HasCashFlowData;
         var hasEarningsData =
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["earningsHistory"]) ||
             YahooFundamentalsModuleReport.IsUsableStatus(statuses["earningsTrend"]) ||
