@@ -874,6 +874,8 @@ public class AppDbContext : DbContext
             entity.HasIndex(x => x.StockId).IsUnique();
             entity.Property(x => x.SourceSymbol).HasMaxLength(32);
             entity.Property(x => x.Currency).HasMaxLength(8);
+            entity.Property(x => x.QuoteCurrency).HasMaxLength(8);
+            entity.Property(x => x.FinancialCurrency).HasMaxLength(8);
             entity.Property(x => x.Source).HasMaxLength(64).HasDefaultValue("Yahoo Finance");
             entity.HasOne(x => x.Stock)
                 .WithMany()
@@ -940,6 +942,7 @@ public class AppDbContext : DbContext
         {
             entity.HasIndex(x => new { x.SnapshotId, x.ReportDate, x.FiscalPeriod }).IsUnique();
             entity.Property(x => x.DateStatus).HasConversion<string>().HasMaxLength(16).HasDefaultValue(EarningsDateStatus.Unknown);
+            entity.Property(x => x.ReportedCurrency).HasMaxLength(8);
             entity.Property(x => x.FiscalPeriod).HasMaxLength(32);
             entity.Property(x => x.Source).HasMaxLength(64).HasDefaultValue("Yahoo Finance");
             entity.HasOne(x => x.Snapshot)

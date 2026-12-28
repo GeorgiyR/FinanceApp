@@ -294,6 +294,10 @@ namespace FinanceApp.Data.Migrations
                     b.Property<DateTime>("FetchedAtUtc")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<string>("FinancialCurrency")
+                        .HasMaxLength(8)
+                        .HasColumnType("varchar(8)");
+
                     b.Property<decimal?>("ForwardPeRatio")
                         .HasColumnType("decimal(18,4)");
 
@@ -314,6 +318,10 @@ namespace FinanceApp.Data.Migrations
 
                     b.Property<decimal?>("PeRatio")
                         .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("QuoteCurrency")
+                        .HasMaxLength(8)
+                        .HasColumnType("varchar(8)");
 
                     b.Property<decimal?>("RevenueTtm")
                         .HasColumnType("decimal(28,2)");
@@ -418,6 +426,10 @@ namespace FinanceApp.Data.Migrations
 
                     b.Property<DateTime?>("ReportDateEnd")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ReportedCurrency")
+                        .HasMaxLength(8)
+                        .HasColumnType("varchar(8)");
 
                     b.Property<decimal?>("RevenueEstimate")
                         .HasColumnType("decimal(28,2)");
