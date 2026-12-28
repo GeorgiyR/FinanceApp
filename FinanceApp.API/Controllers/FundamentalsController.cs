@@ -122,6 +122,8 @@ public class FundamentalsController : ControllerBase
                         TotalDebt = x.TotalDebt,
                         TotalAssets = x.TotalAssets,
                         TotalLiabilities = x.TotalLiabilities,
+                        OperatingCashFlow = x.OperatingCashFlow,
+                        CapitalExpenditures = x.CapitalExpenditures,
                         FreeCashFlow = x.FreeCashFlow,
                         Source = x.Source,
                         AsOfDate = x.AsOfDate,
