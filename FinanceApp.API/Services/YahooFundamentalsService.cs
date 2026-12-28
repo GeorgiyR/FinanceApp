@@ -835,20 +835,25 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             return null;
         }
 
-        if (cashFlowPeriods.Any(period =>
-                !IsPeriodCurrencyCompatibleWithSnapshot(period.ReportedCurrency, snapshotCurrency)))
+        var quarterlyTtm = TtmCalculator.CalculateQuarterly(
+            cashFlowPeriods,
+            x => x.FreeCashFlow,
+            fetchedAtUtc);
+        if (quarterlyTtm.HasValue)
         {
-            _logger.LogWarning(
-                "Yahoo fundamentals FCF TTM omitted for {Symbol}: Cash Flow periods have a currency incompatible with snapshotCurrency={SnapshotCurrency}; no currency conversion is applied.",
-                safeSymbol,
-                snapshotCurrency ?? "none");
-            return null;
-        }
+            // Only the four quarters that actually form the TTM are subject to the
+            // currency check; older periods must not block the calculation.
+            var latestQuarters = TtmCalculator.GetLatestConsecutiveQuarters(cashFlowPeriods);
+            if (latestQuarters.Any(period =>
+                    !IsPeriodCurrencyCompatibleWithSnapshot(period.ReportedCurrency, snapshotCurrency)))
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals FCF TTM omitted for {Symbol}: Cash Flow periods have a currency incompatible with snapshotCurrency={SnapshotCurrency}; no currency conversion is applied.",
+                    safeSymbol,
+                    snapshotCurrency ?? "none");
+                return null;
+            }
 
-        var latestQuarters = TtmCalculator.GetLatestConsecutiveQuarters(cashFlowPeriods);
-        if (latestQuarters.Count == TtmCalculator.RequiredQuarterCount &&
-            latestQuarters.All(period => period.FreeCashFlow.HasValue))
-        {
             var distinctCurrencies = latestQuarters
                 .Select(period => NormalizeCurrency(period.ReportedCurrency))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -860,9 +865,76 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     safeSymbol);
                 return null;
             }
+
+            return quarterlyTtm;
         }
 
-        return TtmCalculator.Calculate(cashFlowPeriods, x => x.FreeCashFlow, fetchedAtUtc);
+        var annualTtm = TtmCalculator.Calculate(
+            cashFlowPeriods,
+            x => x.FreeCashFlow,
+            fetchedAtUtc);
+        if (!annualTtm.HasValue)
+        {
+            return null;
+        }
+
+        // Annual fallback validates only the period actually selected by TtmCalculator;
+        // earlier periods in another currency do not participate in the TTM.
+        var selectedAnnualPeriods = FindSelectedAnnualPeriods(cashFlowPeriods, fetchedAtUtc);
+        if (selectedAnnualPeriods is null)
+        {
+            return null;
+        }
+
+        if (selectedAnnualPeriods.Any(period =>
+                !IsPeriodCurrencyCompatibleWithSnapshot(period.ReportedCurrency, snapshotCurrency)))
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals FCF TTM omitted for {Symbol}: Cash Flow periods have a currency incompatible with snapshotCurrency={SnapshotCurrency}; no currency conversion is applied.",
+                safeSymbol,
+                snapshotCurrency ?? "none");
+            return null;
+        }
+
+        return annualTtm;
+    }
+
+    private static IReadOnlyList<FinancialPeriod>? FindSelectedAnnualPeriods(
+        IReadOnlyList<FinancialPeriod> cashFlowPeriods,
+        DateTime fetchedAtUtc)
+    {
+        var annualEndDates = cashFlowPeriods
+            .Where(period => period.PeriodType == PeriodType.Annual && period.PeriodEndDate.HasValue)
+            .Select(period => period.PeriodEndDate!.Value.Date)
+            .Distinct()
+            .OrderByDescending(date => date)
+            .ToList();
+
+        foreach (var annualEndDate in annualEndDates)
+        {
+            // Probe TtmCalculator with a single annual group so its own selection and
+            // validation rules determine which annual period is actually used.
+            var candidatePeriods = cashFlowPeriods
+                .Where(period =>
+                    period.PeriodType != PeriodType.Annual ||
+                    period.PeriodEndDate.HasValue &&
+                    period.PeriodEndDate.Value.Date == annualEndDate)
+                .ToList();
+
+            if (!TtmCalculator.Calculate(candidatePeriods, x => x.FreeCashFlow, fetchedAtUtc).HasValue)
+            {
+                continue;
+            }
+
+            return candidatePeriods
+                .Where(period =>
+                    period.PeriodType == PeriodType.Annual &&
+                    period.PeriodEndDate.HasValue &&
+                    period.PeriodEndDate.Value.Date == annualEndDate)
+                .ToList();
+        }
+
+        return null;
     }
 
     private static string NormalizeCurrency(string? currency) =>
