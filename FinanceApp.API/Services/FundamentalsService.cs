@@ -251,6 +251,13 @@ public sealed class FundamentalsService : IFundamentalsService
         CancellationToken ct)
     {
         providerSnapshot.StockId = stockId;
+        foreach (var period in providerSnapshot.Periods)
+        {
+            if (!period.FreeCashFlow.HasValue)
+            {
+                period.FreeCashFlow = ResolveProviderFreeCashFlow(period);
+            }
+        }
 
         if (existing is null)
         {
@@ -288,7 +295,15 @@ public sealed class FundamentalsService : IFundamentalsService
         existing.NetIncomeTtm = providerSnapshot.NetIncomeTtm ?? existing.NetIncomeTtm;
         existing.EbitdaTtm = providerSnapshot.EbitdaTtm ?? existing.EbitdaTtm;
         existing.OperatingIncomeTtm = providerSnapshot.OperatingIncomeTtm ?? existing.OperatingIncomeTtm;
-        existing.FreeCashFlowTtm = providerSnapshot.FreeCashFlowTtm ?? existing.FreeCashFlowTtm;
+
+        // When the provider response carries authoritative Cash Flow periods, its FCF TTM
+        // result (including null when TTM cannot be calculated) replaces the stored value.
+        // A response without any Cash Flow data is treated as partial and preserves the
+        // previously stored FCF TTM.
+        var providerHasCashFlowData = providerSnapshot.Periods.Any(HasCashFlowIndicator);
+        existing.FreeCashFlowTtm = providerHasCashFlowData
+            ? providerSnapshot.FreeCashFlowTtm
+            : providerSnapshot.FreeCashFlowTtm ?? existing.FreeCashFlowTtm;
         existing.TotalAssets = providerSnapshot.TotalAssets ?? existing.TotalAssets;
         existing.TotalLiabilities = providerSnapshot.TotalLiabilities ?? existing.TotalLiabilities;
         existing.PeRatio = providerSnapshot.PeRatio ?? existing.PeRatio;
@@ -333,6 +348,11 @@ public sealed class FundamentalsService : IFundamentalsService
             if (!providerPeriod.PeriodEndDate.HasValue)
             {
                 continue;
+            }
+
+            if (!providerPeriod.FreeCashFlow.HasValue)
+            {
+                providerPeriod.FreeCashFlow = ResolveProviderFreeCashFlow(providerPeriod);
             }
 
             var key = (PeriodType: providerPeriod.PeriodType, PeriodEndDate: providerPeriod.PeriodEndDate.Value.Date);
@@ -424,7 +444,17 @@ public sealed class FundamentalsService : IFundamentalsService
         existing.TotalDebt = provider.TotalDebt ?? existing.TotalDebt;
         existing.TotalAssets = provider.TotalAssets ?? existing.TotalAssets;
         existing.TotalLiabilities = provider.TotalLiabilities ?? existing.TotalLiabilities;
-        existing.FreeCashFlow = provider.FreeCashFlow ?? existing.FreeCashFlow;
+
+        existing.OperatingCashFlow = provider.OperatingCashFlow ?? existing.OperatingCashFlow;
+        existing.CapitalExpenditures = provider.CapitalExpenditures ?? existing.CapitalExpenditures;
+        if (HasCashFlowIndicator(provider))
+        {
+            // Any authoritative Cash Flow data for the period replaces the period FCF:
+            // direct FCF or OCF + CapEx when both are present, otherwise null. A stale
+            // stored FCF must not survive as if confirmed by an incomplete new response.
+            existing.FreeCashFlow = ResolveProviderFreeCashFlow(provider);
+        }
+
         if (!string.IsNullOrWhiteSpace(provider.Source))
         {
             existing.Source = provider.Source;
@@ -435,6 +465,26 @@ public sealed class FundamentalsService : IFundamentalsService
         {
             existing.FetchedAtUtc = provider.FetchedAtUtc;
         }
+    }
+
+    private static bool HasCashFlowIndicator(FinancialPeriod period) =>
+        period.OperatingCashFlow.HasValue ||
+        period.CapitalExpenditures.HasValue ||
+        period.FreeCashFlow.HasValue;
+
+    private static decimal? ResolveProviderFreeCashFlow(FinancialPeriod period)
+    {
+        if (period.FreeCashFlow.HasValue)
+        {
+            return period.FreeCashFlow;
+        }
+
+        if (period.OperatingCashFlow.HasValue && period.CapitalExpenditures.HasValue)
+        {
+            return period.OperatingCashFlow.Value + period.CapitalExpenditures.Value;
+        }
+
+        return null;
     }
 
     private void LogBalanceValueConflict(

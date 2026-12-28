@@ -449,16 +449,15 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             var financialData = GetModule(result, "financialData");
             var defaultKeyStatistics = GetModule(result, "defaultKeyStatistics");
 
-            // TTM/FCF are calculated from the legacy period set only. Periods that
-            // exist solely because fundamentals-timeseries supplied Balance Sheet
-            // fields must never change or null out TTM/FCF calculations.
+            // Income-statement TTM is calculated from the legacy period set only.
+            // Timeseries-only Cash Flow or Balance Sheet periods must never change or
+            // null out Revenue, Net Income, EBITDA or Operating Income TTM.
             var revenueTtm = TtmCalculator.Calculate(legacyPeriods, x => x.Revenue, fetchedAtUtc);
             var netIncomeTtm = TtmCalculator.Calculate(legacyPeriods, x => x.NetIncome, fetchedAtUtc);
             var ebitdaTtm = TtmCalculator.Calculate(legacyPeriods, x => x.Ebitda, fetchedAtUtc);
             var operatingIncomeTtm = TtmCalculator.Calculate(legacyPeriods, x => x.OperatingIncome, fetchedAtUtc);
-            var freeCashFlowTtm = TtmCalculator.Calculate(legacyPeriods, x => x.FreeCashFlow, fetchedAtUtc);
 
-            var periods = MergeBalanceSheetPeriods(
+            var periods = MergeTimeseriesPeriods(
                 legacyPeriods,
                 timeseriesResult.Periods,
                 fetchedAtUtc,
@@ -469,6 +468,15 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 GetOptionalString(summaryDetail, "currency")
                 ?? GetOptionalString(financialData, "financialCurrency")
                 ?? GetOptionalString(defaultKeyStatistics, "financialCurrency");
+
+            // FCF TTM is calculated exclusively from periods that actually carry
+            // Cash Flow indicators. Balance Sheet-only periods cannot interfere with it,
+            // and periods in an incompatible currency are never mixed into the snapshot.
+            var freeCashFlowTtm = CalculateFreeCashFlowTtm(
+                periods,
+                snapshotCurrency,
+                fetchedAtUtc,
+                SanitizeForLog(symbol));
 
             // financialData carries trailing figures in financialCurrency. Only use
             // them as a fallback when that currency is compatible with Snapshot.Currency;
@@ -609,19 +617,22 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             .ThenByDescending(x => x.PeriodType == PeriodType.Quarterly)
             .FirstOrDefault();
 
-    private List<FinancialPeriod> MergeBalanceSheetPeriods(
+    private List<FinancialPeriod> MergeTimeseriesPeriods(
         IReadOnlyList<FinancialPeriod> legacyPeriods,
         IReadOnlyList<YahooBalanceSheetPeriod> timeseriesPeriods,
         DateTime fetchedAtUtc,
         string safeSymbol)
     {
-        var balanceSheetProviderPeriods = timeseriesPeriods
+        var providerPeriods = timeseriesPeriods
             .Where(x =>
                 x.TotalAssets.HasValue ||
                 x.TotalLiabilities.HasValue ||
-                x.TotalDebt.HasValue)
+                x.TotalDebt.HasValue ||
+                x.OperatingCashFlow.HasValue ||
+                x.CapitalExpenditures.HasValue ||
+                x.FreeCashFlow.HasValue)
             .ToList();
-        if (balanceSheetProviderPeriods.Count == 0)
+        if (providerPeriods.Count == 0)
         {
             return legacyPeriods.ToList();
         }
@@ -632,7 +643,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 x => CreatePeriodKey(x.PeriodType, x.PeriodEndDate!.Value.Date),
                 StringComparer.Ordinal);
 
-        foreach (var providerPeriod in balanceSheetProviderPeriods)
+        foreach (var providerPeriod in providerPeriods)
         {
             var key = CreatePeriodKey(providerPeriod.PeriodType, providerPeriod.PeriodEndDate.Date);
             if (!periodMap.TryGetValue(key, out var existing))
@@ -645,6 +656,9 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     TotalAssets = providerPeriod.TotalAssets,
                     TotalLiabilities = providerPeriod.TotalLiabilities,
                     TotalDebt = providerPeriod.TotalDebt,
+                    OperatingCashFlow = providerPeriod.OperatingCashFlow,
+                    CapitalExpenditures = providerPeriod.CapitalExpenditures,
+                    FreeCashFlow = ResolveFreeCashFlow(providerPeriod),
                     Source = ProviderName,
                     AsOfDate = providerPeriod.PeriodEndDate.Date,
                     FetchedAtUtc = fetchedAtUtc
@@ -656,7 +670,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 !existing.ReportedCurrency.Equals(providerPeriod.Currency, StringComparison.OrdinalIgnoreCase))
             {
                 _logger.LogWarning(
-                    "Yahoo fundamentals-timeseries currency conflict for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing balance sheet values preserved.",
+                    "Yahoo fundamentals-timeseries currency conflict for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing values preserved.",
                     safeSymbol,
                     providerPeriod.PeriodType,
                     providerPeriod.PeriodEndDate,
@@ -694,6 +708,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 existingValue => existingValue.TotalDebt,
                 value => existing.TotalDebt = value,
                 providerPeriod.TotalDebt);
+            ApplyCashFlowValues(existing, providerPeriod, safeSymbol);
         }
 
         return periodMap.Values
@@ -702,6 +717,156 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             .ThenByDescending(x => x.PeriodType)
             .ToList();
     }
+
+    private void ApplyCashFlowValues(
+        FinancialPeriod existing,
+        YahooBalanceSheetPeriod providerPeriod,
+        string safeSymbol)
+    {
+        var hasProviderCashFlow =
+            providerPeriod.OperatingCashFlow.HasValue ||
+            providerPeriod.CapitalExpenditures.HasValue ||
+            providerPeriod.FreeCashFlow.HasValue;
+        if (!hasProviderCashFlow)
+        {
+            return;
+        }
+
+        if (providerPeriod.OperatingCashFlow.HasValue)
+        {
+            if (existing.OperatingCashFlow.HasValue &&
+                existing.OperatingCashFlow.Value != providerPeriod.OperatingCashFlow.Value)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries value conflict for {Symbol} {PeriodType}:{PeriodEndDate:yyyy-MM-dd} field {Field}; the provider value replaces the legacy value.",
+                    safeSymbol,
+                    providerPeriod.PeriodType,
+                    providerPeriod.PeriodEndDate,
+                    "OperatingCashFlow");
+            }
+
+            existing.OperatingCashFlow = providerPeriod.OperatingCashFlow.Value;
+        }
+
+        if (providerPeriod.CapitalExpenditures.HasValue)
+        {
+            if (existing.CapitalExpenditures.HasValue &&
+                existing.CapitalExpenditures.Value != providerPeriod.CapitalExpenditures.Value)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries value conflict for {Symbol} {PeriodType}:{PeriodEndDate:yyyy-MM-dd} field {Field}; the provider value replaces the legacy value.",
+                    safeSymbol,
+                    providerPeriod.PeriodType,
+                    providerPeriod.PeriodEndDate,
+                    "CapitalExpenditures");
+            }
+
+            existing.CapitalExpenditures = providerPeriod.CapitalExpenditures.Value;
+        }
+
+        // New authoritative Cash Flow data for this period fully determines FCF:
+        // direct FCF wins; otherwise OCF + CapEx only when both components exist.
+        // A stale legacy FCF must not survive when the new components are insufficient.
+        var resolvedFreeCashFlow = ResolveFreeCashFlow(providerPeriod);
+        if (existing.FreeCashFlow.HasValue && resolvedFreeCashFlow != existing.FreeCashFlow)
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals-timeseries value conflict for {Symbol} {PeriodType}:{PeriodEndDate:yyyy-MM-dd} field {Field}; the provider result replaces the legacy value.",
+                safeSymbol,
+                providerPeriod.PeriodType,
+                providerPeriod.PeriodEndDate,
+                "FreeCashFlow");
+        }
+
+        existing.FreeCashFlow = resolvedFreeCashFlow;
+    }
+
+    internal static decimal? ResolveFreeCashFlow(YahooBalanceSheetPeriod period) =>
+        ResolveFreeCashFlow(period.OperatingCashFlow, period.CapitalExpenditures, period.FreeCashFlow);
+
+    internal static decimal? ResolveFreeCashFlow(
+        decimal? operatingCashFlow,
+        decimal? capitalExpenditures,
+        decimal? reportedFreeCashFlow)
+    {
+        if (reportedFreeCashFlow.HasValue)
+        {
+            return reportedFreeCashFlow;
+        }
+
+        if (operatingCashFlow.HasValue && capitalExpenditures.HasValue)
+        {
+            return operatingCashFlow.Value + capitalExpenditures.Value;
+        }
+
+        return null;
+    }
+
+    internal static bool IsPeriodCurrencyCompatibleWithSnapshot(
+        string? periodCurrency,
+        string? snapshotCurrency)
+    {
+        if (string.IsNullOrWhiteSpace(periodCurrency))
+        {
+            // Legacy statement modules sometimes omit currencyCode; keep existing behavior.
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(snapshotCurrency) &&
+               periodCurrency.Equals(snapshotCurrency, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool HasCashFlowIndicator(FinancialPeriod period) =>
+        period.OperatingCashFlow.HasValue ||
+        period.CapitalExpenditures.HasValue ||
+        period.FreeCashFlow.HasValue;
+
+    private decimal? CalculateFreeCashFlowTtm(
+        IReadOnlyList<FinancialPeriod> periods,
+        string? snapshotCurrency,
+        DateTime fetchedAtUtc,
+        string safeSymbol)
+    {
+        var cashFlowPeriods = periods
+            .Where(HasCashFlowIndicator)
+            .ToList();
+        if (cashFlowPeriods.Count == 0)
+        {
+            return null;
+        }
+
+        if (cashFlowPeriods.Any(period =>
+                !IsPeriodCurrencyCompatibleWithSnapshot(period.ReportedCurrency, snapshotCurrency)))
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals FCF TTM omitted for {Symbol}: Cash Flow periods have a currency incompatible with snapshotCurrency={SnapshotCurrency}; no currency conversion is applied.",
+                safeSymbol,
+                snapshotCurrency ?? "none");
+            return null;
+        }
+
+        var latestQuarters = TtmCalculator.GetLatestConsecutiveQuarters(cashFlowPeriods);
+        if (latestQuarters.Count == TtmCalculator.RequiredQuarterCount &&
+            latestQuarters.All(period => period.FreeCashFlow.HasValue))
+        {
+            var distinctCurrencies = latestQuarters
+                .Select(period => NormalizeCurrency(period.ReportedCurrency))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+            if (distinctCurrencies > 1)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals FCF TTM omitted for {Symbol}: the latest four quarterly Cash Flow periods do not share one currency.",
+                    safeSymbol);
+                return null;
+            }
+        }
+
+        return TtmCalculator.Calculate(cashFlowPeriods, x => x.FreeCashFlow, fetchedAtUtc);
+    }
+
+    private static string NormalizeCurrency(string? currency) =>
+        string.IsNullOrWhiteSpace(currency) ? string.Empty : currency.Trim().ToUpperInvariant();
 
     private void ApplyBalanceSheetValue(
         FinancialPeriod existing,
@@ -760,6 +925,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         period.TotalDebt.HasValue ||
         period.TotalAssets.HasValue ||
         period.TotalLiabilities.HasValue ||
+        period.OperatingCashFlow.HasValue ||
+        period.CapitalExpenditures.HasValue ||
         period.FreeCashFlow.HasValue;
 
     private static bool HasMeaningfulEarningsData(EarningsEvent earningsEvent) =>
@@ -880,17 +1047,16 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             }
 
             period.ReportedCurrency ??= GetOptionalString(statement, "currencyCode") ?? GetOptionalString(statement, "reportedCurrency");
-            var freeCashFlow = GetRawDecimal(statement, "freeCashFlow");
-            if (!freeCashFlow.HasValue)
-            {
-                var operatingCashflow = GetRawDecimal(statement, "totalCashFromOperatingActivities");
-                var capitalExpenditures = GetRawDecimal(statement, "capitalExpenditures");
-                if (operatingCashflow.HasValue || capitalExpenditures.HasValue)
-                {
-                    freeCashFlow = (operatingCashflow ?? 0m) + (capitalExpenditures ?? 0m);
-                }
-            }
+            var operatingCashFlow = GetRawDecimal(statement, "totalCashFromOperatingActivities");
+            var capitalExpenditures = GetRawDecimal(statement, "capitalExpenditures");
+            var reportedFreeCashFlow = GetRawDecimal(statement, "freeCashFlow");
+            var freeCashFlow = ResolveFreeCashFlow(
+                operatingCashFlow,
+                capitalExpenditures,
+                reportedFreeCashFlow);
 
+            period.OperatingCashFlow = operatingCashFlow ?? period.OperatingCashFlow;
+            period.CapitalExpenditures = capitalExpenditures ?? period.CapitalExpenditures;
             period.FreeCashFlow = freeCashFlow ?? period.FreeCashFlow;
         }
     }
