@@ -7,6 +7,7 @@
         '.index-constituents-table-wrap',
         '.indices-table-wrap',
         '.financial-metrics-table-wrap',
+        '.fundamentals-table-wrap',
         '.system-runs-table-wrap'
     ];
     const mirrors = new Map();
