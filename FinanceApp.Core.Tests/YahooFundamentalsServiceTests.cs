@@ -1155,9 +1155,15 @@ public class YahooFundamentalsServiceTests
     [InlineData("USD", "EUR", false)]
     [InlineData("EUR", null, false)]
     [InlineData("EUR", "", false)]
-    [InlineData(null, "USD", false)]
-    [InlineData("", "USD", false)]
+    [InlineData(null, "USD", true)]
+    [InlineData("", "USD", true)]
+    [InlineData("  ", "USD", true)]
     [InlineData(null, null, false)]
+    [InlineData("GBp", "GBP", false)]
+    [InlineData("GBP", "GBp", false)]
+    [InlineData("GBX", "GBp", false)]
+    [InlineData(" USD ", "USD", true)]
+    [InlineData(" usd ", " usd ", true)]
     public void FinancialDataIndicators_AreAppliedOnlyForCompatibleCurrencies(
         string? financialDataCurrency,
         string? snapshotCurrency,

@@ -126,8 +126,8 @@ public class YahooFundamentalsCurrencySplitTests
         Assert.Equal("USD", snapshot.Currency);
         Assert.Equal(500m, snapshot.TotalAssets);
         Assert.Equal(200m, snapshot.TotalLiabilities);
-        Assert.Null(snapshot.TotalDebt);
-        Assert.Null(snapshot.CashAndEquivalents);
+        Assert.Equal(100m, snapshot.TotalDebt);
+        Assert.Equal(50m, snapshot.CashAndEquivalents);
     }
 
     // Scenario 5a: conflicting currencies across monetary periods block fallback.
@@ -639,6 +639,154 @@ public class YahooFundamentalsCurrencySplitTests
         Assert.Null(earningsEvent.EpsEstimate);
         Assert.Contains(logger.Messages, message =>
             message.Contains("unknown currency preserved", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_NoFinancialDataCurrency_DerivedFinancialCurrency_AcceptsCompatibleMonetaryValues()
+    {
+        var legacy = BuildLegacyPayload(
+            financialData: """{"totalDebt":{"raw":100},"totalCash":{"raw":50},"totalRevenue":{"raw":999}}""",
+            incomeQuarterly: IncomeModule(
+                IncomeStatement("2025-12-31", "EUR", revenue: 10m),
+                IncomeStatement("2026-03-31", "EUR", revenue: 20m),
+                IncomeStatement("2026-06-30", "EUR", revenue: 30m),
+                IncomeStatement("2026-09-30", "EUR", revenue: 40m)),
+            balanceQuarterly: BalanceModule(
+                BalanceStatement("2026-09-30", "EUR", totalAssets: 500m, totalLiabilities: 200m)));
+
+        var result = await GetFundamentalsAsync(legacy);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Equal("USD", snapshot.QuoteCurrency);
+        Assert.Equal("EUR", snapshot.FinancialCurrency);
+        Assert.Equal(100m, snapshot.TotalDebt);
+        Assert.Equal(50m, snapshot.CashAndEquivalents);
+        Assert.Equal(100m, snapshot.RevenueTtm);
+        Assert.Equal(FundamentalsFieldUpdateState.Present, result.UpdateMetadata!.GetState(FundamentalsSnapshotField.TotalDebt));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, result.UpdateMetadata.GetState(FundamentalsSnapshotField.CashAndEquivalents));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, result.UpdateMetadata.GetState(FundamentalsSnapshotField.RevenueTtm));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_UpdateMetadata_ReportsPresentAbsentAndUnavailableFields()
+    {
+        var legacy = BuildLegacyPayload(
+            summaryDetail: """{"marketCap":{"raw":1000},"trailingPE":{"raw":20},"priceToBook":{"raw":3},"currency":"USD"}""",
+            financialData: """{"totalDebt":{"raw":111},"totalCash":{"raw":50},"financialCurrency":"EUR"}""",
+            defaultKeyStatistics: """{"enterpriseValue":{"raw":900}}""",
+            incomeQuarterly: IncomeModule(
+                IncomeStatement("2025-12-31", "EUR", revenue: 10m, netIncome: 1m, ebitda: 3m),
+                IncomeStatement("2026-03-31", "EUR", revenue: 20m, netIncome: 2m, ebitda: 4m),
+                IncomeStatement("2026-06-30", "EUR", revenue: 30m, netIncome: 3m, ebitda: 5m),
+                IncomeStatement("2026-09-30", "EUR", revenue: 40m, netIncome: 4m, ebitda: 6m)),
+            balanceQuarterly: BalanceModule(
+                BalanceStatement("2026-09-30", "EUR", totalAssets: 500m, totalLiabilities: 200m)),
+            cashflowQuarterly: CashflowModule(
+                CashflowStatement("2025-12-31", "EUR", fcf: 4m),
+                CashflowStatement("2026-03-31", "EUR", fcf: 5m),
+                CashflowStatement("2026-06-30", "EUR", fcf: 6m),
+                CashflowStatement("2026-09-30", "EUR", fcf: 7m)));
+
+        var result = await GetFundamentalsAsync(legacy);
+
+        Assert.True(result.IsSuccess);
+        var metadata = Assert.IsType<FundamentalsSnapshotUpdateMetadata>(result.UpdateMetadata);
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.MarketCap));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.EnterpriseValue));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.TotalDebt));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.CashAndEquivalents));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.RevenueTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.NetIncomeTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.EbitdaTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.UnavailableInsufficientPeriods, metadata.GetState(FundamentalsSnapshotField.OperatingIncomeTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.FreeCashFlowTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.TotalAssets));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.TotalLiabilities));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.PeRatio));
+        Assert.Equal(FundamentalsFieldUpdateState.Absent, metadata.GetState(FundamentalsSnapshotField.ForwardPeRatio));
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.PbRatio));
+        Assert.Equal(FundamentalsFieldUpdateState.Absent, metadata.GetState(FundamentalsSnapshotField.DividendYield));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_UpdateMetadata_ReportsCurrencyConflictRejections()
+    {
+        var legacy = BuildLegacyPayload(
+            summaryDetail: """{"marketCap":{"raw":1000},"currency":"USD"}""",
+            financialData: """{"totalDebt":{"raw":111},"financialCurrency":"USD"}""",
+            incomeQuarterly: IncomeModule(
+                IncomeStatement("2025-12-31", "EUR", revenue: 10m),
+                IncomeStatement("2026-03-31", "EUR", revenue: 20m),
+                IncomeStatement("2026-06-30", "EUR", revenue: 30m),
+                IncomeStatement("2026-09-30", "EUR", revenue: 40m)),
+            balanceQuarterly: BalanceModule(
+                BalanceStatement("2026-09-30", "EUR", totalAssets: 500m, totalLiabilities: 200m)),
+            cashflowQuarterly: CashflowModule(
+                CashflowStatement("2025-12-31", "EUR", fcf: 4m),
+                CashflowStatement("2026-03-31", "EUR", fcf: 5m),
+                CashflowStatement("2026-06-30", "EUR", fcf: 6m),
+                CashflowStatement("2026-09-30", "EUR", fcf: 7m)));
+
+        var result = await GetFundamentalsAsync(legacy);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Equal("USD", snapshot.FinancialCurrency);
+        Assert.Equal(111m, snapshot.TotalDebt);
+        Assert.Null(snapshot.RevenueTtm);
+        Assert.Null(snapshot.FreeCashFlowTtm);
+        Assert.Null(snapshot.TotalAssets);
+        Assert.Null(snapshot.TotalLiabilities);
+        var metadata = result.UpdateMetadata!;
+        Assert.Equal(FundamentalsFieldUpdateState.Present, metadata.GetState(FundamentalsSnapshotField.TotalDebt));
+        Assert.Equal(FundamentalsFieldUpdateState.Absent, metadata.GetState(FundamentalsSnapshotField.CashAndEquivalents));
+        Assert.Equal(FundamentalsFieldUpdateState.RejectedCurrencyConflict, metadata.GetState(FundamentalsSnapshotField.RevenueTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.UnavailableInsufficientPeriods, metadata.GetState(FundamentalsSnapshotField.NetIncomeTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.RejectedCurrencyConflict, metadata.GetState(FundamentalsSnapshotField.FreeCashFlowTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.RejectedCurrencyConflict, metadata.GetState(FundamentalsSnapshotField.TotalAssets));
+        Assert.Equal(FundamentalsFieldUpdateState.RejectedCurrencyConflict, metadata.GetState(FundamentalsSnapshotField.TotalLiabilities));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_UpdateMetadata_ReportsUnavailableForUncurrenciedFinancialDataAndAbsentForMissingModules()
+    {
+        var legacy = BuildLegacyPayload(
+            financialData: """{"totalDebt":{"raw":100}}""");
+
+        var result = await GetFundamentalsAsync(legacy);
+
+        Assert.True(result.IsSuccess);
+        var snapshot = result.Snapshot!;
+        Assert.Null(snapshot.FinancialCurrency);
+        Assert.Null(snapshot.TotalDebt);
+        var metadata = result.UpdateMetadata!;
+        Assert.Equal(FundamentalsFieldUpdateState.UnavailableInsufficientPeriods, metadata.GetState(FundamentalsSnapshotField.TotalDebt));
+        Assert.Equal(FundamentalsFieldUpdateState.Absent, metadata.GetState(FundamentalsSnapshotField.CashAndEquivalents));
+        Assert.Equal(FundamentalsFieldUpdateState.UnavailableInsufficientPeriods, metadata.GetState(FundamentalsSnapshotField.RevenueTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.Absent, metadata.GetState(FundamentalsSnapshotField.FreeCashFlowTtm));
+        Assert.Equal(FundamentalsFieldUpdateState.Absent, metadata.GetState(FundamentalsSnapshotField.TotalAssets));
+    }
+
+    [Fact]
+    public async Task GetFundamentalsAsync_UpdateMetadata_ReportsUnavailableForTooFewIncomePeriods()
+    {
+        var legacy = BuildLegacyPayload(
+            financialData: """{"financialCurrency":"USD"}""",
+            incomeQuarterly: IncomeModule(
+                IncomeStatement("2026-06-30", "USD", revenue: 30m),
+                IncomeStatement("2026-09-30", "USD", revenue: 40m)));
+
+        var result = await GetFundamentalsAsync(legacy);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(result.Snapshot!.RevenueTtm);
+        Assert.Equal(
+            FundamentalsFieldUpdateState.UnavailableInsufficientPeriods,
+            result.UpdateMetadata!.GetState(FundamentalsSnapshotField.RevenueTtm));
+        Assert.Equal(
+            FundamentalsFieldUpdateState.Absent,
+            result.UpdateMetadata.GetState(FundamentalsSnapshotField.FreeCashFlowTtm));
     }
 
     private static async Task<YahooFundamentalsResult> GetFundamentalsAsync(

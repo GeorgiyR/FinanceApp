@@ -481,6 +481,7 @@ public class FundamentalsServiceTests
                 {
                     PeriodType = PeriodType.Quarterly,
                     PeriodEndDate = new DateTime(2026, 6, 30),
+                    ReportedCurrency = "USD",
                     Revenue = 82m,
                     Ebitda = 32m,
                     Source = string.Empty,
@@ -491,6 +492,7 @@ public class FundamentalsServiceTests
                 {
                     PeriodType = PeriodType.Quarterly,
                     PeriodEndDate = new DateTime(2026, 6, 30),
+                    ReportedCurrency = "USD",
                     Revenue = 82m,
                     Ebitda = 32m,
                     Source = "Yahoo Finance",
@@ -913,6 +915,7 @@ public class FundamentalsServiceTests
                 {
                     PeriodType = PeriodType.Quarterly,
                     PeriodEndDate = new DateTime(2026, 6, 30),
+                    ReportedCurrency = "USD",
                     Revenue = 82m,
                     Source = "Yahoo Finance",
                     FetchedAtUtc = FixedNow.UtcDateTime
@@ -1494,6 +1497,7 @@ public class FundamentalsServiceTests
                     {
                         PeriodType = PeriodType.Quarterly,
                         PeriodEndDate = new DateTime(2026, 6, 30),
+                        ReportedCurrency = "USD",
                         Revenue = null,
                         OperatingIncome = null,
                         NetIncome = null,
@@ -1827,6 +1831,7 @@ public class FundamentalsServiceTests
                 {
                     PeriodType = PeriodType.Quarterly,
                     PeriodEndDate = fetchedAtUtc.Date.AddMonths(-3),
+                    ReportedCurrency = "USD",
                     Revenue = 10m,
                     NetIncome = 2m,
                     Ebitda = 3m,
