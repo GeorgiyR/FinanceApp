@@ -639,6 +639,141 @@ public class TtmCalculatorTests
         Assert.Equal(100m, TtmCalculator.Calculate(periods, period => period.Revenue, AsOf));
     }
 
+    [Fact]
+    public void CalculateQuarterlyWithSelection_FourConsecutiveQuarters_ReturnsSelectedPeriodsAndKind()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m),
+            Quarter(new DateTime(2024, 12, 31), revenue: 999m)
+        };
+
+        var result = TtmCalculator.CalculateQuarterlyWithSelection(periods, p => p.Revenue, AsOf);
+
+        Assert.Equal(100m, result.Value);
+        Assert.Equal(TtmSelectionKind.Quarterly, result.Kind);
+        Assert.Equal(4, result.SelectedPeriods.Count);
+        Assert.DoesNotContain(result.SelectedPeriods, p => p.PeriodEndDate == new DateTime(2024, 12, 31));
+        Assert.All(periods.Take(4), expected => Assert.Contains(expected, result.SelectedPeriods));
+    }
+
+    [Fact]
+    public void CalculateQuarterlyWithSelection_InsufficientHistory_ReturnsEmptySelection()
+    {
+        var threeQuarters = new[]
+        {
+            Quarter(new DateTime(2025, 6, 30), revenue: 10m),
+            Quarter(new DateTime(2025, 9, 30), revenue: 20m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 30m)
+        };
+
+        var result = TtmCalculator.CalculateQuarterlyWithSelection(threeQuarters, p => p.Revenue, AsOf);
+
+        Assert.Null(result.Value);
+        Assert.Equal(TtmSelectionKind.None, result.Kind);
+        Assert.Empty(result.SelectedPeriods);
+    }
+
+    [Fact]
+    public void CalculateQuarterlyWithSelection_MissingIndicatorExposesSelectedPeriods()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, netIncome: 1m),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, netIncome: null),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, netIncome: 3m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, netIncome: 4m)
+        };
+
+        var revenue = TtmCalculator.CalculateQuarterlyWithSelection(periods, p => p.Revenue, AsOf);
+        var netIncome = TtmCalculator.CalculateQuarterlyWithSelection(periods, p => p.NetIncome, AsOf);
+
+        Assert.Equal(100m, revenue.Value);
+        Assert.Equal(TtmSelectionKind.Quarterly, revenue.Kind);
+        Assert.Equal(4, revenue.SelectedPeriods.Count);
+        Assert.Null(netIncome.Value);
+        Assert.Equal(TtmSelectionKind.Quarterly, netIncome.Kind);
+        Assert.Equal(4, netIncome.SelectedPeriods.Count);
+    }
+
+    [Fact]
+    public void CalculateQuarterlyWithSelection_ConfirmedDuplicateQuarter_IncludesAllDuplicateRecords()
+    {
+        var periods = new[]
+        {
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m, fiscalYear: 2025, fiscalQuarter: 1),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m, fiscalYear: 2025, fiscalQuarter: 2),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m, fiscalYear: 2025, fiscalQuarter: 3),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m, fiscalYear: 2025, fiscalQuarter: 4)
+        };
+
+        var result = TtmCalculator.CalculateQuarterlyWithSelection(periods, p => p.Revenue, AsOf);
+
+        Assert.Equal(100m, result.Value);
+        Assert.Equal(TtmSelectionKind.Quarterly, result.Kind);
+        Assert.Equal(5, result.SelectedPeriods.Count);
+        Assert.Equal(2, result.SelectedPeriods.Count(p => p.PeriodEndDate == new DateTime(2025, 6, 30)));
+    }
+
+    [Fact]
+    public void CalculateWithSelection_AnnualFallback_ReturnsAnnualPeriodAndKind()
+    {
+        var annual = Annual(new DateTime(2025, 12, 31), revenue: 100m, netIncome: 15m);
+        var periods = new[]
+        {
+            annual,
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m)
+        };
+
+        var result = TtmCalculator.CalculateWithSelection(periods, p => p.Revenue, AsOf);
+
+        Assert.Equal(100m, result.Value);
+        Assert.Equal(TtmSelectionKind.Annual, result.Kind);
+        var selected = Assert.Single(result.SelectedPeriods);
+        Assert.Same(annual, selected);
+    }
+
+    [Fact]
+    public void CalculateWithSelection_QuarterlyWinsOverAnnualFallback()
+    {
+        var periods = new[]
+        {
+            Annual(new DateTime(2025, 12, 31), revenue: 999m),
+            Quarter(new DateTime(2025, 3, 31), revenue: 10m),
+            Quarter(new DateTime(2025, 6, 30), revenue: 20m),
+            Quarter(new DateTime(2025, 9, 30), revenue: 30m),
+            Quarter(new DateTime(2025, 12, 31), revenue: 40m)
+        };
+
+        var result = TtmCalculator.CalculateWithSelection(periods, p => p.Revenue, AsOf);
+
+        Assert.Equal(100m, result.Value);
+        Assert.Equal(TtmSelectionKind.Quarterly, result.Kind);
+        Assert.Equal(4, result.SelectedPeriods.Count);
+    }
+
+    [Fact]
+    public void CalculateWithSelection_NoUsablePeriods_ReturnsEmpty()
+    {
+        var result = TtmCalculator.CalculateWithSelection(
+            Array.Empty<FinancialPeriod>(),
+            p => p.Revenue,
+            AsOf);
+        var nullPeriods = TtmCalculator.CalculateWithSelection(null, p => p.Revenue, AsOf);
+
+        Assert.Null(result.Value);
+        Assert.Equal(TtmSelectionKind.None, result.Kind);
+        Assert.Empty(result.SelectedPeriods);
+        Assert.Null(nullPeriods.Value);
+        Assert.Equal(TtmSelectionKind.None, nullPeriods.Kind);
+        Assert.Empty(nullPeriods.SelectedPeriods);
+    }
+
     private static FinancialPeriod Quarter(
         DateTime endDate,
         decimal? revenue = null,

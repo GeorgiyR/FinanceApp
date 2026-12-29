@@ -24,17 +24,17 @@ public class YahooFundamentalsServiceTests
                 "defaultKeyStatistics": { "enterpriseValue": { "raw": 900 } },
                 "incomeStatementHistoryQuarterly": {
                   "incomeStatementHistory": [
-                    { "endDate": { "raw": 1775001600 }, "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 } }
+                    { "endDate": { "raw": 1775001600 }, "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 }, "currencyCode": "USD" }
                   ]
                 },
                 "balanceSheetHistoryQuarterly": {
                   "balanceSheetStatements": [
-                    { "endDate": { "raw": 1775001600 }, "totalAssets": { "raw": 500 }, "totalLiab": { "raw": 200 } }
+                    { "endDate": { "raw": 1775001600 }, "currencyCode": "USD", "totalAssets": { "raw": 500 }, "totalLiab": { "raw": 200 } }
                   ]
                 },
                 "cashflowStatementHistoryQuarterly": {
                   "cashflowStatements": [
-                    { "endDate": { "raw": 1775001600 }, "totalCashFromOperatingActivities": { "raw": 30 }, "capitalExpenditures": { "raw": -10 } }
+                    { "endDate": { "raw": 1775001600 }, "currencyCode": "USD", "totalCashFromOperatingActivities": { "raw": 30 }, "capitalExpenditures": { "raw": -10 } }
                   ]
                 },
                 "earningsHistory": {
@@ -71,7 +71,7 @@ public class YahooFundamentalsServiceTests
                 "financialData": { "totalDebt": { "raw": 100 }, "totalCash": { "raw": 50 }, "financialCurrency": "USD" },
                 "incomeStatementHistoryQuarterly": {
                   "incomeStatementHistory": [
-                    { "endDate": { "raw": 1775001600 }, "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 } }
+                    { "endDate": { "raw": 1775001600 }, "currencyCode": "USD", "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 } }
                   ]
                 },
                 "earningsHistory": {
@@ -100,13 +100,13 @@ public class YahooFundamentalsServiceTests
         """{"enterpriseValue":{"raw":900},"priceToBook":{"raw":3}}""";
 
     private const string DefaultIncomeQuarterlyModule =
-        """{"incomeStatementHistory":[{"endDate":{"raw":1775001600},"totalRevenue":{"raw":100},"operatingIncome":{"raw":20},"netIncome":{"raw":10}}]}""";
+        """{"incomeStatementHistory":[{"endDate":{"raw":1775001600},"currencyCode":"USD","totalRevenue":{"raw":100},"operatingIncome":{"raw":20},"netIncome":{"raw":10}}]}""";
 
     private const string DefaultBalanceQuarterlyModule =
-        """{"balanceSheetStatements":[{"endDate":{"raw":1775001600},"totalAssets":{"raw":500},"totalLiab":{"raw":200}}]}""";
+        """{"balanceSheetStatements":[{"endDate":{"raw":1775001600},"currencyCode":"USD","totalAssets":{"raw":500},"totalLiab":{"raw":200}}]}""";
 
     private const string DefaultCashflowQuarterlyModule =
-        """{"cashflowStatements":[{"endDate":{"raw":1775001600},"totalCashFromOperatingActivities":{"raw":30},"capitalExpenditures":{"raw":-10}}]}""";
+        """{"cashflowStatements":[{"endDate":{"raw":1775001600},"currencyCode":"USD","totalCashFromOperatingActivities":{"raw":30},"capitalExpenditures":{"raw":-10}}]}""";
 
     private const string DefaultEarningsHistoryModule =
         """{"history":[{"period":"-1q","quarter":{"raw":1775001600,"fmt":"2026-04-01"},"epsActual":{"raw":1.0,"fmt":"1.00"},"epsEstimate":{"raw":0.9,"fmt":"0.90"},"revenueEstimate":{"raw":80},"revenueActual":{"raw":90},"currency":"USD"}]}""";
@@ -172,7 +172,7 @@ public class YahooFundamentalsServiceTests
     public async Task GetFundamentalsAsync_DebtWithoutCash_IsPartialModuleButComplete()
     {
         var result = await GetFundamentalsAsync(BuildCorePayload(
-            financialData: """{"totalDebt":{"raw":100}}"""));
+            financialData: """{"totalDebt":{"raw":100},"financialCurrency":"USD"}"""));
 
         Assert.True(result.IsSuccess);
         Assert.True(result.IsComplete);
@@ -187,7 +187,7 @@ public class YahooFundamentalsServiceTests
     public async Task GetFundamentalsAsync_CashWithoutDebt_IsPartialModuleButComplete()
     {
         var result = await GetFundamentalsAsync(BuildCorePayload(
-            financialData: """{"totalCash":{"raw":50}}"""));
+            financialData: """{"totalCash":{"raw":50},"financialCurrency":"USD"}"""));
 
         Assert.True(result.IsSuccess);
         Assert.True(result.IsComplete);
@@ -260,7 +260,7 @@ public class YahooFundamentalsServiceTests
     public async Task GetFundamentalsAsync_SingleUsefulModule_AcceptsPartialResponseButIsNotComplete()
     {
         var result = await GetFundamentalsAsync(
-            """{"quoteSummary":{"result":[{"financialData":{"totalDebt":{"raw":987654}}}]}}""");
+            """{"quoteSummary":{"result":[{"financialData":{"totalDebt":{"raw":987654},"financialCurrency":"USD"}}]}}""");
 
         Assert.True(result.IsSuccess);
         Assert.False(result.IsComplete);
@@ -646,10 +646,10 @@ public class YahooFundamentalsServiceTests
         const string income =
             """
             {"incomeStatementHistory":[
-              {"endDate":"2024-10-31","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":1},"totalRevenue":{"raw":10},"netIncome":{"raw":1}},
-              {"endDate":"2025-03-05","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":2},"totalRevenue":{"raw":20},"netIncome":{"raw":2}},
-              {"endDate":"2025-07-10","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":3},"totalRevenue":{"raw":30},"netIncome":{"raw":3}},
-              {"endDate":"2025-11-15","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":4},"totalRevenue":{"raw":40},"netIncome":{"raw":4}}
+              {"endDate":"2024-10-31","currencyCode":"USD","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":1},"totalRevenue":{"raw":10},"netIncome":{"raw":1}},
+              {"endDate":"2025-03-05","currencyCode":"USD","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":2},"totalRevenue":{"raw":20},"netIncome":{"raw":2}},
+              {"endDate":"2025-07-10","currencyCode":"USD","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":3},"totalRevenue":{"raw":30},"netIncome":{"raw":3}},
+              {"endDate":"2025-11-15","currencyCode":"USD","fiscalYear":{"raw":2025},"fiscalQuarter":{"raw":4},"totalRevenue":{"raw":40},"netIncome":{"raw":4}}
             ]}
             """;
 
@@ -793,7 +793,7 @@ public class YahooFundamentalsServiceTests
     public async Task GetFundamentalsAsync_SingleUsefulModule_IsAccepted()
     {
         var coordinator = new StubYahooRequestCoordinator();
-        coordinator.Enqueue(HttpStatusCode.OK, """{"quoteSummary":{"result":[{"financialData":{"totalDebt":{"raw":987654}}}]}}""");
+        coordinator.Enqueue(HttpStatusCode.OK, """{"quoteSummary":{"result":[{"financialData":{"totalDebt":{"raw":987654},"financialCurrency":"USD"}}]}}""");
         var sessions = new StubYahooSessionService(
             YahooSessionAcquisitionResult.Success(new YahooSession("A1=sessionCookie", "crumb", DateTimeOffset.UtcNow.AddMinutes(20))));
         var service = CreateService(coordinator, sessions);
@@ -903,7 +903,7 @@ public class YahooFundamentalsServiceTests
     [Fact]
     public async Task GetFundamentalsAsync_RealCashFlowModuleNames_AreRecognized()
     {
-        const string annualCashflow = """{"cashflowStatements":[{"endDate":{"raw":1775001600},"freeCashFlow":{"raw":25}}]}""";
+        const string annualCashflow = """{"cashflowStatements":[{"endDate":{"raw":1775001600},"currencyCode":"USD","freeCashFlow":{"raw":25}}]}""";
 
         var result = await GetFundamentalsAsync(BuildCorePayload(
             cashflowQuarterly: DefaultCashflowQuarterlyModule,
@@ -933,7 +933,7 @@ public class YahooFundamentalsServiceTests
                     "financialData": { "totalDebt": { "raw": 100 }, "totalCash": { "raw": 50 }, "financialCurrency": "USD" },
                     "incomeStatementHistoryQuarterly": {
                       "incomeStatementHistory": [
-                        { "endDate": { "raw": 1775001600 }, "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 } }
+                        { "endDate": { "raw": 1775001600 }, "currencyCode": "USD", "totalRevenue": { "raw": 100 }, "netIncome": { "raw": 10 } }
                       ]
                     },
                     "cashflowStatement": {
@@ -972,10 +972,10 @@ public class YahooFundamentalsServiceTests
     [InlineData("""null""", YahooFundamentalsModuleStatus.Empty)]
     [InlineData("""{"cashflowStatements":[]}""", YahooFundamentalsModuleStatus.Empty)]
     [InlineData("""{"cashflowStatements":[{"endDate":{"raw":1775001600}}]}""", YahooFundamentalsModuleStatus.Empty)]
-    [InlineData("""{"cashflowStatements":[{"endDate":{"raw":1775001600},"totalCashFromOperatingActivities":{"raw":30}}]}""", YahooFundamentalsModuleStatus.PartialData)]
-    [InlineData("""{"cashflowStatements":[{"endDate":{"raw":1775001600},"freeCashFlow":{"raw":20}}]}""", YahooFundamentalsModuleStatus.Available)]
+    [InlineData("""{"cashflowStatements":[{"endDate":{"raw":1775001600},"currencyCode":"USD","totalCashFromOperatingActivities":{"raw":30}}]}""", YahooFundamentalsModuleStatus.PartialData)]
+    [InlineData("""{"cashflowStatements":[{"endDate":{"raw":1775001600},"currencyCode":"USD","freeCashFlow":{"raw":20}}]}""", YahooFundamentalsModuleStatus.Available)]
     [InlineData("""{"cashflowStatements":{"bad":"shape"}}""", YahooFundamentalsModuleStatus.Failed)]
-    [InlineData("""{"cashflowStatements":[{"endDate":{"raw":1775001600},"totalCashFromOperatingActivities":{"raw":30}},{"unexpected":true}]}""", YahooFundamentalsModuleStatus.PartialData)]
+    [InlineData("""{"cashflowStatements":[{"endDate":{"raw":1775001600},"currencyCode":"USD","totalCashFromOperatingActivities":{"raw":30}},{"unexpected":true}]}""", YahooFundamentalsModuleStatus.PartialData)]
     [InlineData("""{"error":{"code":"Failed"}}""", YahooFundamentalsModuleStatus.Failed)]
     [InlineData("""[]""", YahooFundamentalsModuleStatus.Failed)]
     public async Task GetFundamentalsAsync_CashFlowModuleStatus_ReflectsActualResponse(
@@ -1136,12 +1136,16 @@ public class YahooFundamentalsServiceTests
 
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Snapshot);
-        Assert.Equal("USD", result.Snapshot!.Currency);
+        Assert.Equal("USD", result.Snapshot!.QuoteCurrency);
+        Assert.Equal("EUR", result.Snapshot.FinancialCurrency);
+        Assert.Equal("USD", result.Snapshot.Currency);
         Assert.Equal(12345m, result.Snapshot.TotalDebt);
         Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
-        Assert.Null(result.Snapshot.RevenueTtm);
-        Assert.Null(result.Snapshot.EbitdaTtm);
-        Assert.Null(result.Snapshot.FreeCashFlowTtm);
+        Assert.Equal(1000m, result.Snapshot.RevenueTtm);
+        Assert.Equal(300m, result.Snapshot.EbitdaTtm);
+        Assert.Equal(120m, result.Snapshot.FreeCashFlowTtm);
+        Assert.Equal(20m, result.Snapshot.PeRatio);
+        Assert.Equal(3m, result.Snapshot.PbRatio);
     }
 
     [Theory]
@@ -1151,9 +1155,9 @@ public class YahooFundamentalsServiceTests
     [InlineData("USD", "EUR", false)]
     [InlineData("EUR", null, false)]
     [InlineData("EUR", "", false)]
-    [InlineData(null, "USD", true)]
-    [InlineData("", "USD", true)]
-    [InlineData(null, null, true)]
+    [InlineData(null, "USD", false)]
+    [InlineData("", "USD", false)]
+    [InlineData(null, null, false)]
     public void FinancialDataIndicators_AreAppliedOnlyForCompatibleCurrencies(
         string? financialDataCurrency,
         string? snapshotCurrency,
@@ -1196,10 +1200,12 @@ public class YahooFundamentalsServiceTests
 
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Snapshot);
-        Assert.True(string.IsNullOrEmpty(result.Snapshot!.Currency));
-        Assert.Null(result.Snapshot.RevenueTtm);
-        Assert.Null(result.Snapshot.EbitdaTtm);
-        Assert.Null(result.Snapshot.FreeCashFlowTtm);
+        Assert.Null(result.Snapshot!.QuoteCurrency);
+        Assert.Equal("EUR", result.Snapshot.FinancialCurrency);
+        Assert.Equal("EUR", result.Snapshot.Currency);
+        Assert.Equal(1000m, result.Snapshot.RevenueTtm);
+        Assert.Equal(300m, result.Snapshot.EbitdaTtm);
+        Assert.Equal(120m, result.Snapshot.FreeCashFlowTtm);
         Assert.Equal(100m, result.Snapshot.TotalDebt);
         Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
     }
@@ -1230,7 +1236,7 @@ public class YahooFundamentalsServiceTests
     }
 
     [Fact]
-    public async Task GetFundamentalsAsync_FinancialDataWithoutCurrency_UsesExistingSnapshotCurrencyBehavior()
+    public async Task GetFundamentalsAsync_FinancialDataWithoutCurrency_OmitsUncurrenciedValues()
     {
         const string financialData =
             """{"totalDebt":{"raw":100},"totalCash":{"raw":50},"totalRevenue":{"raw":1234.5},"ebitda":{"raw":321.5},"freeCashflow":{"raw":111.25}}""";
@@ -1245,12 +1251,14 @@ public class YahooFundamentalsServiceTests
 
         Assert.True(result.IsSuccess);
         Assert.NotNull(result.Snapshot);
-        Assert.Equal("USD", result.Snapshot!.Currency);
-        Assert.Equal(1234.5m, result.Snapshot.RevenueTtm);
-        Assert.Equal(321.5m, result.Snapshot.EbitdaTtm);
-        Assert.Equal(111.25m, result.Snapshot.FreeCashFlowTtm);
-        Assert.Equal(100m, result.Snapshot.TotalDebt);
-        Assert.Equal(50m, result.Snapshot.CashAndEquivalents);
+        Assert.Equal("USD", result.Snapshot!.QuoteCurrency);
+        Assert.Null(result.Snapshot.FinancialCurrency);
+        Assert.Equal("USD", result.Snapshot.Currency);
+        Assert.Null(result.Snapshot.RevenueTtm);
+        Assert.Null(result.Snapshot.EbitdaTtm);
+        Assert.Null(result.Snapshot.FreeCashFlowTtm);
+        Assert.Null(result.Snapshot.TotalDebt);
+        Assert.Null(result.Snapshot.CashAndEquivalents);
     }
 
     [Fact]
@@ -1349,7 +1357,7 @@ public class YahooFundamentalsServiceTests
     {
         var entries = quarters.Select(quarter =>
         {
-            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"" };
+            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"", "\"currencyCode\":\"USD\"" };
             AddDecimalField(fields, "totalRevenue", quarter.Revenue);
             AddDecimalField(fields, "netIncome", quarter.NetIncome);
             AddDecimalField(fields, "ebitda", quarter.Ebitda);
@@ -1365,7 +1373,7 @@ public class YahooFundamentalsServiceTests
     {
         var entries = quarters.Select(quarter =>
         {
-            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"" };
+            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"", "\"currencyCode\":\"USD\"" };
             AddDecimalField(fields, "freeCashFlow", quarter.FreeCashFlow);
             return "{" + string.Join(",", fields) + "}";
         });

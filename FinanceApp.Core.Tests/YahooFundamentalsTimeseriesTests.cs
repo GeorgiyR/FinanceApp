@@ -413,14 +413,20 @@ public class YahooFundamentalsTimeseriesTests
         Assert.True(result.IsSuccess);
         Assert.True(result.IsComplete);
         var snapshot = result.Snapshot!;
-        Assert.Equal("USD", snapshot.Currency); // existing summaryDetail currency semantics preserved
-        Assert.Null(snapshot.TotalAssets); // timeseries periods are in EUR, Snapshot.Currency is USD
-        Assert.Null(snapshot.TotalLiabilities);
-        Assert.Equal(12345m, snapshot.TotalDebt); // financialData snapshot value not replaced by timeseries
-        Assert.Null(snapshot.RevenueTtm); // EUR financialData indicators are not mixed into USD snapshot
-        Assert.Null(snapshot.EbitdaTtm);
-        Assert.Null(snapshot.FreeCashFlowTtm);
-        Assert.Contains(compiler.Messages, message => message.Contains("financialData indicators omitted", StringComparison.Ordinal));
+        Assert.Equal("USD", snapshot.QuoteCurrency);
+        Assert.Equal("EUR", snapshot.FinancialCurrency);
+        Assert.Equal("USD", snapshot.Currency);
+        Assert.Equal(12345m, snapshot.TotalDebt); // EUR financialData matches FinancialCurrency; not replaced by timeseries
+        Assert.Equal(999m, snapshot.RevenueTtm);
+        Assert.Equal(888m, snapshot.EbitdaTtm);
+        Assert.Equal(777m, snapshot.FreeCashFlowTtm);
+        Assert.DoesNotContain(compiler.Messages, message => message.Contains("financialData indicators omitted", StringComparison.Ordinal));
+        var latestBalance = YahooFundamentalsService.SelectLatestBalancePeriod(snapshot.Periods);
+        Assert.NotNull(latestBalance);
+        Assert.Equal(latestBalance!.TotalAssets, snapshot.TotalAssets);
+        Assert.Equal(latestBalance.TotalLiabilities, snapshot.TotalLiabilities);
+        Assert.NotNull(snapshot.TotalAssets);
+        Assert.NotNull(snapshot.TotalLiabilities);
         Assert.All(snapshot.Periods, period => Assert.Equal("EUR", period.ReportedCurrency));
         Assert.Equal(9, snapshot.Periods.Count);
 
@@ -553,7 +559,7 @@ public class YahooFundamentalsTimeseriesTests
     }
 
     [Fact]
-    public async Task GetFundamentalsAsync_MissingSnapshotCurrency_LeavesSnapshotBalanceAggregatesNull()
+    public async Task GetFundamentalsAsync_MissingQuoteCurrency_InfersFinancialCurrencyFromPeriods()
     {
         var legacy = BuildLegacyPayload(
             summaryDetail: """{"marketCap":{"raw":1000},"trailingPE":{"raw":20}}""",
@@ -567,9 +573,11 @@ public class YahooFundamentalsTimeseriesTests
         var result = await service.GetFundamentalsAsync("STX");
 
         Assert.True(result.IsSuccess);
-        Assert.Null(result.Snapshot!.Currency);
-        Assert.Null(result.Snapshot.TotalAssets);
-        Assert.Null(result.Snapshot.TotalLiabilities);
+        Assert.Null(result.Snapshot!.QuoteCurrency);
+        Assert.Equal("USD", result.Snapshot.FinancialCurrency);
+        Assert.Equal("USD", result.Snapshot.Currency);
+        Assert.Equal(700m, result.Snapshot.TotalAssets);
+        Assert.Equal(350m, result.Snapshot.TotalLiabilities);
         var period = Assert.Single(result.Snapshot.Periods, x =>
             x.PeriodType == PeriodType.Quarterly && x.PeriodEndDate == new DateTime(2026, 9, 30));
         Assert.Equal("USD", period.ReportedCurrency);
@@ -681,6 +689,8 @@ public class YahooFundamentalsTimeseriesTests
         Assert.True(result.IsComplete);
         Assert.Equal(YahooFundamentalsModuleStatus.Available, result.ModuleReport!.GetStatus("balanceSheetTimeseries"));
         var snapshot = result.Snapshot!;
+        Assert.Equal("USD", snapshot.QuoteCurrency);
+        Assert.Equal(currency, snapshot.FinancialCurrency);
         Assert.Equal("USD", snapshot.Currency);
         Assert.Equal(expectedAnnualCount, snapshot.Periods.Count(x => x.PeriodType == PeriodType.Annual));
         Assert.Equal(expectedQuarterlyCount, snapshot.Periods.Count(x => x.PeriodType == PeriodType.Quarterly));
@@ -688,18 +698,10 @@ public class YahooFundamentalsTimeseriesTests
 
         var latestBalancePeriod = YahooFundamentalsService.SelectLatestBalancePeriod(snapshot.Periods)!;
         Assert.Equal(currency, latestBalancePeriod.ReportedCurrency);
-        if (currency == "USD")
-        {
-            Assert.Equal(latestBalancePeriod.TotalAssets, snapshot.TotalAssets);
-            Assert.Equal(latestBalancePeriod.TotalLiabilities, snapshot.TotalLiabilities);
-        }
-        else
-        {
-            Assert.Null(snapshot.TotalAssets);
-            Assert.Null(snapshot.TotalLiabilities);
-            Assert.NotNull(latestBalancePeriod.TotalAssets);
-            Assert.NotNull(latestBalancePeriod.TotalLiabilities);
-        }
+        Assert.Equal(latestBalancePeriod.TotalAssets, snapshot.TotalAssets);
+        Assert.Equal(latestBalancePeriod.TotalLiabilities, snapshot.TotalLiabilities);
+        Assert.NotNull(latestBalancePeriod.TotalAssets);
+        Assert.NotNull(latestBalancePeriod.TotalLiabilities);
 
         Assert.Equal(111m, snapshot.TotalDebt);
     }
@@ -1091,7 +1093,7 @@ public class YahooFundamentalsTimeseriesTests
     {
         var entries = quarters.Select(quarter =>
         {
-            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"" };
+            var fields = new List<string> { $"\"endDate\":\"{quarter.EndDate}\"", "\"currencyCode\":\"USD\"" };
             AddDecimalField(fields, "freeCashFlow", quarter.FreeCashFlow);
             return "{" + string.Join(",", fields) + "}";
         });

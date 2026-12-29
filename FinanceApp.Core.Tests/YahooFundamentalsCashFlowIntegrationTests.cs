@@ -463,11 +463,11 @@ public class YahooFundamentalsCashFlowIntegrationTests
     }
 
     [Fact]
-    public async Task GetFundamentalsAsync_EurQuarters_DoNotPopulateUsdSnapshotFreeCashFlowTtm()
+    public async Task GetFundamentalsAsync_EurQuarters_PopulateEurFinancialCurrencyFreeCashFlowTtm()
     {
         var legacy = BuildLegacyPayload(
             financialData:
-            """{"totalDebt":{"raw":111},"totalCash":{"raw":50},"freecashflow":{"raw":777},"financialCurrency":"EUR"}""");
+            """{"totalDebt":{"raw":111},"totalCash":{"raw":50},"freeCashflow":{"raw":777},"financialCurrency":"EUR"}""");
         var timeseries = Timeseries(CashFlowEntries(
             "quarterly",
             CashFlowPeriod("2025-12-31", currency: "EUR", fcf: 10m),
@@ -479,8 +479,10 @@ public class YahooFundamentalsCashFlowIntegrationTests
 
         Assert.True(result.IsSuccess);
         var snapshot = result.Snapshot!;
+        Assert.Equal("USD", snapshot.QuoteCurrency);
+        Assert.Equal("EUR", snapshot.FinancialCurrency);
         Assert.Equal("USD", snapshot.Currency);
-        Assert.Null(snapshot.FreeCashFlowTtm);
+        Assert.Equal(100m, snapshot.FreeCashFlowTtm);
         Assert.Equal(4, snapshot.Periods.Count);
         Assert.All(snapshot.Periods, period => Assert.Equal("EUR", period.ReportedCurrency));
         Assert.Equal(10m, PeriodAt(snapshot, "2025-12-31").FreeCashFlow);
