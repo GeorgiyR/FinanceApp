@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using FinanceApp.Core.Models;
+using FinanceApp.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace FinanceApp.API.Services;
@@ -702,8 +703,8 @@ internal static class YahooFundamentalsTimeseriesParser
             return false;
         }
 
-        var value = currencyElement.GetString()?.Trim();
-        if (string.IsNullOrWhiteSpace(value))
+        var value = CurrencyCodeNormalizer.Normalize(currencyElement.GetString());
+        if (value is null)
         {
             return false;
         }
@@ -753,7 +754,7 @@ internal static class YahooFundamentalsTimeseriesParser
                 return false;
             }
 
-            if (!BalanceCurrency.Equals(currency, StringComparison.OrdinalIgnoreCase))
+            if (!BalanceCurrency.Equals(currency, StringComparison.Ordinal))
             {
                 HasBalanceCurrencyConflict = true;
                 conflictDetected = true;
@@ -772,7 +773,7 @@ internal static class YahooFundamentalsTimeseriesParser
             }
 
             if (BalanceCurrency is not null &&
-                !BalanceCurrency.Equals(currency, StringComparison.OrdinalIgnoreCase))
+                !BalanceCurrency.Equals(currency, StringComparison.Ordinal))
             {
                 HasCashFlowCurrencyConflict = true;
                 conflictDetected = true;
@@ -785,7 +786,7 @@ internal static class YahooFundamentalsTimeseriesParser
                 return false;
             }
 
-            if (!CashFlowCurrency.Equals(currency, StringComparison.OrdinalIgnoreCase))
+            if (!CashFlowCurrency.Equals(currency, StringComparison.Ordinal))
             {
                 HasCashFlowCurrencyConflict = true;
                 conflictDetected = true;
@@ -804,7 +805,7 @@ internal static class YahooFundamentalsTimeseriesParser
                 return false;
             }
 
-            if (BalanceCurrency.Equals(CashFlowCurrency, StringComparison.OrdinalIgnoreCase))
+            if (BalanceCurrency.Equals(CashFlowCurrency, StringComparison.Ordinal))
             {
                 return false;
             }

@@ -3,6 +3,7 @@ using System.Net;
 using System.Diagnostics;
 using System.Text.Json;
 using FinanceApp.Core.Models;
+using FinanceApp.Core.Services;
 using Microsoft.AspNetCore.Http;
 
 namespace FinanceApp.API.Services;
@@ -440,69 +441,83 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     YahooFundamentalsFailureCategory.InvalidProviderResponse);
             }
 
+            var safeSymbol = SanitizeForLog(symbol);
             var fetchedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
-            var legacyPeriods = BuildPeriods(result, fetchedAtUtc);
-            var earningsEvents = BuildEarningsEvents(result, fetchedAtUtc);
+            var legacyPeriods = BuildPeriods(result, fetchedAtUtc, safeSymbol);
+            var earningsEvents = BuildEarningsEvents(result, fetchedAtUtc, safeSymbol);
             var moduleReport = AssessFundamentalsModules(result, timeseriesResult);
 
             var summaryDetail = GetModule(result, "summaryDetail");
             var financialData = GetModule(result, "financialData");
             var defaultKeyStatistics = GetModule(result, "defaultKeyStatistics");
 
-            // Income-statement TTM is calculated from the legacy period set only.
-            // Timeseries-only Cash Flow or Balance Sheet periods must never change or
-            // null out Revenue, Net Income, EBITDA or Operating Income TTM.
-            var revenueTtm = TtmCalculator.Calculate(legacyPeriods, x => x.Revenue, fetchedAtUtc);
-            var netIncomeTtm = TtmCalculator.Calculate(legacyPeriods, x => x.NetIncome, fetchedAtUtc);
-            var ebitdaTtm = TtmCalculator.Calculate(legacyPeriods, x => x.Ebitda, fetchedAtUtc);
-            var operatingIncomeTtm = TtmCalculator.Calculate(legacyPeriods, x => x.OperatingIncome, fetchedAtUtc);
-
             var periods = MergeTimeseriesPeriods(
                 legacyPeriods,
                 timeseriesResult.Periods,
                 fetchedAtUtc,
-                SanitizeForLog(symbol));
+                safeSymbol);
+
+            // QuoteCurrency comes only from the quote source (summaryDetail.currency);
+            // missing or blank currency stays null and is never borrowed from financial data.
+            var quoteCurrency = CurrencyCodeNormalizer.Normalize(GetOptionalString(summaryDetail, "currency"));
+
+            // FinancialCurrency is primarily financialData.financialCurrency. When it is
+            // absent, a fallback is allowed only when every monetary period unambiguously
+            // confirms the same known currency; any unknown/conflicting period yields null.
+            var financialDataCurrency = CurrencyCodeNormalizer.Normalize(GetOptionalString(financialData, "financialCurrency"));
+            var financialCurrency = financialDataCurrency
+                ?? ResolveFinancialCurrencyFromPeriods(periods, safeSymbol);
+            var snapshotCurrency = quoteCurrency ?? financialCurrency;
+
+            // Income-statement TTM is calculated from the legacy period set only.
+            // Timeseries-only Cash Flow or Balance Sheet periods must never change or
+            // null out Revenue, Net Income, EBITDA or Operating Income TTM.
+            var revenueTtm = CalculateIncomeTtm(legacyPeriods, x => x.Revenue, financialCurrency, fetchedAtUtc, safeSymbol, "RevenueTtm");
+            var netIncomeTtm = CalculateIncomeTtm(legacyPeriods, x => x.NetIncome, financialCurrency, fetchedAtUtc, safeSymbol, "NetIncomeTtm");
+            var ebitdaTtm = CalculateIncomeTtm(legacyPeriods, x => x.Ebitda, financialCurrency, fetchedAtUtc, safeSymbol, "EbitdaTtm");
+            var operatingIncomeTtm = CalculateIncomeTtm(legacyPeriods, x => x.OperatingIncome, financialCurrency, fetchedAtUtc, safeSymbol, "OperatingIncomeTtm");
 
             var latestBalancePeriod = SelectLatestBalancePeriod(periods);
-            var snapshotCurrency =
-                GetOptionalString(summaryDetail, "currency")
-                ?? GetOptionalString(financialData, "financialCurrency")
-                ?? GetOptionalString(defaultKeyStatistics, "financialCurrency");
 
             // FCF TTM is calculated exclusively from periods that actually carry
             // Cash Flow indicators. Balance Sheet-only periods cannot interfere with it,
-            // and periods in an incompatible currency are never mixed into the snapshot.
+            // and all selected periods must share FinancialCurrency.
             var freeCashFlowTtm = CalculateFreeCashFlowTtm(
                 periods,
-                snapshotCurrency,
+                financialCurrency,
                 fetchedAtUtc,
-                SanitizeForLog(symbol));
+                safeSymbol);
 
-            // financialData carries trailing figures in financialCurrency. Only use
-            // them as a fallback when that currency is compatible with Snapshot.Currency;
+            // financialData carries trailing figures in financialData.financialCurrency.
+            // Accept them only when that currency is known and equals FinancialCurrency;
             // never convert or silently relabel a different reporting currency.
-            var financialDataCurrency = GetOptionalString(financialData, "financialCurrency");
             var canUseFinancialDataSnapshotValues =
-                IsFinancialDataCurrencyCompatible(financialDataCurrency, snapshotCurrency);
+                IsFinancialDataCurrencyCompatible(financialDataCurrency, financialCurrency);
+            var rawTotalDebt = GetRawDecimal(financialData, "totalDebt");
+            var rawCashAndEquivalents = GetRawDecimal(financialData, "totalCash");
             var rawFinancialDataRevenue = GetRawDecimal(financialData, "totalRevenue");
             var rawFinancialDataEbitda = GetRawDecimal(financialData, "ebitda");
             var rawFinancialDataFreeCashFlow = GetRawDecimal(financialData, "freeCashflow");
+            var totalDebt = canUseFinancialDataSnapshotValues ? rawTotalDebt : null;
+            var cashAndEquivalents = canUseFinancialDataSnapshotValues ? rawCashAndEquivalents : null;
             if (!canUseFinancialDataSnapshotValues &&
-                (rawFinancialDataRevenue.HasValue ||
+                (rawTotalDebt.HasValue ||
+                 rawCashAndEquivalents.HasValue ||
+                 rawFinancialDataRevenue.HasValue ||
                  rawFinancialDataEbitda.HasValue ||
                  rawFinancialDataFreeCashFlow.HasValue))
             {
                 _logger.LogWarning(
-                    "Yahoo fundamentals financialData indicators omitted for {Symbol}: snapshotCurrency={SnapshotCurrency} financialCurrency={FinancialCurrency}; no currency conversion is applied.",
-                    SanitizeForLog(symbol),
-                    snapshotCurrency ?? "none",
-                    financialDataCurrency ?? "none");
+                    "Yahoo fundamentals financialData indicators omitted for {Symbol}: financialDataCurrency={FinancialDataCurrency} financialCurrency={FinancialCurrency}; no currency conversion is applied.",
+                    safeSymbol,
+                    financialDataCurrency ?? "none",
+                    financialCurrency ?? "none");
             }
 
             var (financialDataRevenue, financialDataEbitda, financialDataFreeCashFlow) =
                 ApplyFinancialDataCurrencyCompatibility(
                     financialDataCurrency,
-                    snapshotCurrency,
+                    financialCurrency,
                     rawFinancialDataRevenue,
                     rawFinancialDataEbitda,
                     rawFinancialDataFreeCashFlow);
@@ -530,21 +545,18 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             ebitdaTtm ??= financialDataEbitda;
             freeCashFlowTtm ??= financialDataFreeCashFlow;
             var useBalanceSheetForSnapshot =
-                !string.IsNullOrWhiteSpace(snapshotCurrency) &&
+                financialCurrency is not null &&
                 latestBalancePeriod is not null &&
-                !string.IsNullOrWhiteSpace(latestBalancePeriod.ReportedCurrency) &&
-                snapshotCurrency.Equals(latestBalancePeriod.ReportedCurrency, StringComparison.OrdinalIgnoreCase);
+                IsCurrencyMatch(latestBalancePeriod.ReportedCurrency, financialCurrency);
             if (latestBalancePeriod is not null && !useBalanceSheetForSnapshot)
             {
                 _logger.LogWarning(
-                    "Yahoo fundamentals snapshot balance sheet aggregates omitted for {Symbol} {PeriodType}:{PeriodEndDate:yyyy-MM-dd}: snapshotCurrency={SnapshotCurrency} balanceCurrency={BalanceCurrency}.",
-                    SanitizeForLog(symbol),
+                    "Yahoo fundamentals snapshot balance sheet aggregates omitted for {Symbol} {PeriodType}:{PeriodEndDate:yyyy-MM-dd}: financialCurrency={FinancialCurrency} balanceCurrency={BalanceCurrency}.",
+                    safeSymbol,
                     latestBalancePeriod.PeriodType,
                     latestBalancePeriod.PeriodEndDate,
-                    snapshotCurrency ?? "none",
-                    string.IsNullOrWhiteSpace(latestBalancePeriod.ReportedCurrency)
-                        ? "none"
-                        : latestBalancePeriod.ReportedCurrency);
+                    financialCurrency ?? "none",
+                    CurrencyCodeNormalizer.Normalize(latestBalancePeriod.ReportedCurrency) ?? "none");
             }
 
             var snapshot = new CompanyFundamentalsSnapshot
@@ -552,8 +564,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 SourceSymbol = symbol,
                 MarketCap = GetRawDecimal(summaryDetail, "marketCap"),
                 EnterpriseValue = GetRawDecimal(defaultKeyStatistics, "enterpriseValue") ?? GetRawDecimal(summaryDetail, "enterpriseValue"),
-                TotalDebt = GetRawDecimal(financialData, "totalDebt"),
-                CashAndEquivalents = GetRawDecimal(financialData, "totalCash"),
+                TotalDebt = totalDebt,
+                CashAndEquivalents = cashAndEquivalents,
                 RevenueTtm = revenueTtm,
                 NetIncomeTtm = netIncomeTtm,
                 EbitdaTtm = ebitdaTtm,
@@ -565,6 +577,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 ForwardPeRatio = GetRawDecimal(summaryDetail, "forwardPE"),
                 PbRatio = GetRawDecimal(summaryDetail, "priceToBook") ?? GetRawDecimal(defaultKeyStatistics, "priceToBook"),
                 DividendYield = GetRawDecimal(summaryDetail, "dividendYield"),
+                QuoteCurrency = quoteCurrency,
+                FinancialCurrency = financialCurrency,
                 Currency = snapshotCurrency,
                 Source = ProviderName,
                 AsOfDate = ResolveAsOfDate(periods, earningsEvents),
@@ -594,21 +608,28 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
     internal static bool IsFinancialDataCurrencyCompatible(
         string? financialDataCurrency,
-        string? snapshotCurrency) =>
-        string.IsNullOrWhiteSpace(financialDataCurrency) ||
-        (!string.IsNullOrWhiteSpace(snapshotCurrency) &&
-         financialDataCurrency.Equals(snapshotCurrency, StringComparison.OrdinalIgnoreCase));
+        string? financialCurrency) =>
+        IsCurrencyMatch(financialDataCurrency, financialCurrency);
 
     internal static (decimal? RevenueTtm, decimal? EbitdaTtm, decimal? FreeCashFlowTtm)
         ApplyFinancialDataCurrencyCompatibility(
             string? financialDataCurrency,
-            string? snapshotCurrency,
+            string? financialCurrency,
             decimal? totalRevenue,
             decimal? ebitda,
             decimal? freeCashFlow) =>
-        IsFinancialDataCurrencyCompatible(financialDataCurrency, snapshotCurrency)
+        IsFinancialDataCurrencyCompatible(financialDataCurrency, financialCurrency)
             ? (totalRevenue, ebitda, freeCashFlow)
             : (null, null, null);
+
+    private static bool IsCurrencyMatch(string? left, string? right)
+    {
+        var normalizedLeft = CurrencyCodeNormalizer.Normalize(left);
+        var normalizedRight = CurrencyCodeNormalizer.Normalize(right);
+        return normalizedLeft is not null &&
+               normalizedRight is not null &&
+               string.Equals(normalizedLeft, normalizedRight, StringComparison.Ordinal);
+    }
 
     internal static FinancialPeriod? SelectLatestBalancePeriod(IEnumerable<FinancialPeriod> periods) =>
         periods
@@ -645,6 +666,17 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var providerPeriod in providerPeriods)
         {
+            var providerCurrency = CurrencyCodeNormalizer.Normalize(providerPeriod.Currency);
+            if (providerCurrency is null)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries period without currency skipped for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; provider values are not applied.",
+                    safeSymbol,
+                    providerPeriod.PeriodType,
+                    providerPeriod.PeriodEndDate);
+                continue;
+            }
+
             var key = CreatePeriodKey(providerPeriod.PeriodType, providerPeriod.PeriodEndDate.Date);
             if (!periodMap.TryGetValue(key, out var existing))
             {
@@ -652,7 +684,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 {
                     PeriodType = providerPeriod.PeriodType,
                     PeriodEndDate = providerPeriod.PeriodEndDate.Date,
-                    ReportedCurrency = providerPeriod.Currency,
+                    ReportedCurrency = providerCurrency,
                     TotalAssets = providerPeriod.TotalAssets,
                     TotalLiabilities = providerPeriod.TotalLiabilities,
                     TotalDebt = providerPeriod.TotalDebt,
@@ -666,22 +698,40 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 continue;
             }
 
-            if (!string.IsNullOrWhiteSpace(existing.ReportedCurrency) &&
-                !existing.ReportedCurrency.Equals(providerPeriod.Currency, StringComparison.OrdinalIgnoreCase))
+            var existingCurrency = CurrencyCodeNormalizer.Normalize(existing.ReportedCurrency);
+            if (!string.Equals(existing.ReportedCurrency, existingCurrency, StringComparison.Ordinal))
             {
-                _logger.LogWarning(
-                    "Yahoo fundamentals-timeseries currency conflict for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing values preserved.",
-                    safeSymbol,
-                    providerPeriod.PeriodType,
-                    providerPeriod.PeriodEndDate,
-                    existing.ReportedCurrency,
-                    providerPeriod.Currency);
-                continue;
+                existing.ReportedCurrency = existingCurrency;
             }
 
-            if (string.IsNullOrWhiteSpace(existing.ReportedCurrency))
+            if (existingCurrency is not null)
             {
-                existing.ReportedCurrency = providerPeriod.Currency;
+                if (!string.Equals(existingCurrency, providerCurrency, StringComparison.Ordinal))
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals-timeseries currency conflict for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing values preserved.",
+                        safeSymbol,
+                        providerPeriod.PeriodType,
+                        providerPeriod.PeriodEndDate,
+                        existingCurrency,
+                        providerCurrency);
+                    continue;
+                }
+            }
+            else
+            {
+                if (HasMeaningfulPeriodData(existing))
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals-timeseries period with unknown legacy currency preserved for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; providerCurrency={ProviderCurrency}; existing values are not relabeled and provider values are ignored.",
+                        safeSymbol,
+                        providerPeriod.PeriodType,
+                        providerPeriod.PeriodEndDate,
+                        providerCurrency);
+                    continue;
+                }
+
+                existing.ReportedCurrency = providerCurrency;
             }
 
             ApplyBalanceSheetValue(
@@ -802,28 +852,39 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         return null;
     }
 
-    internal static bool IsPeriodCurrencyCompatibleWithSnapshot(
-        string? periodCurrency,
-        string? snapshotCurrency)
-    {
-        if (string.IsNullOrWhiteSpace(periodCurrency))
-        {
-            // Legacy statement modules sometimes omit currencyCode; keep existing behavior.
-            return true;
-        }
-
-        return !string.IsNullOrWhiteSpace(snapshotCurrency) &&
-               periodCurrency.Equals(snapshotCurrency, StringComparison.OrdinalIgnoreCase);
-    }
-
     internal static bool HasCashFlowIndicator(FinancialPeriod period) =>
         period.OperatingCashFlow.HasValue ||
         period.CapitalExpenditures.HasValue ||
         period.FreeCashFlow.HasValue;
 
+    private decimal? CalculateIncomeTtm(
+        IReadOnlyList<FinancialPeriod> legacyPeriods,
+        Func<FinancialPeriod, decimal?> selector,
+        string? financialCurrency,
+        DateTime fetchedAtUtc,
+        string safeSymbol,
+        string metricName)
+    {
+        var result = TtmCurrencyGuard.Calculate(legacyPeriods, selector, financialCurrency, fetchedAtUtc);
+        if (!result.IsRejected)
+        {
+            return result.Value;
+        }
+
+        _logger.LogWarning(
+            "Yahoo fundamentals income TTM omitted for {Symbol}: metric={Metric} reason={Reason} financialCurrency={FinancialCurrency} selectedPeriods={SelectedPeriods} rejectedPeriods={RejectedPeriods}; no currency conversion is applied.",
+            safeSymbol,
+            metricName,
+            result.RejectionReason,
+            financialCurrency ?? "none",
+            FormatPeriodCurrencies(result.SelectedPeriods),
+            FormatPeriodCurrencies(result.RejectedPeriods));
+        return null;
+    }
+
     private decimal? CalculateFreeCashFlowTtm(
         IReadOnlyList<FinancialPeriod> periods,
-        string? snapshotCurrency,
+        string? financialCurrency,
         DateTime fetchedAtUtc,
         string safeSymbol)
     {
@@ -835,110 +896,77 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             return null;
         }
 
-        var quarterlyTtm = TtmCalculator.CalculateQuarterly(
+        var result = TtmCurrencyGuard.Calculate(
             cashFlowPeriods,
             x => x.FreeCashFlow,
+            financialCurrency,
             fetchedAtUtc);
-        if (quarterlyTtm.HasValue)
+        if (!result.IsRejected)
         {
-            // Only the four quarters that actually form the TTM are subject to the
-            // currency check; older periods must not block the calculation.
-            var latestQuarters = TtmCalculator.GetLatestConsecutiveQuarters(cashFlowPeriods);
-            if (latestQuarters.Any(period =>
-                    !IsPeriodCurrencyCompatibleWithSnapshot(period.ReportedCurrency, snapshotCurrency)))
-            {
-                _logger.LogWarning(
-                    "Yahoo fundamentals FCF TTM omitted for {Symbol}: Cash Flow periods have a currency incompatible with snapshotCurrency={SnapshotCurrency}; no currency conversion is applied.",
-                    safeSymbol,
-                    snapshotCurrency ?? "none");
-                return null;
-            }
-
-            var distinctCurrencies = latestQuarters
-                .Select(period => NormalizeCurrency(period.ReportedCurrency))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-            if (distinctCurrencies > 1)
-            {
-                _logger.LogWarning(
-                    "Yahoo fundamentals FCF TTM omitted for {Symbol}: the latest four quarterly Cash Flow periods do not share one currency.",
-                    safeSymbol);
-                return null;
-            }
-
-            return quarterlyTtm;
+            return result.Value;
         }
 
-        var annualTtm = TtmCalculator.Calculate(
-            cashFlowPeriods,
-            x => x.FreeCashFlow,
-            fetchedAtUtc);
-        if (!annualTtm.HasValue)
-        {
-            return null;
-        }
-
-        // Annual fallback validates only the period actually selected by TtmCalculator;
-        // earlier periods in another currency do not participate in the TTM.
-        var selectedAnnualPeriods = FindSelectedAnnualPeriods(cashFlowPeriods, fetchedAtUtc);
-        if (selectedAnnualPeriods is null)
-        {
-            return null;
-        }
-
-        if (selectedAnnualPeriods.Any(period =>
-                !IsPeriodCurrencyCompatibleWithSnapshot(period.ReportedCurrency, snapshotCurrency)))
-        {
-            _logger.LogWarning(
-                "Yahoo fundamentals FCF TTM omitted for {Symbol}: Cash Flow periods have a currency incompatible with snapshotCurrency={SnapshotCurrency}; no currency conversion is applied.",
-                safeSymbol,
-                snapshotCurrency ?? "none");
-            return null;
-        }
-
-        return annualTtm;
-    }
-
-    private static IReadOnlyList<FinancialPeriod>? FindSelectedAnnualPeriods(
-        IReadOnlyList<FinancialPeriod> cashFlowPeriods,
-        DateTime fetchedAtUtc)
-    {
-        var annualEndDates = cashFlowPeriods
-            .Where(period => period.PeriodType == PeriodType.Annual && period.PeriodEndDate.HasValue)
-            .Select(period => period.PeriodEndDate!.Value.Date)
-            .Distinct()
-            .OrderByDescending(date => date)
-            .ToList();
-
-        foreach (var annualEndDate in annualEndDates)
-        {
-            // Probe TtmCalculator with a single annual group so its own selection and
-            // validation rules determine which annual period is actually used.
-            var candidatePeriods = cashFlowPeriods
-                .Where(period =>
-                    period.PeriodType != PeriodType.Annual ||
-                    period.PeriodEndDate.HasValue &&
-                    period.PeriodEndDate.Value.Date == annualEndDate)
-                .ToList();
-
-            if (!TtmCalculator.Calculate(candidatePeriods, x => x.FreeCashFlow, fetchedAtUtc).HasValue)
-            {
-                continue;
-            }
-
-            return candidatePeriods
-                .Where(period =>
-                    period.PeriodType == PeriodType.Annual &&
-                    period.PeriodEndDate.HasValue &&
-                    period.PeriodEndDate.Value.Date == annualEndDate)
-                .ToList();
-        }
-
+        _logger.LogWarning(
+            "Yahoo fundamentals FCF TTM omitted for {Symbol}: reason={Reason} financialCurrency={FinancialCurrency} selectedPeriods={SelectedPeriods} rejectedPeriods={RejectedPeriods}; no currency conversion is applied.",
+            safeSymbol,
+            result.RejectionReason,
+            financialCurrency ?? "none",
+            FormatPeriodCurrencies(result.SelectedPeriods),
+            FormatPeriodCurrencies(result.RejectedPeriods));
         return null;
     }
 
-    private static string NormalizeCurrency(string? currency) =>
-        string.IsNullOrWhiteSpace(currency) ? string.Empty : currency.Trim().ToUpperInvariant();
+    private string? ResolveFinancialCurrencyFromPeriods(
+        IReadOnlyList<FinancialPeriod> periods,
+        string safeSymbol)
+    {
+        var monetaryPeriods = periods
+            .Where(HasMeaningfulPeriodData)
+            .ToList();
+        if (monetaryPeriods.Count == 0)
+        {
+            return null;
+        }
+
+        var currencies = monetaryPeriods
+            .Select(period => CurrencyCodeNormalizer.Normalize(period.ReportedCurrency))
+            .ToList();
+        if (currencies.Any(currency => currency is null))
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals financialCurrency could not be inferred for {Symbol}: at least one monetary period has no reported currency; financialCurrency remains unknown.",
+                safeSymbol);
+            return null;
+        }
+
+        var distinctCurrencies = currencies
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (distinctCurrencies.Count != 1)
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals financialCurrency could not be inferred for {Symbol}: monetary periods carry conflicting currencies {Currencies}; financialCurrency remains unknown.",
+                safeSymbol,
+                string.Join(",", distinctCurrencies));
+            return null;
+        }
+
+        return distinctCurrencies[0];
+    }
+
+    private static string FormatPeriodCurrencies(IEnumerable<FinancialPeriod> periods)
+    {
+        var formatted = periods
+            .Select(period =>
+            {
+                var date = period.PeriodEndDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "unknown";
+                var currency = CurrencyCodeNormalizer.Normalize(period.ReportedCurrency) ?? "null";
+                return $"{period.PeriodType}:{date}:{currency}";
+            })
+            .ToList();
+
+        return formatted.Count == 0 ? "none" : string.Join(";", formatted);
+    }
 
     private void ApplyBalanceSheetValue(
         FinancialPeriod existing,
@@ -1026,16 +1054,16 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         return true;
     }
 
-    private static List<FinancialPeriod> BuildPeriods(JsonElement result, DateTime fetchedAtUtc)
+    private List<FinancialPeriod> BuildPeriods(JsonElement result, DateTime fetchedAtUtc, string safeSymbol)
     {
         var periods = new Dictionary<string, FinancialPeriod>(StringComparer.Ordinal);
 
-        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistory", "incomeStatementHistory"), PeriodType.Annual, fetchedAtUtc);
-        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistoryQuarterly", "incomeStatementHistory"), PeriodType.Quarterly, fetchedAtUtc);
-        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistory", "balanceSheetStatements"), PeriodType.Annual, fetchedAtUtc);
-        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistoryQuarterly", "balanceSheetStatements"), PeriodType.Quarterly, fetchedAtUtc);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistory", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc);
-        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistoryQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc);
+        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistory", "incomeStatementHistory"), PeriodType.Annual, fetchedAtUtc, safeSymbol);
+        MergeIncomeStatements(periods, GetStatementArray(result, "incomeStatementHistoryQuarterly", "incomeStatementHistory"), PeriodType.Quarterly, fetchedAtUtc, safeSymbol);
+        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistory", "balanceSheetStatements"), PeriodType.Annual, fetchedAtUtc, safeSymbol);
+        MergeBalanceSheets(periods, GetStatementArray(result, "balanceSheetHistoryQuarterly", "balanceSheetStatements"), PeriodType.Quarterly, fetchedAtUtc, safeSymbol);
+        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistory", "cashflowStatements"), PeriodType.Annual, fetchedAtUtc, safeSymbol);
+        MergeCashflows(periods, GetStatementArray(result, "cashflowStatementHistoryQuarterly", "cashflowStatements"), PeriodType.Quarterly, fetchedAtUtc, safeSymbol);
 
         return periods.Values
             .Where(x => x.PeriodEndDate.HasValue)
@@ -1044,11 +1072,12 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             .ToList();
     }
 
-    private static void MergeIncomeStatements(
+    private void MergeIncomeStatements(
         IDictionary<string, FinancialPeriod> periods,
         JsonElement? statements,
         PeriodType periodType,
-        DateTime fetchedAtUtc)
+        DateTime fetchedAtUtc,
+        string safeSymbol)
     {
         if (statements is not { ValueKind: JsonValueKind.Array })
         {
@@ -1057,13 +1086,12 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var statement in statements.Value.EnumerateArray())
         {
-            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc);
+            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc, safeSymbol, "income statement");
             if (period is null)
             {
                 continue;
             }
 
-            period.ReportedCurrency ??= GetOptionalString(statement, "currencyCode") ?? GetOptionalString(statement, "reportedCurrency");
             period.Revenue = GetRawDecimal(statement, "totalRevenue") ?? period.Revenue;
             period.OperatingIncome = GetRawDecimal(statement, "operatingIncome") ?? period.OperatingIncome;
             period.NetIncome = GetRawDecimal(statement, "netIncome") ?? period.NetIncome;
@@ -1071,11 +1099,12 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         }
     }
 
-    private static void MergeBalanceSheets(
+    private void MergeBalanceSheets(
         IDictionary<string, FinancialPeriod> periods,
         JsonElement? statements,
         PeriodType periodType,
-        DateTime fetchedAtUtc)
+        DateTime fetchedAtUtc,
+        string safeSymbol)
     {
         if (statements is not { ValueKind: JsonValueKind.Array })
         {
@@ -1084,13 +1113,12 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var statement in statements.Value.EnumerateArray())
         {
-            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc);
+            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc, safeSymbol, "balance sheet statement");
             if (period is null)
             {
                 continue;
             }
 
-            period.ReportedCurrency ??= GetOptionalString(statement, "currencyCode") ?? GetOptionalString(statement, "reportedCurrency");
             period.TotalDebt = GetRawDecimal(statement, "totalDebt") ?? period.TotalDebt;
             period.TotalAssets = GetRawDecimal(statement, "totalAssets") ?? period.TotalAssets;
             period.TotalLiabilities = GetRawDecimal(statement, "totalLiab")
@@ -1099,11 +1127,12 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         }
     }
 
-    private static void MergeCashflows(
+    private void MergeCashflows(
         IDictionary<string, FinancialPeriod> periods,
         JsonElement? statements,
         PeriodType periodType,
-        DateTime fetchedAtUtc)
+        DateTime fetchedAtUtc,
+        string safeSymbol)
     {
         if (statements is not { ValueKind: JsonValueKind.Array })
         {
@@ -1112,13 +1141,12 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         foreach (var statement in statements.Value.EnumerateArray())
         {
-            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc);
+            var period = GetOrCreatePeriod(periods, statement, periodType, fetchedAtUtc, safeSymbol, "cash flow statement");
             if (period is null)
             {
                 continue;
             }
 
-            period.ReportedCurrency ??= GetOptionalString(statement, "currencyCode") ?? GetOptionalString(statement, "reportedCurrency");
             var operatingCashFlow = GetRawDecimal(statement, "totalCashFromOperatingActivities");
             var capitalExpenditures = GetRawDecimal(statement, "capitalExpenditures");
             var reportedFreeCashFlow = GetRawDecimal(statement, "freeCashFlow");
@@ -1133,11 +1161,29 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         }
     }
 
-    private static FinancialPeriod? GetOrCreatePeriod(
+    private static bool TryReadStatementCurrency(JsonElement statement, out string? currency)
+    {
+        var currencyCode = CurrencyCodeNormalizer.Normalize(GetOptionalString(statement, "currencyCode"));
+        var reportedCurrency = CurrencyCodeNormalizer.Normalize(GetOptionalString(statement, "reportedCurrency"));
+        if (currencyCode is not null &&
+            reportedCurrency is not null &&
+            !string.Equals(currencyCode, reportedCurrency, StringComparison.Ordinal))
+        {
+            currency = null;
+            return false;
+        }
+
+        currency = currencyCode ?? reportedCurrency;
+        return true;
+    }
+
+    private FinancialPeriod? GetOrCreatePeriod(
         IDictionary<string, FinancialPeriod> periods,
         JsonElement statement,
         PeriodType periodType,
-        DateTime fetchedAtUtc)
+        DateTime fetchedAtUtc,
+        string safeSymbol,
+        string statementKind)
     {
         var periodEndDate = GetRawDateTime(statement, "endDate");
         if (!periodEndDate.HasValue)
@@ -1145,10 +1191,72 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             return null;
         }
 
+        var periodDate = periodEndDate.Value.Date;
+        if (!TryReadStatementCurrency(statement, out var statementCurrency))
+        {
+            _logger.LogWarning(
+                "Yahoo fundamentals legacy {StatementKind} skipped for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}: conflicting currencyCode/reportedCurrency values.",
+                statementKind,
+                safeSymbol,
+                periodType,
+                periodDate);
+            return null;
+        }
+
         var periodIdentity = ResolveFiscalIdentity(statement, periodType);
-        var key = CreatePeriodKey(periodType, periodEndDate.Value);
+        var key = CreatePeriodKey(periodType, periodDate);
         if (periods.TryGetValue(key, out var existing))
         {
+            var existingCurrency = CurrencyCodeNormalizer.Normalize(existing.ReportedCurrency);
+            if (!string.Equals(existing.ReportedCurrency, existingCurrency, StringComparison.Ordinal))
+            {
+                existing.ReportedCurrency = existingCurrency;
+            }
+
+            if (existingCurrency is not null)
+            {
+                if (statementCurrency is null)
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals legacy {StatementKind} without currency skipped for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}: existingCurrency={ExistingCurrency}; statement values are not applied.",
+                        statementKind,
+                        safeSymbol,
+                        periodType,
+                        periodDate,
+                        existingCurrency);
+                    return null;
+                }
+
+                if (!string.Equals(existingCurrency, statementCurrency, StringComparison.Ordinal))
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals legacy currency conflict for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}: existingCurrency={ExistingCurrency} statementCurrency={StatementCurrency} statementKind={StatementKind}; statement values are skipped.",
+                        safeSymbol,
+                        periodType,
+                        periodDate,
+                        existingCurrency,
+                        statementCurrency,
+                        statementKind);
+                    return null;
+                }
+            }
+            else if (statementCurrency is not null)
+            {
+                if (HasMeaningfulPeriodData(existing))
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals legacy period with unknown currency preserved for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}: statementCurrency={StatementCurrency} statementKind={StatementKind}; existing values are not relabeled and statement values are skipped.",
+                        safeSymbol,
+                        periodType,
+                        periodDate,
+                        statementCurrency,
+                        statementKind);
+                    return null;
+                }
+
+                existing.ReportedCurrency = statementCurrency;
+            }
+
             ApplyFiscalIdentity(existing, periodIdentity);
             return existing;
         }
@@ -1156,9 +1264,10 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         var period = new FinancialPeriod
         {
             PeriodType = periodType,
-            PeriodEndDate = periodEndDate.Value.Date,
+            PeriodEndDate = periodDate,
+            ReportedCurrency = statementCurrency,
             Source = ProviderName,
-            AsOfDate = periodEndDate.Value.Date,
+            AsOfDate = periodDate,
             FetchedAtUtc = fetchedAtUtc
         };
         ApplyFiscalIdentity(period, periodIdentity);
@@ -1254,7 +1363,38 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         };
     }
 
-    private static List<EarningsEvent> BuildEarningsEvents(JsonElement result, DateTime fetchedAtUtc)
+    private static bool TryReadEarningsCurrency(JsonElement entry, out string? currency)
+    {
+        var currencies = new List<string>();
+        foreach (var propertyName in new[] { "currency", "currencyCode", "reportedCurrency" })
+        {
+            var normalized = CurrencyCodeNormalizer.Normalize(GetOptionalString(entry, propertyName));
+            if (normalized is not null)
+            {
+                currencies.Add(normalized);
+            }
+        }
+
+        var distinct = currencies
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (distinct.Count > 1)
+        {
+            currency = null;
+            return false;
+        }
+
+        currency = distinct.Count == 1 ? distinct[0] : null;
+        return true;
+    }
+
+    private static bool HasEarningsMonetaryData(EarningsEvent earningsEvent) =>
+        earningsEvent.EpsEstimate.HasValue ||
+        earningsEvent.EpsReported.HasValue ||
+        earningsEvent.RevenueEstimate.HasValue ||
+        earningsEvent.RevenueReported.HasValue;
+
+    private List<EarningsEvent> BuildEarningsEvents(JsonElement result, DateTime fetchedAtUtc, string safeSymbol)
     {
         var earnings = new Dictionary<string, EarningsEvent>(StringComparer.Ordinal);
 
@@ -1265,6 +1405,14 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             {
                 if (entry.ValueKind != JsonValueKind.Object)
                 {
+                    continue;
+                }
+
+                if (!TryReadEarningsCurrency(entry, out var reportedCurrency))
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals earnings history entry skipped for {Symbol}: conflicting currency values in one entry.",
+                        safeSymbol);
                     continue;
                 }
 
@@ -1281,6 +1429,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     RevenueEstimate = GetRawDecimal(entry, "revenueEstimate"),
                     RevenueReported = GetRawDecimal(entry, "revenueActual"),
                     FiscalPeriod = fiscalPeriod,
+                    ReportedCurrency = reportedCurrency,
                     Source = ProviderName,
                     FetchedAtUtc = fetchedAtUtc
                 };
@@ -1303,6 +1452,15 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     continue;
                 }
 
+                if (!TryReadEarningsCurrency(entry, out var reportedCurrency))
+                {
+                    _logger.LogWarning(
+                        "Yahoo fundamentals earnings trend entry skipped for {Symbol} period={FiscalPeriod}: conflicting currency values in one entry.",
+                        safeSymbol,
+                        fiscalPeriod);
+                    continue;
+                }
+
                 var periodEnd = GetRawDateTime(entry, "endDate")?.Date;
                 var key = CreateEarningsKey(periodEnd, fiscalPeriod);
                 if (!earnings.TryGetValue(key, out var existing))
@@ -1312,10 +1470,47 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                         FiscalPeriodEnd = periodEnd,
                         ReportDate = null,
                         FiscalPeriod = fiscalPeriod,
+                        ReportedCurrency = reportedCurrency,
                         Source = ProviderName,
                         FetchedAtUtc = fetchedAtUtc
                     };
                     earnings[key] = existing;
+                }
+                else
+                {
+                    var existingCurrency = CurrencyCodeNormalizer.Normalize(existing.ReportedCurrency);
+                    if (!string.Equals(existing.ReportedCurrency, existingCurrency, StringComparison.Ordinal))
+                    {
+                        existing.ReportedCurrency = existingCurrency;
+                    }
+
+                    if (existingCurrency is not null &&
+                        reportedCurrency is not null &&
+                        !string.Equals(existingCurrency, reportedCurrency, StringComparison.Ordinal))
+                    {
+                        _logger.LogWarning(
+                            "Yahoo fundamentals earnings currency conflict for {Symbol} period={FiscalPeriod}: existingCurrency={ExistingCurrency} trendCurrency={TrendCurrency}; trend estimates are skipped.",
+                            safeSymbol,
+                            fiscalPeriod,
+                            existingCurrency,
+                            reportedCurrency);
+                        continue;
+                    }
+
+                    if (existingCurrency is null && reportedCurrency is not null)
+                    {
+                        if (HasEarningsMonetaryData(existing))
+                        {
+                            _logger.LogWarning(
+                                "Yahoo fundamentals earnings event with unknown currency preserved for {Symbol} period={FiscalPeriod}: trendCurrency={TrendCurrency}; existing values are not relabeled and trend estimates are skipped.",
+                                safeSymbol,
+                                fiscalPeriod,
+                                reportedCurrency);
+                            continue;
+                        }
+
+                        existing.ReportedCurrency = reportedCurrency;
+                    }
                 }
 
                 existing.DateStatus = existing.DateStatus == EarningsDateStatus.Confirmed

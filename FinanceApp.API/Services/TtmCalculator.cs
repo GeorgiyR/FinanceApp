@@ -9,6 +9,22 @@ namespace FinanceApp.API.Services;
 /// When reliable fiscal identities are unavailable, a cautious calendar-quarter date
 /// check is used. Otherwise a recent annual period may be used as a separate fallback.
 /// </summary>
+public enum TtmSelectionKind
+{
+    None,
+    Quarterly,
+    Annual
+}
+
+public sealed record TtmSelectionResult(
+    decimal? Value,
+    IReadOnlyList<FinancialPeriod> SelectedPeriods,
+    TtmSelectionKind Kind)
+{
+    public static TtmSelectionResult Empty { get; } =
+        new(null, Array.Empty<FinancialPeriod>(), TtmSelectionKind.None);
+}
+
 public static class TtmCalculator
 {
     public const int RequiredQuarterCount = 4;
@@ -54,32 +70,46 @@ public static class TtmCalculator
     public static decimal? CalculateQuarterly(
         IEnumerable<FinancialPeriod>? periods,
         Func<FinancialPeriod, decimal?> selector,
+        DateTime? asOfUtc = null) =>
+        CalculateQuarterlyWithSelection(periods, selector, asOfUtc).Value;
+
+    /// <summary>
+    /// Calculates quarterly TTM and returns the periods actually selected for the
+    /// calculation. The selected list includes every period in the four selected
+    /// quarter groups, including confirmed duplicates on the same period end date.
+    /// </summary>
+    public static TtmSelectionResult CalculateQuarterlyWithSelection(
+        IEnumerable<FinancialPeriod>? periods,
+        Func<FinancialPeriod, decimal?> selector,
         DateTime? asOfUtc = null)
     {
         if (periods is null || selector is null)
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
         var sequence = ResolveQuarterSequence(periods.ToList(), asOfUtc);
         if (sequence is null)
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
+        var selectedPeriods = sequence
+            .SelectMany(group => group.Periods)
+            .ToList();
         decimal sum = 0m;
         foreach (var group in sequence)
         {
             var value = GetQuarterValue(group, selector);
             if (!value.HasValue)
             {
-                return null;
+                return new TtmSelectionResult(null, selectedPeriods, TtmSelectionKind.Quarterly);
             }
 
             sum += value.Value;
         }
 
-        return sum;
+        return new TtmSelectionResult(sum, selectedPeriods, TtmSelectionKind.Quarterly);
     }
 
     /// <summary>
@@ -90,21 +120,31 @@ public static class TtmCalculator
     public static decimal? Calculate(
         IEnumerable<FinancialPeriod>? periods,
         Func<FinancialPeriod, decimal?> selector,
+        DateTime? asOfUtc = null) =>
+        CalculateWithSelection(periods, selector, asOfUtc).Value;
+
+    /// <summary>
+    /// Calculates TTM (quarterly first, then annual fallback) and returns the periods
+    /// actually selected for the calculation together with the selection kind.
+    /// </summary>
+    public static TtmSelectionResult CalculateWithSelection(
+        IEnumerable<FinancialPeriod>? periods,
+        Func<FinancialPeriod, decimal?> selector,
         DateTime? asOfUtc = null)
     {
         if (periods is null || selector is null)
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
         var periodList = periods.ToList();
-        var quarterly = CalculateQuarterly(periodList, selector, asOfUtc);
-        if (quarterly.HasValue)
+        var quarterly = CalculateQuarterlyWithSelection(periodList, selector, asOfUtc);
+        if (quarterly.Value.HasValue)
         {
             return quarterly;
         }
 
-        return CalculateAnnualFallback(periodList, selector, asOfUtc);
+        return CalculateAnnualFallbackWithSelection(periodList, selector, asOfUtc);
     }
 
     private static IReadOnlyList<QuarterGroup>? ResolveQuarterSequence(
@@ -322,7 +362,7 @@ public static class TtmCalculator
         return values[0];
     }
 
-    private static decimal? CalculateAnnualFallback(
+    private static TtmSelectionResult CalculateAnnualFallbackWithSelection(
         IReadOnlyList<FinancialPeriod> periods,
         Func<FinancialPeriod, decimal?> selector,
         DateTime? asOfUtc)
@@ -340,33 +380,36 @@ public static class TtmCalculator
 
         if (annualGroups.Count == 0)
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
         var latestAnnualGroup = annualGroups[0];
         var latestAnnualPeriods = latestAnnualGroup.ToList();
         if (!TryResolveAnnualFiscalYear(latestAnnualPeriods, out var annualFiscalYear))
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
         if (!IsCurrentAnnualPeriod(latestAnnualGroup.Key, referenceDate))
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
         if (annualFiscalYear.HasValue &&
             !IsAnnualFiscalYearConsistentWithPeriodEnd(annualFiscalYear.Value, latestAnnualGroup.Key))
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
         if (!IsAnnualCurrentAgainstQuarterlyData(periods, referenceDate, latestAnnualGroup.Key, annualFiscalYear))
         {
-            return null;
+            return TtmSelectionResult.Empty;
         }
 
-        return GetAnnualValue(latestAnnualPeriods, selector);
+        return new TtmSelectionResult(
+            GetAnnualValue(latestAnnualPeriods, selector),
+            latestAnnualPeriods,
+            TtmSelectionKind.Annual);
     }
 
     private static bool IsCurrentAnnualPeriod(DateTime annualEndDate, DateTime referenceDate)
