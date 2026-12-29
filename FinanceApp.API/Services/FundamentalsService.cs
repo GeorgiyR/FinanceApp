@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using FinanceApp.Core.Models;
+using FinanceApp.Core.Services;
 using FinanceApp.Data.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -127,7 +128,8 @@ public sealed class FundamentalsService : IFundamentalsService
                 providerResult.Snapshot,
                 trackedSnapshot,
                 advanceFetchedAt: responseIsComplete,
-                ct);
+                ct,
+                providerResult.UpdateMetadata);
             if (!responseIsComplete)
             {
                 _logger.LogWarning(
@@ -248,7 +250,8 @@ public sealed class FundamentalsService : IFundamentalsService
         CompanyFundamentalsSnapshot providerSnapshot,
         CompanyFundamentalsSnapshot? existing,
         bool advanceFetchedAt,
-        CancellationToken ct)
+        CancellationToken ct,
+        FundamentalsSnapshotUpdateMetadata? updateMetadata = null)
     {
         providerSnapshot.StockId = stockId;
         foreach (var period in providerSnapshot.Periods)
@@ -287,33 +290,223 @@ public sealed class FundamentalsService : IFundamentalsService
             existing.SourceSymbol = providerSnapshot.SourceSymbol;
         }
 
-        existing.MarketCap = providerSnapshot.MarketCap ?? existing.MarketCap;
-        existing.EnterpriseValue = providerSnapshot.EnterpriseValue ?? existing.EnterpriseValue;
-        existing.TotalDebt = providerSnapshot.TotalDebt ?? existing.TotalDebt;
-        existing.CashAndEquivalents = providerSnapshot.CashAndEquivalents ?? existing.CashAndEquivalents;
-        existing.RevenueTtm = providerSnapshot.RevenueTtm ?? existing.RevenueTtm;
-        existing.NetIncomeTtm = providerSnapshot.NetIncomeTtm ?? existing.NetIncomeTtm;
-        existing.EbitdaTtm = providerSnapshot.EbitdaTtm ?? existing.EbitdaTtm;
-        existing.OperatingIncomeTtm = providerSnapshot.OperatingIncomeTtm ?? existing.OperatingIncomeTtm;
+        var existingQuoteCurrency = CurrencyCodeNormalizer.Normalize(existing.QuoteCurrency);
+        var existingFinancialCurrency = CurrencyCodeNormalizer.Normalize(existing.FinancialCurrency);
+        var existingLegacyCurrency = CurrencyCodeNormalizer.Normalize(existing.Currency);
+        var existingHasAnySplitCurrency = existingQuoteCurrency is not null || existingFinancialCurrency is not null;
+        if (!existingHasAnySplitCurrency && existingLegacyCurrency is not null)
+        {
+            // Legacy snapshots stored one currency that applied to both quote and financial
+            // data. Materialize the split columns so a later partial update that touches
+            // only one currency does not erase the other known attribution.
+            existingQuoteCurrency = existingLegacyCurrency;
+            existingFinancialCurrency = existingLegacyCurrency;
+            existing.QuoteCurrency = existingQuoteCurrency;
+            existing.FinancialCurrency = existingFinancialCurrency;
+        }
+        else
+        {
+            if (existing.QuoteCurrency is not null)
+            {
+                existing.QuoteCurrency = existingQuoteCurrency;
+            }
+
+            if (existing.FinancialCurrency is not null)
+            {
+                existing.FinancialCurrency = existingFinancialCurrency;
+            }
+        }
+
+        var oldEffectiveQuoteCurrency = existingQuoteCurrency;
+        var oldEffectiveFinancialCurrency = existingFinancialCurrency;
+
+        var providerQuoteExplicit = CurrencyCodeNormalizer.Normalize(providerSnapshot.QuoteCurrency);
+        var providerFinancialExplicit = CurrencyCodeNormalizer.Normalize(providerSnapshot.FinancialCurrency);
+        var providerLegacyCurrency = CurrencyCodeNormalizer.Normalize(providerSnapshot.Currency);
+        var providerHasAnySplitCurrency = providerQuoteExplicit is not null || providerFinancialExplicit is not null;
+        var providerQuoteCurrency = providerQuoteExplicit ??
+            (providerHasAnySplitCurrency ? null : providerLegacyCurrency);
+        var providerFinancialCurrency = providerFinancialExplicit ??
+            (providerHasAnySplitCurrency ? null : providerLegacyCurrency);
+
+        var resolvedQuoteCurrency = providerQuoteCurrency ?? oldEffectiveQuoteCurrency;
+        var resolvedFinancialCurrency = providerFinancialCurrency ?? oldEffectiveFinancialCurrency;
+
+        if (providerQuoteCurrency is not null)
+        {
+            existing.QuoteCurrency = providerQuoteCurrency;
+        }
+
+        if (providerFinancialCurrency is not null)
+        {
+            existing.FinancialCurrency = providerFinancialCurrency;
+        }
+
+        // The deprecated single Currency column stays as a display fallback: prefer the
+        // resolved quote currency when the provider supplies split fields, keep a legacy
+        // provider currency, and never erase a known value when the response omits currency.
+        if (providerQuoteExplicit is not null || providerFinancialExplicit is not null)
+        {
+            var legacyCurrency = resolvedQuoteCurrency ?? resolvedFinancialCurrency;
+            if (legacyCurrency is not null)
+            {
+                existing.Currency = legacyCurrency;
+            }
+        }
+        else if (providerLegacyCurrency is not null)
+        {
+            existing.Currency = providerLegacyCurrency;
+        }
+        else if (existingLegacyCurrency is not null)
+        {
+            existing.Currency = existingLegacyCurrency;
+        }
+
+        var existingHasFinancialValues = HasAnyFinancialMetric(existing);
+        var existingHasQuoteValues = existing.MarketCap.HasValue || existing.EnterpriseValue.HasValue;
+        var financialContextChanged = providerFinancialCurrency is not null &&
+            (oldEffectiveFinancialCurrency is null
+                ? existingHasFinancialValues
+                : !string.Equals(providerFinancialCurrency, oldEffectiveFinancialCurrency, StringComparison.Ordinal));
+        var quoteContextChanged = providerQuoteCurrency is not null &&
+            (oldEffectiveQuoteCurrency is null
+                ? existingHasQuoteValues
+                : !string.Equals(providerQuoteCurrency, oldEffectiveQuoteCurrency, StringComparison.Ordinal));
+
+        decimal? ResolveMergedValue(
+            FundamentalsSnapshotField field,
+            decimal? providerValue,
+            decimal? existingValue,
+            bool requiresFinancialCurrencyTrust)
+        {
+            var state = ResolveFieldUpdateState(
+                updateMetadata,
+                field,
+                providerValue,
+                requiresFinancialCurrencyTrust && providerFinancialCurrency is null);
+            if (state == FundamentalsFieldUpdateState.RejectedCurrencyConflict)
+            {
+                return null;
+            }
+
+            if (state == FundamentalsFieldUpdateState.Present &&
+                providerValue.HasValue &&
+                (!requiresFinancialCurrencyTrust || providerFinancialCurrency is not null))
+            {
+                return providerValue.Value;
+            }
+
+            var contextChanged = field switch
+            {
+                FundamentalsSnapshotField.MarketCap or FundamentalsSnapshotField.EnterpriseValue => quoteContextChanged,
+                FundamentalsSnapshotField.PeRatio or FundamentalsSnapshotField.ForwardPeRatio or
+                    FundamentalsSnapshotField.PbRatio or FundamentalsSnapshotField.DividendYield => false,
+                _ => financialContextChanged
+            };
+
+            return contextChanged ? null : existingValue;
+        }
+
+        existing.MarketCap = ResolveMergedValue(
+            FundamentalsSnapshotField.MarketCap,
+            providerSnapshot.MarketCap,
+            existing.MarketCap,
+            requiresFinancialCurrencyTrust: false);
+        existing.EnterpriseValue = ResolveMergedValue(
+            FundamentalsSnapshotField.EnterpriseValue,
+            providerSnapshot.EnterpriseValue,
+            existing.EnterpriseValue,
+            requiresFinancialCurrencyTrust: false);
+        existing.TotalDebt = ResolveMergedValue(
+            FundamentalsSnapshotField.TotalDebt,
+            providerSnapshot.TotalDebt,
+            existing.TotalDebt,
+            requiresFinancialCurrencyTrust: true);
+        existing.CashAndEquivalents = ResolveMergedValue(
+            FundamentalsSnapshotField.CashAndEquivalents,
+            providerSnapshot.CashAndEquivalents,
+            existing.CashAndEquivalents,
+            requiresFinancialCurrencyTrust: true);
+        existing.RevenueTtm = ResolveMergedValue(
+            FundamentalsSnapshotField.RevenueTtm,
+            providerSnapshot.RevenueTtm,
+            existing.RevenueTtm,
+            requiresFinancialCurrencyTrust: true);
+        existing.NetIncomeTtm = ResolveMergedValue(
+            FundamentalsSnapshotField.NetIncomeTtm,
+            providerSnapshot.NetIncomeTtm,
+            existing.NetIncomeTtm,
+            requiresFinancialCurrencyTrust: true);
+        existing.EbitdaTtm = ResolveMergedValue(
+            FundamentalsSnapshotField.EbitdaTtm,
+            providerSnapshot.EbitdaTtm,
+            existing.EbitdaTtm,
+            requiresFinancialCurrencyTrust: true);
+        existing.OperatingIncomeTtm = ResolveMergedValue(
+            FundamentalsSnapshotField.OperatingIncomeTtm,
+            providerSnapshot.OperatingIncomeTtm,
+            existing.OperatingIncomeTtm,
+            requiresFinancialCurrencyTrust: true);
 
         // When the provider response carries authoritative Cash Flow periods, its FCF TTM
         // result (including null when TTM cannot be calculated) replaces the stored value.
         // A response without any Cash Flow data is treated as partial and preserves the
-        // previously stored FCF TTM.
+        // previously stored FCF TTM unless currency changed or the field was rejected.
+        var freeCashFlowState = ResolveFieldUpdateState(
+            updateMetadata,
+            FundamentalsSnapshotField.FreeCashFlowTtm,
+            providerSnapshot.FreeCashFlowTtm,
+            providerFinancialCurrency is null);
         var providerHasCashFlowData = providerSnapshot.Periods.Any(HasCashFlowIndicator);
-        existing.FreeCashFlowTtm = providerHasCashFlowData
-            ? providerSnapshot.FreeCashFlowTtm
-            : providerSnapshot.FreeCashFlowTtm ?? existing.FreeCashFlowTtm;
-        existing.TotalAssets = providerSnapshot.TotalAssets ?? existing.TotalAssets;
-        existing.TotalLiabilities = providerSnapshot.TotalLiabilities ?? existing.TotalLiabilities;
-        existing.PeRatio = providerSnapshot.PeRatio ?? existing.PeRatio;
-        existing.ForwardPeRatio = providerSnapshot.ForwardPeRatio ?? existing.ForwardPeRatio;
-        existing.PbRatio = providerSnapshot.PbRatio ?? existing.PbRatio;
-        existing.DividendYield = providerSnapshot.DividendYield ?? existing.DividendYield;
-        if (!string.IsNullOrWhiteSpace(providerSnapshot.Currency))
+        if (freeCashFlowState == FundamentalsFieldUpdateState.RejectedCurrencyConflict)
         {
-            existing.Currency = providerSnapshot.Currency;
+            existing.FreeCashFlowTtm = null;
         }
+        else if (providerHasCashFlowData && providerFinancialCurrency is not null)
+        {
+            existing.FreeCashFlowTtm = providerSnapshot.FreeCashFlowTtm;
+        }
+        else if (freeCashFlowState == FundamentalsFieldUpdateState.Present &&
+                 providerSnapshot.FreeCashFlowTtm.HasValue &&
+                 providerFinancialCurrency is not null)
+        {
+            existing.FreeCashFlowTtm = providerSnapshot.FreeCashFlowTtm.Value;
+        }
+        else if (financialContextChanged)
+        {
+            existing.FreeCashFlowTtm = null;
+        }
+
+        existing.TotalAssets = ResolveMergedValue(
+            FundamentalsSnapshotField.TotalAssets,
+            providerSnapshot.TotalAssets,
+            existing.TotalAssets,
+            requiresFinancialCurrencyTrust: true);
+        existing.TotalLiabilities = ResolveMergedValue(
+            FundamentalsSnapshotField.TotalLiabilities,
+            providerSnapshot.TotalLiabilities,
+            existing.TotalLiabilities,
+            requiresFinancialCurrencyTrust: true);
+        existing.PeRatio = ResolveMergedValue(
+            FundamentalsSnapshotField.PeRatio,
+            providerSnapshot.PeRatio,
+            existing.PeRatio,
+            requiresFinancialCurrencyTrust: false);
+        existing.ForwardPeRatio = ResolveMergedValue(
+            FundamentalsSnapshotField.ForwardPeRatio,
+            providerSnapshot.ForwardPeRatio,
+            existing.ForwardPeRatio,
+            requiresFinancialCurrencyTrust: false);
+        existing.PbRatio = ResolveMergedValue(
+            FundamentalsSnapshotField.PbRatio,
+            providerSnapshot.PbRatio,
+            existing.PbRatio,
+            requiresFinancialCurrencyTrust: false);
+        existing.DividendYield = ResolveMergedValue(
+            FundamentalsSnapshotField.DividendYield,
+            providerSnapshot.DividendYield,
+            existing.DividendYield,
+            requiresFinancialCurrencyTrust: false);
 
         if (!string.IsNullOrWhiteSpace(providerSnapshot.Source))
         {
@@ -354,6 +547,8 @@ public sealed class FundamentalsService : IFundamentalsService
             {
                 providerPeriod.FreeCashFlow = ResolveProviderFreeCashFlow(providerPeriod);
             }
+
+            providerPeriod.ReportedCurrency = CurrencyCodeNormalizer.Normalize(providerPeriod.ReportedCurrency);
 
             var key = (PeriodType: providerPeriod.PeriodType, PeriodEndDate: providerPeriod.PeriodEndDate.Value.Date);
             if (periodsByKey.TryGetValue(key, out var existingPeriods) && existingPeriods.Count > 0)
@@ -396,9 +591,16 @@ public sealed class FundamentalsService : IFundamentalsService
         DateTime periodEndDate,
         bool advanceFetchedAt)
     {
-        if (!string.IsNullOrWhiteSpace(existing.ReportedCurrency) &&
-            !string.IsNullOrWhiteSpace(provider.ReportedCurrency) &&
-            !existing.ReportedCurrency.Equals(provider.ReportedCurrency, StringComparison.OrdinalIgnoreCase))
+        var existingCurrency = CurrencyCodeNormalizer.Normalize(existing.ReportedCurrency);
+        var providerCurrency = CurrencyCodeNormalizer.Normalize(provider.ReportedCurrency);
+        existing.ReportedCurrency = existingCurrency;
+
+        // A merge is allowed only when both sides carry a known normalized currency and
+        // they are identical. Unknown currencies never prove compatibility, GBp/GBX/GBP
+        // remain distinct, and a known value is never relabeled or replaced by an unknown.
+        if (existingCurrency is null ||
+            providerCurrency is null ||
+            !string.Equals(existingCurrency, providerCurrency, StringComparison.Ordinal))
         {
             _logger.LogWarning(
                 "Skipping currency-conflicting financial period merge for snapshot {SnapshotId} {SourceSymbol} key {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing values preserved.",
@@ -406,18 +608,15 @@ public sealed class FundamentalsService : IFundamentalsService
                 snapshot.SourceSymbol,
                 periodType,
                 periodEndDate,
-                existing.ReportedCurrency,
-                provider.ReportedCurrency);
+                existingCurrency ?? "none",
+                providerCurrency ?? "none");
             return;
         }
 
         existing.PeriodEndDate = provider.PeriodEndDate ?? existing.PeriodEndDate;
         existing.FiscalYear = provider.FiscalYear ?? existing.FiscalYear;
         existing.FiscalQuarter = provider.FiscalQuarter ?? existing.FiscalQuarter;
-        if (!string.IsNullOrWhiteSpace(provider.ReportedCurrency))
-        {
-            existing.ReportedCurrency = provider.ReportedCurrency;
-        }
+        existing.ReportedCurrency = providerCurrency;
 
         existing.Revenue = provider.Revenue ?? existing.Revenue;
         existing.OperatingIncome = provider.OperatingIncome ?? existing.OperatingIncome;
@@ -486,6 +685,43 @@ public sealed class FundamentalsService : IFundamentalsService
 
         return null;
     }
+
+    private static FundamentalsFieldUpdateState ResolveFieldUpdateState(
+        FundamentalsSnapshotUpdateMetadata? updateMetadata,
+        FundamentalsSnapshotField field,
+        decimal? providerValue,
+        bool suppressUnverifiedFinancialValue)
+    {
+        if (updateMetadata is not null)
+        {
+            return updateMetadata.GetState(field);
+        }
+
+        if (!providerValue.HasValue)
+        {
+            return FundamentalsFieldUpdateState.Absent;
+        }
+
+        if (suppressUnverifiedFinancialValue)
+        {
+            // Metadata-less providers (legacy stubs) do not prove which currency a
+            // financial value belongs to; never place it under the stored currency.
+            return FundamentalsFieldUpdateState.UnavailableInsufficientPeriods;
+        }
+
+        return FundamentalsFieldUpdateState.Present;
+    }
+
+    private static bool HasAnyFinancialMetric(CompanyFundamentalsSnapshot snapshot) =>
+        snapshot.TotalDebt.HasValue ||
+        snapshot.CashAndEquivalents.HasValue ||
+        snapshot.RevenueTtm.HasValue ||
+        snapshot.NetIncomeTtm.HasValue ||
+        snapshot.EbitdaTtm.HasValue ||
+        snapshot.OperatingIncomeTtm.HasValue ||
+        snapshot.FreeCashFlowTtm.HasValue ||
+        snapshot.TotalAssets.HasValue ||
+        snapshot.TotalLiabilities.HasValue;
 
     private void LogBalanceValueConflict(
         CompanyFundamentalsSnapshot snapshot,

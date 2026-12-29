@@ -19,21 +19,24 @@ public sealed record YahooFundamentalsResult(
     string? ErrorMessage,
     YahooFundamentalsFailureCategory FailureCategory = YahooFundamentalsFailureCategory.None,
     bool IsComplete = false,
-    YahooFundamentalsModuleReport? ModuleReport = null)
+    YahooFundamentalsModuleReport? ModuleReport = null,
+    FundamentalsSnapshotUpdateMetadata? UpdateMetadata = null)
 {
     public bool IsSuccess => Snapshot is not null;
 
     public static YahooFundamentalsResult Success(
         CompanyFundamentalsSnapshot snapshot,
         bool? isComplete = null,
-        YahooFundamentalsModuleReport? moduleReport = null) =>
+        YahooFundamentalsModuleReport? moduleReport = null,
+        FundamentalsSnapshotUpdateMetadata? updateMetadata = null) =>
         new(
             snapshot,
             StatusCodes.Status200OK,
             null,
             YahooFundamentalsFailureCategory.None,
             isComplete ?? moduleReport?.IsComplete ?? FundamentalsCompleteness.IsComplete(snapshot),
-            moduleReport);
+            moduleReport,
+            updateMetadata);
 
     public static YahooFundamentalsResult Failure(
         int statusCode,
@@ -469,28 +472,40 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 ?? ResolveFinancialCurrencyFromPeriods(periods, safeSymbol);
             var snapshotCurrency = quoteCurrency ?? financialCurrency;
 
+            var fieldStates = new Dictionary<FundamentalsSnapshotField, FundamentalsFieldUpdateState>();
+
             // Income-statement TTM is calculated from the legacy period set only.
             // Timeseries-only Cash Flow or Balance Sheet periods must never change or
             // null out Revenue, Net Income, EBITDA or Operating Income TTM.
-            var revenueTtm = CalculateIncomeTtm(legacyPeriods, x => x.Revenue, financialCurrency, fetchedAtUtc, safeSymbol, "RevenueTtm");
-            var netIncomeTtm = CalculateIncomeTtm(legacyPeriods, x => x.NetIncome, financialCurrency, fetchedAtUtc, safeSymbol, "NetIncomeTtm");
-            var ebitdaTtm = CalculateIncomeTtm(legacyPeriods, x => x.Ebitda, financialCurrency, fetchedAtUtc, safeSymbol, "EbitdaTtm");
-            var operatingIncomeTtm = CalculateIncomeTtm(legacyPeriods, x => x.OperatingIncome, financialCurrency, fetchedAtUtc, safeSymbol, "OperatingIncomeTtm");
+            var revenueTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.Revenue, financialCurrency, fetchedAtUtc, safeSymbol, "RevenueTtm");
+            var netIncomeTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.NetIncome, financialCurrency, fetchedAtUtc, safeSymbol, "NetIncomeTtm");
+            var ebitdaTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.Ebitda, financialCurrency, fetchedAtUtc, safeSymbol, "EbitdaTtm");
+            var operatingIncomeTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.OperatingIncome, financialCurrency, fetchedAtUtc, safeSymbol, "OperatingIncomeTtm");
+
+            var revenueTtm = revenueTtmResult.Value;
+            var netIncomeTtm = netIncomeTtmResult.Value;
+            var ebitdaTtm = ebitdaTtmResult.Value;
+            var operatingIncomeTtm = operatingIncomeTtmResult.Value;
+
+            fieldStates[FundamentalsSnapshotField.NetIncomeTtm] = netIncomeTtmResult.State;
+            fieldStates[FundamentalsSnapshotField.OperatingIncomeTtm] = operatingIncomeTtmResult.State;
 
             var latestBalancePeriod = SelectLatestBalancePeriod(periods);
 
             // FCF TTM is calculated exclusively from periods that actually carry
             // Cash Flow indicators. Balance Sheet-only periods cannot interfere with it,
             // and all selected periods must share FinancialCurrency.
-            var freeCashFlowTtm = CalculateFreeCashFlowTtm(
+            var freeCashFlowTtmResult = CalculateFreeCashFlowTtm(
                 periods,
                 financialCurrency,
                 fetchedAtUtc,
                 safeSymbol);
+            var freeCashFlowTtm = freeCashFlowTtmResult.Value;
 
             // financialData carries trailing figures in financialData.financialCurrency.
-            // Accept them only when that currency is known and equals FinancialCurrency;
-            // never convert or silently relabel a different reporting currency.
+            // Accept them only when that currency equals FinancialCurrency; when the module
+            // omits its currency, accept only if FinancialCurrency was unambiguously derived
+            // from periods. Never convert or silently relabel a different reporting currency.
             var canUseFinancialDataSnapshotValues =
                 IsFinancialDataCurrencyCompatible(financialDataCurrency, financialCurrency);
             var rawTotalDebt = GetRawDecimal(financialData, "totalDebt");
@@ -500,6 +515,21 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             var rawFinancialDataFreeCashFlow = GetRawDecimal(financialData, "freeCashflow");
             var totalDebt = canUseFinancialDataSnapshotValues ? rawTotalDebt : null;
             var cashAndEquivalents = canUseFinancialDataSnapshotValues ? rawCashAndEquivalents : null;
+
+            var financialDataRejectionState = financialDataCurrency is not null && financialCurrency is not null
+                ? FundamentalsFieldUpdateState.RejectedCurrencyConflict
+                : FundamentalsFieldUpdateState.UnavailableInsufficientPeriods;
+
+            fieldStates[FundamentalsSnapshotField.TotalDebt] = rawTotalDebt.HasValue
+                ? (canUseFinancialDataSnapshotValues
+                    ? FundamentalsFieldUpdateState.Present
+                    : financialDataRejectionState)
+                : FundamentalsFieldUpdateState.Absent;
+            fieldStates[FundamentalsSnapshotField.CashAndEquivalents] = rawCashAndEquivalents.HasValue
+                ? (canUseFinancialDataSnapshotValues
+                    ? FundamentalsFieldUpdateState.Present
+                    : financialDataRejectionState)
+                : FundamentalsFieldUpdateState.Absent;
             if (!canUseFinancialDataSnapshotValues &&
                 (rawTotalDebt.HasValue ||
                  rawCashAndEquivalents.HasValue ||
@@ -544,6 +574,20 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             revenueTtm ??= financialDataRevenue;
             ebitdaTtm ??= financialDataEbitda;
             freeCashFlowTtm ??= financialDataFreeCashFlow;
+
+            fieldStates[FundamentalsSnapshotField.RevenueTtm] = CombineTtmFieldState(
+                revenueTtm,
+                revenueTtmResult.State,
+                rawFinancialDataRevenue.HasValue ? financialDataRejectionState : null);
+            fieldStates[FundamentalsSnapshotField.EbitdaTtm] = CombineTtmFieldState(
+                ebitdaTtm,
+                ebitdaTtmResult.State,
+                rawFinancialDataEbitda.HasValue ? financialDataRejectionState : null);
+            fieldStates[FundamentalsSnapshotField.FreeCashFlowTtm] = CombineTtmFieldState(
+                freeCashFlowTtm,
+                freeCashFlowTtmResult.State,
+                rawFinancialDataFreeCashFlow.HasValue ? financialDataRejectionState : null);
+
             var useBalanceSheetForSnapshot =
                 financialCurrency is not null &&
                 latestBalancePeriod is not null &&
@@ -557,13 +601,43 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     latestBalancePeriod.PeriodEndDate,
                     financialCurrency ?? "none",
                     CurrencyCodeNormalizer.Normalize(latestBalancePeriod.ReportedCurrency) ?? "none");
+                fieldStates[FundamentalsSnapshotField.TotalAssets] = FundamentalsFieldUpdateState.RejectedCurrencyConflict;
+                fieldStates[FundamentalsSnapshotField.TotalLiabilities] = FundamentalsFieldUpdateState.RejectedCurrencyConflict;
             }
+            else if (latestBalancePeriod is not null)
+            {
+                fieldStates[FundamentalsSnapshotField.TotalAssets] = latestBalancePeriod.TotalAssets.HasValue
+                    ? FundamentalsFieldUpdateState.Present
+                    : FundamentalsFieldUpdateState.Absent;
+                fieldStates[FundamentalsSnapshotField.TotalLiabilities] = latestBalancePeriod.TotalLiabilities.HasValue
+                    ? FundamentalsFieldUpdateState.Present
+                    : FundamentalsFieldUpdateState.Absent;
+            }
+            else
+            {
+                fieldStates[FundamentalsSnapshotField.TotalAssets] = FundamentalsFieldUpdateState.Absent;
+                fieldStates[FundamentalsSnapshotField.TotalLiabilities] = FundamentalsFieldUpdateState.Absent;
+            }
+
+            var marketCap = GetRawDecimal(summaryDetail, "marketCap");
+            var enterpriseValue = GetRawDecimal(defaultKeyStatistics, "enterpriseValue") ?? GetRawDecimal(summaryDetail, "enterpriseValue");
+            var peRatio = GetRawDecimal(summaryDetail, "trailingPE");
+            var forwardPeRatio = GetRawDecimal(summaryDetail, "forwardPE");
+            var pbRatio = GetRawDecimal(summaryDetail, "priceToBook") ?? GetRawDecimal(defaultKeyStatistics, "priceToBook");
+            var dividendYield = GetRawDecimal(summaryDetail, "dividendYield");
+
+            fieldStates[FundamentalsSnapshotField.MarketCap] = ToPresenceState(marketCap);
+            fieldStates[FundamentalsSnapshotField.EnterpriseValue] = ToPresenceState(enterpriseValue);
+            fieldStates[FundamentalsSnapshotField.PeRatio] = ToPresenceState(peRatio);
+            fieldStates[FundamentalsSnapshotField.ForwardPeRatio] = ToPresenceState(forwardPeRatio);
+            fieldStates[FundamentalsSnapshotField.PbRatio] = ToPresenceState(pbRatio);
+            fieldStates[FundamentalsSnapshotField.DividendYield] = ToPresenceState(dividendYield);
 
             var snapshot = new CompanyFundamentalsSnapshot
             {
                 SourceSymbol = symbol,
-                MarketCap = GetRawDecimal(summaryDetail, "marketCap"),
-                EnterpriseValue = GetRawDecimal(defaultKeyStatistics, "enterpriseValue") ?? GetRawDecimal(summaryDetail, "enterpriseValue"),
+                MarketCap = marketCap,
+                EnterpriseValue = enterpriseValue,
                 TotalDebt = totalDebt,
                 CashAndEquivalents = cashAndEquivalents,
                 RevenueTtm = revenueTtm,
@@ -573,10 +647,10 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 FreeCashFlowTtm = freeCashFlowTtm,
                 TotalAssets = useBalanceSheetForSnapshot ? latestBalancePeriod!.TotalAssets : null,
                 TotalLiabilities = useBalanceSheetForSnapshot ? latestBalancePeriod!.TotalLiabilities : null,
-                PeRatio = GetRawDecimal(summaryDetail, "trailingPE"),
-                ForwardPeRatio = GetRawDecimal(summaryDetail, "forwardPE"),
-                PbRatio = GetRawDecimal(summaryDetail, "priceToBook") ?? GetRawDecimal(defaultKeyStatistics, "priceToBook"),
-                DividendYield = GetRawDecimal(summaryDetail, "dividendYield"),
+                PeRatio = peRatio,
+                ForwardPeRatio = forwardPeRatio,
+                PbRatio = pbRatio,
+                DividendYield = dividendYield,
                 QuoteCurrency = quoteCurrency,
                 FinancialCurrency = financialCurrency,
                 Currency = snapshotCurrency,
@@ -595,7 +669,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     YahooFundamentalsFailureCategory.InvalidProviderResponse);
             }
 
-            return YahooFundamentalsResult.Success(snapshot, moduleReport.IsComplete, moduleReport);
+            return YahooFundamentalsResult.Success(
+                snapshot,
+                moduleReport.IsComplete,
+                moduleReport,
+                new FundamentalsSnapshotUpdateMetadata(fieldStates));
         }
         catch (JsonException)
         {
@@ -608,8 +686,53 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
     internal static bool IsFinancialDataCurrencyCompatible(
         string? financialDataCurrency,
-        string? financialCurrency) =>
-        IsCurrencyMatch(financialDataCurrency, financialCurrency);
+        string? financialCurrency)
+    {
+        var normalizedFinancialDataCurrency = CurrencyCodeNormalizer.Normalize(financialDataCurrency);
+        var normalizedFinancialCurrency = CurrencyCodeNormalizer.Normalize(financialCurrency);
+
+        if (normalizedFinancialCurrency is null)
+        {
+            return false;
+        }
+
+        // When financialData.financialCurrency is present it must explicitly match
+        // FinancialCurrency. When it is absent, FinancialCurrency (which the parser only
+        // derives from unambiguous monetary periods) is the only known reporting currency;
+        // the module values may be accepted under that currency, never under QuoteCurrency.
+        return normalizedFinancialDataCurrency is null ||
+               string.Equals(normalizedFinancialDataCurrency, normalizedFinancialCurrency, StringComparison.Ordinal);
+    }
+
+    private static FundamentalsFieldUpdateState ToPresenceState(decimal? value) =>
+        value.HasValue
+            ? FundamentalsFieldUpdateState.Present
+            : FundamentalsFieldUpdateState.Absent;
+
+    private static FundamentalsFieldUpdateState CombineTtmFieldState(
+        decimal? finalValue,
+        FundamentalsFieldUpdateState primaryState,
+        FundamentalsFieldUpdateState? fallbackState)
+    {
+        if (finalValue.HasValue)
+        {
+            return FundamentalsFieldUpdateState.Present;
+        }
+
+        if (primaryState == FundamentalsFieldUpdateState.RejectedCurrencyConflict ||
+            fallbackState == FundamentalsFieldUpdateState.RejectedCurrencyConflict)
+        {
+            return FundamentalsFieldUpdateState.RejectedCurrencyConflict;
+        }
+
+        if (primaryState == FundamentalsFieldUpdateState.UnavailableInsufficientPeriods ||
+            fallbackState == FundamentalsFieldUpdateState.UnavailableInsufficientPeriods)
+        {
+            return FundamentalsFieldUpdateState.UnavailableInsufficientPeriods;
+        }
+
+        return FundamentalsFieldUpdateState.Absent;
+    }
 
     internal static (decimal? RevenueTtm, decimal? EbitdaTtm, decimal? FreeCashFlowTtm)
         ApplyFinancialDataCurrencyCompatibility(
@@ -857,7 +980,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         period.CapitalExpenditures.HasValue ||
         period.FreeCashFlow.HasValue;
 
-    private decimal? CalculateIncomeTtm(
+    private (decimal? Value, FundamentalsFieldUpdateState State) CalculateIncomeTtm(
         IReadOnlyList<FinancialPeriod> legacyPeriods,
         Func<FinancialPeriod, decimal?> selector,
         string? financialCurrency,
@@ -868,7 +991,9 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         var result = TtmCurrencyGuard.Calculate(legacyPeriods, selector, financialCurrency, fetchedAtUtc);
         if (!result.IsRejected)
         {
-            return result.Value;
+            return result.Value.HasValue
+                ? (result.Value, FundamentalsFieldUpdateState.Present)
+                : (null, FundamentalsFieldUpdateState.UnavailableInsufficientPeriods);
         }
 
         _logger.LogWarning(
@@ -879,10 +1004,10 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             financialCurrency ?? "none",
             FormatPeriodCurrencies(result.SelectedPeriods),
             FormatPeriodCurrencies(result.RejectedPeriods));
-        return null;
+        return (null, FundamentalsFieldUpdateState.RejectedCurrencyConflict);
     }
 
-    private decimal? CalculateFreeCashFlowTtm(
+    private (decimal? Value, FundamentalsFieldUpdateState State) CalculateFreeCashFlowTtm(
         IReadOnlyList<FinancialPeriod> periods,
         string? financialCurrency,
         DateTime fetchedAtUtc,
@@ -893,7 +1018,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             .ToList();
         if (cashFlowPeriods.Count == 0)
         {
-            return null;
+            return (null, FundamentalsFieldUpdateState.Absent);
         }
 
         var result = TtmCurrencyGuard.Calculate(
@@ -903,7 +1028,9 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             fetchedAtUtc);
         if (!result.IsRejected)
         {
-            return result.Value;
+            return result.Value.HasValue
+                ? (result.Value, FundamentalsFieldUpdateState.Present)
+                : (null, FundamentalsFieldUpdateState.UnavailableInsufficientPeriods);
         }
 
         _logger.LogWarning(
@@ -913,7 +1040,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             financialCurrency ?? "none",
             FormatPeriodCurrencies(result.SelectedPeriods),
             FormatPeriodCurrencies(result.RejectedPeriods));
-        return null;
+        return (null, FundamentalsFieldUpdateState.RejectedCurrencyConflict);
     }
 
     private string? ResolveFinancialCurrencyFromPeriods(
