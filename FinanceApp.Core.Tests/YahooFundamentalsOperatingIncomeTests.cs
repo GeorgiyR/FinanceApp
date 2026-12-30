@@ -620,7 +620,7 @@ public class YahooFundamentalsOperatingIncomeTests
     }
 
     [Fact]
-    public async Task GetFundamentalsAsync_LegacyPeriodWithUnknownCurrency_IsNotRelabeledByTimeseriesOi()
+    public async Task GetFundamentalsAsync_LegacyPeriodWithUnknownCurrency_AdoptsTimeseriesCurrencyAndMergesOi()
     {
         var income = BuildIncomeModule(
             null,
@@ -643,11 +643,11 @@ public class YahooFundamentalsOperatingIncomeTests
         Assert.Null(snapshot.OperatingIncomeTtm);
         Assert.Equal(FundamentalsFieldUpdateState.UnavailableInsufficientPeriods, result.UpdateMetadata!.GetState(FundamentalsSnapshotField.OperatingIncomeTtm));
         var period = Assert.Single(snapshot.Periods);
-        Assert.Null(period.ReportedCurrency);
-        Assert.Equal(20m, period.OperatingIncome);
+        Assert.Equal("USD", period.ReportedCurrency);
+        Assert.Equal(99m, period.OperatingIncome);
         Assert.Equal(40m, period.Revenue);
         Assert.Contains(logger.Messages, message =>
-            message.Contains("unknown legacy currency preserved", StringComparison.Ordinal));
+            message.Contains("known currency adopted", StringComparison.Ordinal));
     }
 
     [Fact]

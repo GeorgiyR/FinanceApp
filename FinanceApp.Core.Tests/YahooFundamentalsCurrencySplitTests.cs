@@ -556,7 +556,7 @@ public class YahooFundamentalsCurrencySplitTests
     }
 
     [Fact]
-    public async Task GetFundamentalsAsync_TimeseriesKnownCurrencyOnUnknownLegacyPeriod_DoesNotRelabelOrMerge()
+    public async Task GetFundamentalsAsync_TimeseriesKnownCurrencyOnUnknownLegacyPeriod_AdoptsCurrencyAndMerges()
     {
         var logger = new ListLogger<YahooFundamentalsService>();
         var legacy = BuildLegacyPayload(
@@ -569,11 +569,11 @@ public class YahooFundamentalsCurrencySplitTests
 
         Assert.True(result.IsSuccess);
         var period = Assert.Single(result.Snapshot!.Periods);
-        Assert.Null(period.ReportedCurrency);
+        Assert.Equal("USD", period.ReportedCurrency);
         Assert.Equal(100m, period.Revenue);
-        Assert.Null(period.FreeCashFlow);
+        Assert.Equal(50m, period.FreeCashFlow);
         Assert.Contains(logger.Messages, message =>
-            message.Contains("unknown legacy currency preserved", StringComparison.Ordinal));
+            message.Contains("known currency adopted", StringComparison.Ordinal));
     }
 
     [Fact]

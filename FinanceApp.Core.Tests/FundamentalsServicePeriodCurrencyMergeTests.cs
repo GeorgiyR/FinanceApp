@@ -27,9 +27,10 @@ public class FundamentalsServicePeriodCurrencyMergeTests
         yield return new object?[] { "GBp", "GBp", true, "GBp" };
         yield return new object?[] { "GBX", "GBX", true, "GBX" };
         yield return new object?[] { "USD", null, false, "USD" };
-        yield return new object?[] { null, "USD", false, null };
+        yield return new object?[] { null, "USD", true, "USD" };
+        yield return new object?[] { null, "EUR", false, null };
         yield return new object?[] { null, null, false, null };
-        yield return new object?[] { "", "USD", false, null };
+        yield return new object?[] { "", "USD", true, "USD" };
         yield return new object?[] { "USD", "  ", false, "USD" };
     }
 
@@ -140,6 +141,116 @@ public class FundamentalsServicePeriodCurrencyMergeTests
         Assert.Equal(expectedCurrency, added.ReportedCurrency);
         Assert.Equal(85m, added.Revenue);
         Assert.Equal(17m, added.FreeCashFlow);
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_RepeatedRefreshAfterNullCurrencyAdoption_IsIdempotent()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        context.FundamentalsSnapshots.Add(CreateExistingSnapshot(reportedCurrency: null));
+        await context.SaveChangesAsync();
+
+        var providerCalls = 0;
+        var provider = new StubYahooFundamentalsService(_ =>
+        {
+            providerCalls++;
+            return YahooFundamentalsResult.Success(
+                new CompanyFundamentalsSnapshot
+                {
+                    SourceSymbol = "AAPL",
+                    MarketCap = 222m,
+                    Currency = "USD",
+                    FetchedAtUtc = FixedNow.UtcDateTime,
+                    Periods =
+                    [
+                        new FinancialPeriod
+                        {
+                            PeriodType = PeriodType.Quarterly,
+                            PeriodEndDate = new DateTime(2026, 6, 30),
+                            ReportedCurrency = "USD",
+                            Revenue = 82m,
+                            Ebitda = 32m,
+                            FetchedAtUtc = FixedNow.UtcDateTime
+                        }
+                    ]
+                });
+        });
+        var logger = new CollectingLogger();
+        var service = CreateService(context, provider, logger);
+
+        await service.RefreshFundamentalsAsync(1);
+        var afterFirst = await ReloadSnapshotAsync(context);
+        var firstPeriod = Assert.Single(afterFirst.Periods);
+        var firstPeriodId = firstPeriod.Id;
+
+        await service.RefreshFundamentalsAsync(1);
+        var afterSecond = await ReloadSnapshotAsync(context);
+
+        Assert.Equal(2, providerCalls);
+        var secondPeriod = Assert.Single(afterSecond.Periods);
+        Assert.Equal(firstPeriodId, secondPeriod.Id);
+        Assert.Equal("USD", secondPeriod.ReportedCurrency);
+        Assert.Equal(82m, secondPeriod.Revenue);
+        Assert.Equal(32m, secondPeriod.Ebitda);
+        Assert.Equal(25m, secondPeriod.OperatingIncome);
+        Assert.Equal(10m, secondPeriod.NetIncome);
+        Assert.Equal(50m, secondPeriod.TotalDebt);
+        Assert.Equal(200m, secondPeriod.TotalAssets);
+        Assert.Equal(120m, secondPeriod.TotalLiabilities);
+        Assert.Equal(15m, secondPeriod.FreeCashFlow);
+        Assert.Single(afterSecond.Periods
+            .Select(period => (period.PeriodType, period.PeriodEndDate))
+            .Distinct());
+        Assert.DoesNotContain(logger.Messages, message =>
+            message.Contains("currency-conflicting", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RefreshFundamentalsAsync_NullStoredCurrencyWithSnapshotCurrencyChange_SkipsMerge()
+    {
+        await using var context = CreateContext();
+        context.Stocks.Add(CreateStock(1));
+        var existing = CreateExistingSnapshot(reportedCurrency: null);
+        existing.FinancialCurrency = "EUR";
+        existing.QuoteCurrency = "EUR";
+        existing.Currency = "EUR";
+        context.FundamentalsSnapshots.Add(existing);
+        await context.SaveChangesAsync();
+
+        var provider = new StubYahooFundamentalsService(_ => YahooFundamentalsResult.Success(
+            new CompanyFundamentalsSnapshot
+            {
+                SourceSymbol = "AAPL",
+                MarketCap = 222m,
+                Currency = "USD",
+                FetchedAtUtc = FixedNow.UtcDateTime,
+                Periods =
+                [
+                    new FinancialPeriod
+                    {
+                        PeriodType = PeriodType.Quarterly,
+                        PeriodEndDate = new DateTime(2026, 6, 30),
+                        ReportedCurrency = "USD",
+                        Revenue = 82m,
+                        Ebitda = 32m,
+                        FetchedAtUtc = FixedNow.UtcDateTime
+                    }
+                ]
+            }));
+        var logger = new CollectingLogger();
+        var service = CreateService(context, provider, logger);
+
+        await service.RefreshFundamentalsAsync(1);
+
+        var persisted = await ReloadSnapshotAsync(context);
+        var period = Assert.Single(persisted.Periods);
+        Assert.Null(period.ReportedCurrency);
+        Assert.Equal(80m, period.Revenue);
+        Assert.Equal(30m, period.Ebitda);
+        Assert.Contains(logger.Messages, message =>
+            message.Contains("currency-conflicting", StringComparison.Ordinal) &&
+            message.Contains("financialCurrency=EUR", StringComparison.Ordinal));
     }
 
     private static AppDbContext CreateContext()
