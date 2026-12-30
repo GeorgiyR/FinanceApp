@@ -461,12 +461,6 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             var financialData = GetModule(result, "financialData");
             var defaultKeyStatistics = GetModule(result, "defaultKeyStatistics");
 
-            var periods = MergeTimeseriesPeriods(
-                legacyPeriods,
-                timeseriesResult.Periods,
-                fetchedAtUtc,
-                safeSymbol);
-
             // QuoteCurrency comes only from the quote source (summaryDetail.currency);
             // missing or blank currency stays null and is never borrowed from financial data.
             var quoteCurrency = CurrencyCodeNormalizer.Normalize(GetOptionalString(summaryDetail, "currency"));
@@ -475,6 +469,14 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             // absent, a fallback is allowed only when every monetary period unambiguously
             // confirms the same known currency; any unknown/conflicting period yields null.
             var financialDataCurrency = CurrencyCodeNormalizer.Normalize(GetOptionalString(financialData, "financialCurrency"));
+
+            var periods = MergeTimeseriesPeriods(
+                legacyPeriods,
+                timeseriesResult.Periods,
+                financialDataCurrency,
+                fetchedAtUtc,
+                safeSymbol);
+
             var financialCurrency = financialDataCurrency
                 ?? ResolveFinancialCurrencyFromPeriods(periods, safeSymbol);
             var snapshotCurrency = quoteCurrency ?? financialCurrency;
@@ -773,9 +775,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
     private List<FinancialPeriod> MergeTimeseriesPeriods(
         IReadOnlyList<FinancialPeriod> legacyPeriods,
         IReadOnlyList<YahooBalanceSheetPeriod> timeseriesPeriods,
+        string? trustedFinancialCurrency,
         DateTime fetchedAtUtc,
         string safeSymbol)
     {
+        var trustedCurrency = CurrencyCodeNormalizer.Normalize(trustedFinancialCurrency);
         var providerPeriods = timeseriesPeriods
             .Where(x =>
                 x.TotalAssets.HasValue ||
@@ -856,13 +860,25 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             {
                 if (HasMeaningfulPeriodData(existing))
                 {
+                    if (trustedCurrency is not null &&
+                        !string.Equals(trustedCurrency, providerCurrency, StringComparison.Ordinal))
+                    {
+                        _logger.LogWarning(
+                            "Yahoo fundamentals-timeseries currency conflict for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency=unknown financialCurrency={FinancialCurrency} providerCurrency={ProviderCurrency}; existing values preserved.",
+                            safeSymbol,
+                            providerPeriod.PeriodType,
+                            providerPeriod.PeriodEndDate,
+                            trustedCurrency,
+                            providerCurrency);
+                        continue;
+                    }
+
                     _logger.LogWarning(
-                        "Yahoo fundamentals-timeseries period with unknown legacy currency preserved for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; providerCurrency={ProviderCurrency}; existing values are not relabeled and provider values are ignored.",
+                        "Yahoo fundamentals-timeseries known currency adopted for legacy period with unknown currency for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; providerCurrency={ProviderCurrency}; legacy values preserved.",
                         safeSymbol,
                         providerPeriod.PeriodType,
                         providerPeriod.PeriodEndDate,
                         providerCurrency);
-                    continue;
                 }
 
                 existing.ReportedCurrency = providerCurrency;

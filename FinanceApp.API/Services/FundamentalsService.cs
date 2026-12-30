@@ -519,7 +519,7 @@ public sealed class FundamentalsService : IFundamentalsService
             existing.FetchedAtUtc = providerSnapshot.FetchedAtUtc;
         }
 
-        MergePeriods(existing, providerSnapshot.Periods, advanceFetchedAt);
+        MergePeriods(existing, providerSnapshot.Periods, oldEffectiveFinancialCurrency, advanceFetchedAt);
         MergeEarningsEvents(existing, providerSnapshot.EarningsEvents, advanceFetchedAt);
 
         await _dbContext.SaveChangesAsync(ct);
@@ -529,6 +529,7 @@ public sealed class FundamentalsService : IFundamentalsService
     private void MergePeriods(
         CompanyFundamentalsSnapshot existing,
         IEnumerable<FinancialPeriod> providerPeriods,
+        string? trustedFinancialCurrency,
         bool advanceFetchedAt)
     {
         var periodsByKey = existing.Periods
@@ -565,7 +566,14 @@ public sealed class FundamentalsService : IFundamentalsService
 
                 foreach (var existingPeriod in existingPeriods)
                 {
-                    MergePeriod(existing, existingPeriod, providerPeriod, key.PeriodType, key.PeriodEndDate, advanceFetchedAt);
+                    MergePeriod(
+                        existing,
+                        existingPeriod,
+                        providerPeriod,
+                        key.PeriodType,
+                        key.PeriodEndDate,
+                        trustedFinancialCurrency,
+                        advanceFetchedAt);
                 }
 
                 continue;
@@ -589,27 +597,40 @@ public sealed class FundamentalsService : IFundamentalsService
         FinancialPeriod provider,
         PeriodType periodType,
         DateTime periodEndDate,
+        string? trustedFinancialCurrency,
         bool advanceFetchedAt)
     {
         var existingCurrency = CurrencyCodeNormalizer.Normalize(existing.ReportedCurrency);
         var providerCurrency = CurrencyCodeNormalizer.Normalize(provider.ReportedCurrency);
+        var snapshotFinancialCurrency = CurrencyCodeNormalizer.Normalize(trustedFinancialCurrency);
         existing.ReportedCurrency = existingCurrency;
 
-        // A merge is allowed only when both sides carry a known normalized currency and
-        // they are identical. Unknown currencies never prove compatibility, GBp/GBX/GBP
-        // remain distinct, and a known value is never relabeled or replaced by an unknown.
-        if (existingCurrency is null ||
-            providerCurrency is null ||
-            !string.Equals(existingCurrency, providerCurrency, StringComparison.Ordinal))
+        // A merge is allowed when both sides carry the same known normalized currency.
+        // When the stored period predates currency attribution (null/blank), the known
+        // provider currency may fill that gap only when it does not contradict the
+        // snapshot's financial currency. Unknown provider currencies never prove
+        // compatibility, GBp/GBX/GBP remain distinct, and a known value is never
+        // relabeled or replaced by an unknown or conflicting currency.
+        var currenciesMatch =
+            existingCurrency is not null &&
+            providerCurrency is not null &&
+            string.Equals(existingCurrency, providerCurrency, StringComparison.Ordinal);
+        var canAdoptProviderCurrency =
+            existingCurrency is null &&
+            providerCurrency is not null &&
+            (snapshotFinancialCurrency is null ||
+             string.Equals(snapshotFinancialCurrency, providerCurrency, StringComparison.Ordinal));
+        if (!currenciesMatch && !canAdoptProviderCurrency)
         {
             _logger.LogWarning(
-                "Skipping currency-conflicting financial period merge for snapshot {SnapshotId} {SourceSymbol} key {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency}; existing values preserved.",
+                "Skipping currency-conflicting financial period merge for snapshot {SnapshotId} {SourceSymbol} key {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; existingCurrency={ExistingCurrency} providerCurrency={ProviderCurrency} financialCurrency={FinancialCurrency}; existing values preserved.",
                 snapshot.Id,
                 snapshot.SourceSymbol,
                 periodType,
                 periodEndDate,
                 existingCurrency ?? "none",
-                providerCurrency ?? "none");
+                providerCurrency ?? "none",
+                snapshotFinancialCurrency ?? "none");
             return;
         }
 
