@@ -289,6 +289,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     safeSymbol);
             }
 
+            if (parsed.OperatingIncomeStatus == YahooFundamentalsModuleStatus.Failed)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries returned unusable Operating Income data for {Symbol}; Balance Sheet and Cash Flow data are preserved.",
+                    safeSymbol);
+            }
+
             return parsed;
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -474,13 +481,15 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
             var fieldStates = new Dictionary<FundamentalsSnapshotField, FundamentalsFieldUpdateState>();
 
-            // Income-statement TTM is calculated from the legacy period set only.
-            // Timeseries-only Cash Flow or Balance Sheet periods must never change or
-            // null out Revenue, Net Income, EBITDA or Operating Income TTM.
+            // Revenue, Net Income and EBITDA TTM are calculated from the legacy period
+            // set only. Timeseries-only Cash Flow or Balance Sheet periods must never
+            // change or null out those metrics. Operating Income TTM additionally uses
+            // Timeseries-only periods that actually carry a Timeseries Operating Income.
             var revenueTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.Revenue, financialCurrency, fetchedAtUtc, safeSymbol, "RevenueTtm");
             var netIncomeTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.NetIncome, financialCurrency, fetchedAtUtc, safeSymbol, "NetIncomeTtm");
             var ebitdaTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.Ebitda, financialCurrency, fetchedAtUtc, safeSymbol, "EbitdaTtm");
-            var operatingIncomeTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.OperatingIncome, financialCurrency, fetchedAtUtc, safeSymbol, "OperatingIncomeTtm");
+            var operatingIncomeTtmPeriods = BuildOperatingIncomeTtmPeriods(legacyPeriods, periods);
+            var operatingIncomeTtmResult = CalculateIncomeTtm(operatingIncomeTtmPeriods, x => x.OperatingIncome, financialCurrency, fetchedAtUtc, safeSymbol, "OperatingIncomeTtm");
 
             var revenueTtm = revenueTtmResult.Value;
             var netIncomeTtm = netIncomeTtmResult.Value;
@@ -774,7 +783,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 x.TotalDebt.HasValue ||
                 x.OperatingCashFlow.HasValue ||
                 x.CapitalExpenditures.HasValue ||
-                x.FreeCashFlow.HasValue)
+                x.FreeCashFlow.HasValue ||
+                x.OperatingIncome.HasValue)
             .ToList();
         if (providerPeriods.Count == 0)
         {
@@ -814,6 +824,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     OperatingCashFlow = providerPeriod.OperatingCashFlow,
                     CapitalExpenditures = providerPeriod.CapitalExpenditures,
                     FreeCashFlow = ResolveFreeCashFlow(providerPeriod),
+                    OperatingIncome = providerPeriod.OperatingIncome,
                     Source = ProviderName,
                     AsOfDate = providerPeriod.PeriodEndDate.Date,
                     FetchedAtUtc = fetchedAtUtc
@@ -882,6 +893,14 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 value => existing.TotalDebt = value,
                 providerPeriod.TotalDebt);
             ApplyCashFlowValues(existing, providerPeriod, safeSymbol);
+            ApplyBalanceSheetValue(
+                existing,
+                providerPeriod,
+                safeSymbol,
+                "OperatingIncome",
+                existingValue => existingValue.OperatingIncome,
+                value => existing.OperatingIncome = value,
+                providerPeriod.OperatingIncome);
         }
 
         return periodMap.Values
@@ -979,6 +998,37 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
         period.OperatingCashFlow.HasValue ||
         period.CapitalExpenditures.HasValue ||
         period.FreeCashFlow.HasValue;
+
+    internal static List<FinancialPeriod> BuildOperatingIncomeTtmPeriods(
+        IReadOnlyList<FinancialPeriod> legacyPeriods,
+        IEnumerable<FinancialPeriod> mergedPeriods)
+    {
+        var result = legacyPeriods.ToList();
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var period in legacyPeriods)
+        {
+            if (period.PeriodEndDate.HasValue)
+            {
+                seenKeys.Add(CreatePeriodKey(period.PeriodType, period.PeriodEndDate.Value.Date));
+            }
+        }
+
+        foreach (var period in mergedPeriods)
+        {
+            if (!period.PeriodEndDate.HasValue || !period.OperatingIncome.HasValue)
+            {
+                continue;
+            }
+
+            var key = CreatePeriodKey(period.PeriodType, period.PeriodEndDate.Value.Date);
+            if (seenKeys.Add(key))
+            {
+                result.Add(period);
+            }
+        }
+
+        return result;
+    }
 
     private (decimal? Value, FundamentalsFieldUpdateState State) CalculateIncomeTtm(
         IReadOnlyList<FinancialPeriod> legacyPeriods,

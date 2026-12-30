@@ -15,7 +15,8 @@ internal sealed record YahooBalanceSheetPeriod(
     decimal? TotalDebt,
     decimal? OperatingCashFlow,
     decimal? CapitalExpenditures,
-    decimal? FreeCashFlow);
+    decimal? FreeCashFlow,
+    decimal? OperatingIncome);
 
 internal sealed class YahooBalanceSheetTimeseriesResult
 {
@@ -24,12 +25,14 @@ internal sealed class YahooBalanceSheetTimeseriesResult
         YahooFundamentalsModuleStatus status,
         YahooFundamentalsModuleStatus balanceSheetStatus,
         YahooFundamentalsModuleStatus cashFlowStatus,
+        YahooFundamentalsModuleStatus operatingIncomeStatus,
         string? errorMessage = null)
     {
         Periods = periods;
         Status = status;
         BalanceSheetStatus = balanceSheetStatus;
         CashFlowStatus = cashFlowStatus;
+        OperatingIncomeStatus = operatingIncomeStatus;
         ErrorMessage = errorMessage;
     }
 
@@ -46,6 +49,8 @@ internal sealed class YahooBalanceSheetTimeseriesResult
 
     public YahooFundamentalsModuleStatus CashFlowStatus { get; }
 
+    public YahooFundamentalsModuleStatus OperatingIncomeStatus { get; }
+
     public bool HasBalanceSheetData =>
         Periods.Any(x => x.TotalAssets.HasValue || x.TotalLiabilities.HasValue || x.TotalDebt.HasValue);
 
@@ -60,6 +65,7 @@ internal sealed class YahooBalanceSheetTimeseriesResult
             YahooFundamentalsModuleStatus.Failed,
             YahooFundamentalsModuleStatus.Failed,
             YahooFundamentalsModuleStatus.Failed,
+            YahooFundamentalsModuleStatus.Failed,
             errorMessage);
 }
 
@@ -68,7 +74,7 @@ internal static class YahooFundamentalsTimeseries
     public const string UrlBase = "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/";
 
     public const string RequestedTypesCsv =
-        "annualTotalAssets,quarterlyTotalAssets,annualTotalLiabilitiesNetMinorityInterest,quarterlyTotalLiabilitiesNetMinorityInterest,annualTotalDebt,quarterlyTotalDebt,annualOperatingCashFlow,quarterlyOperatingCashFlow,annualCapitalExpenditure,quarterlyCapitalExpenditure,annualFreeCashFlow,quarterlyFreeCashFlow";
+        "annualTotalAssets,quarterlyTotalAssets,annualTotalLiabilitiesNetMinorityInterest,quarterlyTotalLiabilitiesNetMinorityInterest,annualTotalDebt,quarterlyTotalDebt,annualOperatingCashFlow,quarterlyOperatingCashFlow,annualCapitalExpenditure,quarterlyCapitalExpenditure,annualFreeCashFlow,quarterlyFreeCashFlow,annualOperatingIncome,quarterlyOperatingIncome";
 }
 
 internal static class YahooFundamentalsTimeseriesParser
@@ -80,7 +86,8 @@ internal static class YahooFundamentalsTimeseriesParser
         TotalDebt,
         OperatingCashFlow,
         CapitalExpenditures,
-        FreeCashFlow
+        FreeCashFlow,
+        OperatingIncome
     }
 
     private readonly record struct TypeMapping(PeriodType PeriodType, TimeseriesField Field, string ExpectedPeriodType);
@@ -100,13 +107,18 @@ internal static class YahooFundamentalsTimeseriesParser
         ["annualCapitalExpenditure"] = new(PeriodType.Annual, TimeseriesField.CapitalExpenditures, "12M"),
         ["quarterlyCapitalExpenditure"] = new(PeriodType.Quarterly, TimeseriesField.CapitalExpenditures, "3M"),
         ["annualFreeCashFlow"] = new(PeriodType.Annual, TimeseriesField.FreeCashFlow, "12M"),
-        ["quarterlyFreeCashFlow"] = new(PeriodType.Quarterly, TimeseriesField.FreeCashFlow, "3M")
+        ["quarterlyFreeCashFlow"] = new(PeriodType.Quarterly, TimeseriesField.FreeCashFlow, "3M"),
+        ["annualOperatingIncome"] = new(PeriodType.Annual, TimeseriesField.OperatingIncome, "12M"),
+        ["quarterlyOperatingIncome"] = new(PeriodType.Quarterly, TimeseriesField.OperatingIncome, "3M")
     };
 
     private static bool IsCashFlowField(TimeseriesField field) =>
         field is TimeseriesField.OperatingCashFlow or
             TimeseriesField.CapitalExpenditures or
             TimeseriesField.FreeCashFlow;
+
+    private static bool IsIncomeField(TimeseriesField field) =>
+        field == TimeseriesField.OperatingIncome;
 
     public static YahooBalanceSheetTimeseriesResult Parse(string? payload, string safeSymbol, ILogger logger)
     {
@@ -163,8 +175,10 @@ internal static class YahooFundamentalsTimeseriesParser
             var malformedEntrySeen = false;
             var recognizedBalanceSheetTypeSeen = false;
             var recognizedCashFlowTypeSeen = false;
+            var recognizedIncomeTypeSeen = false;
             var malformedBalanceSheetEntrySeen = false;
             var malformedCashFlowEntrySeen = false;
+            var malformedIncomeEntrySeen = false;
             var malformedUnclassifiedEntrySeen = false;
             var hadResultItems = resultArray.GetArrayLength() > 0;
 
@@ -174,6 +188,10 @@ internal static class YahooFundamentalsTimeseriesParser
                 if (IsCashFlowField(field))
                 {
                     malformedCashFlowEntrySeen = true;
+                }
+                else if (IsIncomeField(field))
+                {
+                    malformedIncomeEntrySeen = true;
                 }
                 else
                 {
@@ -220,6 +238,10 @@ internal static class YahooFundamentalsTimeseriesParser
                     if (IsCashFlowField(mapping.Field))
                     {
                         recognizedCashFlowTypeSeen = true;
+                    }
+                    else if (IsIncomeField(mapping.Field))
+                    {
+                        recognizedIncomeTypeSeen = true;
                     }
                     else
                     {
@@ -322,7 +344,24 @@ internal static class YahooFundamentalsTimeseriesParser
                             accumulators[key] = accumulator;
                         }
 
-                        if (IsCashFlowField(mapping.Field))
+                        if (IsIncomeField(mapping.Field))
+                        {
+                            if (accumulator.TrySetIncomeCurrency(currency, out var incomeCurrencyConflict))
+                            {
+                                logger.LogWarning(
+                                    "Yahoo fundamentals-timeseries detected conflicting currencies in one period for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; operating income values are ignored.",
+                                    safeSymbol,
+                                    key.PeriodType,
+                                    key.PeriodEndDate);
+                                continue;
+                            }
+
+                            if (incomeCurrencyConflict || accumulator.HasIncomeCurrencyConflict)
+                            {
+                                continue;
+                            }
+                        }
+                        else if (IsCashFlowField(mapping.Field))
                         {
                             if (accumulator.TrySetCashFlowCurrency(currency, out var cashFlowCurrencyConflict))
                             {
@@ -337,6 +376,15 @@ internal static class YahooFundamentalsTimeseriesParser
                             if (cashFlowCurrencyConflict || accumulator.HasCashFlowCurrencyConflict)
                             {
                                 continue;
+                            }
+
+                            if (accumulator.InvalidateIncomeForCurrencyMismatch(currency))
+                            {
+                                logger.LogWarning(
+                                    "Yahoo fundamentals-timeseries detected conflicting currencies in one period for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; operating income values are ignored.",
+                                    safeSymbol,
+                                    key.PeriodType,
+                                    key.PeriodEndDate);
                             }
                         }
                         else
@@ -360,6 +408,15 @@ internal static class YahooFundamentalsTimeseriesParser
                             {
                                 logger.LogWarning(
                                     "Yahoo fundamentals-timeseries detected conflicting currencies in one period for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; cash flow values are ignored.",
+                                    safeSymbol,
+                                    key.PeriodType,
+                                    key.PeriodEndDate);
+                            }
+
+                            if (accumulator.InvalidateIncomeForCurrencyMismatch(currency))
+                            {
+                                logger.LogWarning(
+                                    "Yahoo fundamentals-timeseries detected conflicting currencies in one period for {Symbol} on {PeriodType}:{PeriodEndDate:yyyy-MM-dd}; operating income values are ignored.",
                                     safeSymbol,
                                     key.PeriodType,
                                     key.PeriodEndDate);
@@ -394,7 +451,8 @@ internal static class YahooFundamentalsTimeseriesParser
                     !values.TotalDebt.HasValue &&
                     !values.OperatingCashFlow.HasValue &&
                     !values.CapitalExpenditures.HasValue &&
-                    !values.FreeCashFlow.HasValue)
+                    !values.FreeCashFlow.HasValue &&
+                    !values.OperatingIncome.HasValue)
                 {
                     continue;
                 }
@@ -408,7 +466,8 @@ internal static class YahooFundamentalsTimeseriesParser
                     values.TotalDebt,
                     values.OperatingCashFlow,
                     values.CapitalExpenditures,
-                    values.FreeCashFlow));
+                    values.FreeCashFlow,
+                    values.OperatingIncome));
             }
 
             periods = periods
@@ -470,11 +529,20 @@ internal static class YahooFundamentalsTimeseriesParser
                 malformedCashFlowEntrySeen || malformedUnclassifiedEntrySeen,
                 hadResultItems);
 
+            var hasOperatingIncomeValues = periods.Any(x => x.OperatingIncome.HasValue);
+            var operatingIncomeStatus = ResolveCategoryStatus(
+                hasOperatingIncomeValues,
+                hasOperatingIncomeValues,
+                recognizedIncomeTypeSeen,
+                malformedIncomeEntrySeen || malformedUnclassifiedEntrySeen,
+                hadResultItems);
+
             return new YahooBalanceSheetTimeseriesResult(
                 periods,
                 status,
                 balanceSheetStatus,
-                cashFlowStatus);
+                cashFlowStatus,
+                operatingIncomeStatus);
         }
     }
 
@@ -732,13 +800,41 @@ internal static class YahooFundamentalsTimeseriesParser
 
         public string? CashFlowCurrency { get; private set; }
 
+        public string? IncomeCurrency { get; private set; }
+
         public bool HasBalanceCurrencyConflict { get; private set; }
 
         public bool HasCashFlowCurrencyConflict { get; private set; }
 
-        public string? Currency => HasBalanceCurrencyConflict
-            ? null
-            : BalanceCurrency ?? (HasCashFlowCurrencyConflict ? null : CashFlowCurrency);
+        public bool HasIncomeCurrencyConflict { get; private set; }
+
+        public string? Currency
+        {
+            get
+            {
+                if (HasBalanceCurrencyConflict)
+                {
+                    return null;
+                }
+
+                if (BalanceCurrency is not null)
+                {
+                    return BalanceCurrency;
+                }
+
+                if (!HasCashFlowCurrencyConflict && CashFlowCurrency is not null)
+                {
+                    return CashFlowCurrency;
+                }
+
+                if (!HasIncomeCurrencyConflict && IncomeCurrency is not null)
+                {
+                    return IncomeCurrency;
+                }
+
+                return null;
+            }
+        }
 
         public bool TrySetBalanceCurrency(string currency, out bool conflictDetected)
         {
@@ -796,6 +892,60 @@ internal static class YahooFundamentalsTimeseriesParser
             return false;
         }
 
+        public bool TrySetIncomeCurrency(string currency, out bool conflictDetected)
+        {
+            conflictDetected = false;
+            if (HasIncomeCurrencyConflict)
+            {
+                return false;
+            }
+
+            if (BalanceCurrency is not null &&
+                !BalanceCurrency.Equals(currency, StringComparison.Ordinal))
+            {
+                HasIncomeCurrencyConflict = true;
+                conflictDetected = true;
+                return true;
+            }
+
+            if (!HasCashFlowCurrencyConflict &&
+                CashFlowCurrency is not null &&
+                !CashFlowCurrency.Equals(currency, StringComparison.Ordinal))
+            {
+                HasIncomeCurrencyConflict = true;
+                conflictDetected = true;
+                return true;
+            }
+
+            if (IncomeCurrency is null)
+            {
+                IncomeCurrency = currency;
+                return false;
+            }
+
+            if (!IncomeCurrency.Equals(currency, StringComparison.Ordinal))
+            {
+                HasIncomeCurrencyConflict = true;
+                conflictDetected = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        public bool InvalidateIncomeForCurrencyMismatch(string currency)
+        {
+            if (HasIncomeCurrencyConflict ||
+                IncomeCurrency is null ||
+                IncomeCurrency.Equals(currency, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            HasIncomeCurrencyConflict = true;
+            return true;
+        }
+
         public bool TryDiscardCashFlowForBalanceCurrencyMismatch()
         {
             if (HasCashFlowCurrencyConflict ||
@@ -831,17 +981,24 @@ internal static class YahooFundamentalsTimeseriesParser
             decimal? TotalDebt,
             decimal? OperatingCashFlow,
             decimal? CapitalExpenditures,
-            decimal? FreeCashFlow) BuildValues() =>
+            decimal? FreeCashFlow,
+            decimal? OperatingIncome) BuildValues() =>
             (GetValue(TimeseriesField.TotalAssets),
              GetValue(TimeseriesField.TotalLiabilities),
              GetValue(TimeseriesField.TotalDebt),
              GetValue(TimeseriesField.OperatingCashFlow),
              GetValue(TimeseriesField.CapitalExpenditures),
-             GetValue(TimeseriesField.FreeCashFlow));
+             GetValue(TimeseriesField.FreeCashFlow),
+             GetValue(TimeseriesField.OperatingIncome));
 
         private decimal? GetValue(TimeseriesField field)
         {
             if (IsCashFlowField(field) && HasCashFlowCurrencyConflict)
+            {
+                return null;
+            }
+
+            if (IsIncomeField(field) && HasIncomeCurrencyConflict)
             {
                 return null;
             }
