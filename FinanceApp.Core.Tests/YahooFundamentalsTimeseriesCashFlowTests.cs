@@ -617,7 +617,8 @@ public class YahooFundamentalsTimeseriesCashFlowTests
         var types = YahooFundamentalsTimeseries.RequestedTypesCsv
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        Assert.Equal(12, types.Length);
+        Assert.Equal(14, types.Length);
+        Assert.Equal(types.Length, types.Distinct(StringComparer.Ordinal).Count());
         Assert.Contains("annualTotalAssets", types);
         Assert.Contains("quarterlyTotalAssets", types);
         Assert.Contains("annualTotalLiabilitiesNetMinorityInterest", types);
@@ -630,6 +631,11 @@ public class YahooFundamentalsTimeseriesCashFlowTests
         Assert.Contains("quarterlyCapitalExpenditure", types);
         Assert.Contains("annualFreeCashFlow", types);
         Assert.Contains("quarterlyFreeCashFlow", types);
+        Assert.Contains("annualOperatingIncome", types);
+        Assert.Contains("quarterlyOperatingIncome", types);
+        Assert.DoesNotContain("trailingOperatingIncome", types);
+        Assert.DoesNotContain("annualEBITDA", types);
+        Assert.DoesNotContain("quarterlyNormalizedEBITDA", types);
     }
 
     private sealed class ListLogger : ILogger
