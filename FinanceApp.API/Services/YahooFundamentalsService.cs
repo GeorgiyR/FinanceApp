@@ -296,6 +296,13 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     safeSymbol);
             }
 
+            if (parsed.EbitdaStatus == YahooFundamentalsModuleStatus.Failed)
+            {
+                _logger.LogWarning(
+                    "Yahoo fundamentals-timeseries returned unusable Normalized EBITDA data for {Symbol}; other timeseries data is preserved.",
+                    safeSymbol);
+            }
+
             return parsed;
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -454,6 +461,17 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             var safeSymbol = SanitizeForLog(symbol);
             var fetchedAtUtc = timeProvider.GetUtcNow().UtcDateTime;
             var legacyPeriods = BuildPeriods(result, fetchedAtUtc, safeSymbol);
+            // Keep the pre-merge legacy EBITDA values for TTM calculation so that
+            // timeseries Normalized EBITDA never changes the existing EbitdaTtm logic.
+            var legacyEbitdaPeriods = legacyPeriods
+                .Select(period => new FinancialPeriod
+                {
+                    PeriodType = period.PeriodType,
+                    PeriodEndDate = period.PeriodEndDate,
+                    ReportedCurrency = period.ReportedCurrency,
+                    Ebitda = period.Ebitda
+                })
+                .ToList();
             var earningsEvents = BuildEarningsEvents(result, fetchedAtUtc, safeSymbol);
             var moduleReport = AssessFundamentalsModules(result, timeseriesResult);
 
@@ -487,9 +505,11 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
             // set only. Timeseries-only Cash Flow or Balance Sheet periods must never
             // change or null out those metrics. Operating Income TTM additionally uses
             // Timeseries-only periods that actually carry a Timeseries Operating Income.
+            // EBITDA TTM uses the pre-merge legacy snapshot so timeseries Normalized EBITDA
+            // does not alter the existing financialData.ebitda fallback behavior.
             var revenueTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.Revenue, financialCurrency, fetchedAtUtc, safeSymbol, "RevenueTtm");
             var netIncomeTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.NetIncome, financialCurrency, fetchedAtUtc, safeSymbol, "NetIncomeTtm");
-            var ebitdaTtmResult = CalculateIncomeTtm(legacyPeriods, x => x.Ebitda, financialCurrency, fetchedAtUtc, safeSymbol, "EbitdaTtm");
+            var ebitdaTtmResult = CalculateIncomeTtm(legacyEbitdaPeriods, x => x.Ebitda, financialCurrency, fetchedAtUtc, safeSymbol, "EbitdaTtm");
             var operatingIncomeTtmPeriods = BuildOperatingIncomeTtmPeriods(legacyPeriods, periods);
             var operatingIncomeTtmResult = CalculateIncomeTtm(operatingIncomeTtmPeriods, x => x.OperatingIncome, financialCurrency, fetchedAtUtc, safeSymbol, "OperatingIncomeTtm");
 
@@ -788,7 +808,8 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 x.OperatingCashFlow.HasValue ||
                 x.CapitalExpenditures.HasValue ||
                 x.FreeCashFlow.HasValue ||
-                x.OperatingIncome.HasValue)
+                x.OperatingIncome.HasValue ||
+                x.NormalizedEbitda.HasValue)
             .ToList();
         if (providerPeriods.Count == 0)
         {
@@ -829,6 +850,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                     CapitalExpenditures = providerPeriod.CapitalExpenditures,
                     FreeCashFlow = ResolveFreeCashFlow(providerPeriod),
                     OperatingIncome = providerPeriod.OperatingIncome,
+                    Ebitda = providerPeriod.NormalizedEbitda,
                     Source = ProviderName,
                     AsOfDate = providerPeriod.PeriodEndDate.Date,
                     FetchedAtUtc = fetchedAtUtc
@@ -917,6 +939,14 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
                 existingValue => existingValue.OperatingIncome,
                 value => existing.OperatingIncome = value,
                 providerPeriod.OperatingIncome);
+            ApplyBalanceSheetValue(
+                existing,
+                providerPeriod,
+                safeSymbol,
+                "Ebitda",
+                existingValue => existingValue.Ebitda,
+                value => existing.Ebitda = value,
+                providerPeriod.NormalizedEbitda);
         }
 
         return periodMap.Values
@@ -1779,6 +1809,7 @@ public sealed class YahooFundamentalsService : IYahooFundamentalsService
 
         statuses["balanceSheetTimeseries"] = timeseriesResult.BalanceSheetStatus;
         statuses["cashFlowTimeseries"] = timeseriesResult.CashFlowStatus;
+        statuses["normalizedEbitdaTimeseries"] = timeseriesResult.EbitdaStatus;
 
         statuses["summaryDetail"] = AssessFlatModule(
             result,
