@@ -20,6 +20,13 @@ public class FinancialPeriod
     public decimal? NetIncome { get; set; }
     public decimal? EpsReported { get; set; }
     public decimal? EpsEstimate { get; set; }
+    /// <summary>
+    /// Normalized EBITDA for the period, in <see cref="ReportedCurrency"/>, stored as reported
+    /// by Yahoo fundamentals-timeseries (<c>annualNormalizedEBITDA</c>/<c>quarterlyNormalizedEBITDA</c>).
+    /// The provider value is preserved without recalculation (not <c>OperatingIncome + D&amp;A</c>).
+    /// This is a period value only; TTM EBITDA is stored separately in
+    /// <see cref="CompanyFundamentalsSnapshot.EbitdaTtm"/> and comes from <c>financialData.ebitda</c>.
+    /// </summary>
     public decimal? Ebitda { get; set; }
     public decimal? TotalDebt { get; set; }
     public decimal? TotalAssets { get; set; }
