@@ -133,7 +133,7 @@ const FINANCIAL_COLUMNS = [
     render: (value: number | null, record: FinancialPeriodDto) => formatCompactFinancialValue(value, record.reportedCurrency),
   },
   {
-    title: 'EBITDA',
+    title: 'Normalized EBITDA',
     dataIndex: 'ebitda',
     key: 'ebitda',
     align: 'right' as const,
